@@ -26,31 +26,68 @@ PASS un auto al costado de la esquina no bloquea todo el paso
 PASS aparición fuera de la boca del cruce
 PASS elige local alcanzable por la acera del mismo lado
 PASS no cruza la calzada para atajar a un comercio
-PASS omite una compra fuera del presupuesto
+PASS el origen de llegada se queda del mismo lado del cruce
 PASS el peatón llega andando y activa la visita en el mismo cuerpo
 PASS un local ocupado no acumula otra visita
 PASS el mismo actor vuelve a la acera después de la visita
+PASS quien mira vuelve por otro punto cuando la salida principal está ocupada
+PASS el visitante cede la puerta por el tramo alternativo sin esperar sobre el nodo de salida
+PASS el visitante que sale conserva prioridad mientras cruza el umbral
+PASS si el destino está ocupado tras cruzar, la rutina cede el control y el mismo NPC sigue por la acera
+PASS después de la salida entra el siguiente visitante y puede mirar sin comprar
 PASS no envía un cliente que tendría que cruzar la calzada
 PASS un local admite varios clientes a la vez
 PASS separa la siguiente llegada a la puerta
-PASS admite otro cliente tras la pausa y bajo la capacidad
+PASS hay espacio para una tercera llegada escalonada
 PASS el cliente enviado camina por su acera y entra al local
 PASS al llegar el jugador un cliente ya está entrando por la puerta
 PASS respeta la capacidad del local
 PASS nunca admite más clientes que puestos tiene el local
 PASS al terminar cada cliente libera su lugar
+PASS un peatón que ya camina recibe una visita sin saltar a la puerta
+PASS el peatón termina el tramo y entra desde la acera
+PASS un restaurante lleno de clientes que siguen comprando no envía un relevo
+PASS el relevo puede empezar a caminar mientras termina el último paso de la compra
+PASS si el relevo llega antes de que haya sitio, continúa por la acera
+PASS el local lleno admite un solo relevo en camino y conserva su aforo
+PASS el relevo entra al liberarse el sitio y el cliente saliente sigue su recorrido
 PASS elige, paga y completa la compra una vez
 PASS libera caja y sesión al salir de tienda
 PASS retira efectivo del banco y completa la visita una vez
 PASS libera caja y sesión al salir del banco
+PASS los ocho puestos son exclusivos y el noveno cliente no invade otro puesto
+PASS los clientes usan el terminal durante su turno antes de pedir la salida
+PASS ocho visitas y un relevo completan su turno y salida sin comprar ni cobrar dos veces
+PASS la salida deja libre el puesto del nuevo cliente
+PASS Don Trueque usa dos mostradores exclusivos y no abona mientras espera el canje
+PASS recibir el billete acredita una sola vez aunque el cliente aún esté guardándolo
+PASS el puesto queda reservado mientras el primer cliente despeja el mostrador
+PASS después de guardar el billete va directo a la salida
+PASS si todavía no logra salir del puesto, conserva el turno
+PASS el primer paso libera el puesto y conserva la meta exterior
+PASS el canje cancelado conserva el saldo y cede el mostrador al siguiente cliente
+PASS la salida conserva el pago y vuelve a admitir un cliente en el puesto liberado
+PASS un relevo puede recibir dinero después del canje anterior
+PASS una interrupción después de recoger el billete conserva el pago y libera el turno
+PASS Petro Villa espera contacto aunque ya haya pasado la duración de autorización
+PASS el toque del terminal se registra una sola vez
+PASS el terminal completa la autorización después del toque
+PASS el cliente autorizado sale y deja libre el terminal
+PASS una visita sin contacto deja el terminal libre sin registrar carga
 PASS si la entrada se bloquea libera su reserva y regresa directamente a la acera
 PASS la salida sin entrar completa la visita sin cobro
 PASS al empezar llena la zona del jugador sin enviar clientes a locales lejanos
-PASS al viajar con M repuebla la zona de llegada en el acto
+PASS al viajar con M repuebla el interior y conserva aparte los doce peatones de la calle
 PASS al llegar ya hay un cliente comprando dentro, otro en la puerta y otro camina hacia el local
 PASS el cliente de la puerta empieza su rutina dentro
-PASS con el cupo lleno libera un paseante lejano y envía otro cliente
+PASS las visitas se reponen dentro del margen reservado para locales
 PASS no supera la capacidad del local
+PASS recluta al peatón a 34 m que ya camina por esa acera sin moverlo al asignarle la visita
+PASS da prioridad al peatón que puede llegar más pronto aunque otro aparezca primero en el pool
+PASS al acercarse a pie puebla el interior fuera de cámara y envía transeúntes por la acera
+PASS la alarma aparta a los que venían y deja al comercio vecino operativo
+PASS el civil de reacción libera su cupo y el local en alarma no repone clientes
+PASS al bajar la alarma se retoman las llegadas sin volver a sembrar civiles dentro
 PASS el traspaso conserva sus extremos y acelera y frena suavemente
 PASS el producto pasa por el lector antes de llegar a la zona de entrega aunque cambie la duración
 PASS el producto va del estante a la mano, al mostrador, al cajero y de vuelta al cliente
@@ -65,4 +102,4 @@ PASS el pago dura lo que el guion necesita para pasar dinero y vuelto
 PASS el cliente que ya estaba dentro empieza en su puesto y completa la compra
 PASS no se crea un cliente dentro si el local está lleno
 PASS el cliente que solo mira se va sin comprar y libera su lugar
-STREET_TESTS_PASSED 67
+STREET_TESTS_PASSED 104

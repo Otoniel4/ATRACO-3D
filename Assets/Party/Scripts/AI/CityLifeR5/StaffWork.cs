@@ -19,6 +19,11 @@ namespace Alarma.AI.CityLife
 
         public bool Paused { get; set; }
 
+        public void Attend()
+        {
+            next = Mathf.Min(next, Mathf.Max(Time.time, until));
+        }
+
         public void Configure(Transform[] work, PedestrianReach hand, Animator body, bool useGesture, float seconds, float minRest, float maxRest)
         {
             points = work; reach = hand; animator = body; gesture = useGesture;

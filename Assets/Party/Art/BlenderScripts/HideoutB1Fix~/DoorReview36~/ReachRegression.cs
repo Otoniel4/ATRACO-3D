@@ -9,7 +9,8 @@ namespace UnityEngine
     public class DefaultExecutionOrder:Attribute{public DefaultExecutionOrder(int n){}}
     public class MonoBehaviour {public Transform transform;public string name=>transform.name;}
     public enum HumanBodyBones{RightUpperArm,RightLowerArm,RightHand,Spine}
-    public static class Time {public static float time,deltaTime=1f/60;}
+    public static class Time {public static float time,deltaTime=1f/60;public static int frameCount;}
+    public struct Bounds {public Vector3 min,max;}
 }
 namespace Alarma.AI.CityLife
 {
@@ -58,14 +59,35 @@ class ReachRegression
             var before=grip.position;
             for(int frame=0;frame<120;frame++)
             {
+                Time.frameCount++;
                 Call(reach,"Update");Time.time+=Time.deltaTime;reach.ReachSurface(contact);Call(reach,"LateUpdate");
             }
             Check(reach.HasContact,"El NPC completa contacto sin una orden del jugador");
             Check((reach.PalmPosition-contact.position).magnitude<.005f,"Palma orientada queda a menos de 5 mm");
             Check(MathF.Abs((upper.position-lower.position).magnitude-.2f)<.0001f,"No estira brazo");
+            Time.frameCount++;
+            Call(reach, "Update");
+            Check((reach.PalmPosition - contact.position).magnitude > .035f, "Se reprodujo la pose de reposo antes de comprobar el contacto");
+            Check(reach.TryGetSolvedHand(contact, out var solvedPalm, out _) && (solvedPalm - contact.position).magnitude < .005f,
+                "El contacto conserva la palma real después de restaurar el esqueleto");
+            Check(!reach.TryGetSolvedHand(tooFar, out _, out _), "Otro objetivo no reutiliza la muestra");
+            Time.frameCount++;
+            Check(!reach.TryGetSolvedHand(contact, out _, out _), "Una muestra vencida no permite transferir el objeto");
             reach.Release(contact);
             for(int frame=0;frame<30;frame++){Call(reach,"Update");Time.time+=Time.deltaTime;Call(reach,"LateUpdate");}
             Check(!reach.HasContact && (grip.position-before).magnitude<.0001f,"Libera mano y restaura reposo sin deriva");
+            var pocket = Bone("Bolsillo", null, reach.CashPocketPoint);
+            for (int frame = 0; frame < 90; frame++)
+            {
+                Call(reach, "Update");
+                Time.time += Time.deltaTime;
+                reach.ReachObject(pocket, true);
+                reach.UseUprightPayment();
+                reach.SetObjectPose(root.forward, Vector3.down, .45f);
+                Call(reach, "LateUpdate");
+            }
+            Check((reach.PalmPosition - pocket.position).magnitude <= .045f,
+                "La palma con billete llega al bolsillo en la postura del canje");
         }
         Console.WriteLine("REACH_REGRESSION_PASSED "+checks);
     }

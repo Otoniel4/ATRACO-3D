@@ -13,8 +13,60 @@ static class Transfers44
     static void Check(bool value,string text){if(!value)throw new Exception(text);checks++;}
     static Vector3 V(JsonElement a)=>new(a.GetProperty("x").GetSingle(),a.GetProperty("y").GetSingle(),a.GetProperty("z").GetSingle());
     static void Place(ShoppingPresentation v,GameObject item,ItemPlace place)=>typeof(ShoppingPresentation).GetMethod("Place",Flags).Invoke(v,new object[]{item,place,Field("productPose").GetValue(v)});
+    static void CashApproach()
+    {
+        var shop = new ShopActivity();
+        var root = new GameObject("Cliente");
+        var palm = new GameObject("Palma").transform;
+        var cash = new GameObject("Billetes");
+        cash.renderer = new Renderer { gameObject = cash, localBounds = new Bounds(Vector3.zero, new Vector3(.09f,.01f,.045f)) };
+        var view = new ShoppingPresentation { transform = root.transform };
+        view.Configure(shop, palm);
+        Field("money").SetValue(view, cash);
+        var pose = Field("moneyPose").GetValue(view);
+        var place = typeof(ShoppingPresentation).GetMethod("Place", Flags);
+        void PlaceCash(ItemPlace target) => place.Invoke(view, new[] { cash, (object)target, pose });
+        PlaceCash(ItemPlace.CustomerHand);
+        var reference = typeof(ShoppingPresentation).GetMethod("Reference", Flags);
+        Vector3 Endpoint(ItemPlace target) => (Vector3)reference.Invoke(view, new[] { cash, pose, (object)target });
+        Check(Endpoint(ItemPlace.CustomerHand).y > Endpoint(ItemPlace.CashierHand).y,
+            "Al pagar, la palma del cliente queda sobre el billete y la del cajero debajo");
+        palm.position = view.CustomerContact.Value;
+        PlaceCash(ItemPlace.CustomerHand);
+        Time.time += .5f;
+        PlaceCash(ItemPlace.CustomerHand);
+        shop.exchange.bag.position = new Vector3(0,1.3f,.4f);
+        PlaceCash(ItemPlace.CashierHand);
+        Check((view.CustomerContact.Value - palm.position).magnitude > .3f, "Donante debe avanzar hacia el punto de entrega");
+        shop.exchange.cashier.position = view.CashierContact.Value;
+        palm.position = view.CustomerContact.Value * .5f;
+        PlaceCash(ItemPlace.CashierHand);
+        Check(cash.transform.parent == palm, "El cajero no recibe los billetes si el donante aún está lejos");
+        palm.position = view.CustomerContact.Value + Vector3.up * .028f;
+        PlaceCash(ItemPlace.CashierHand);
+        shop.exchange.cashier.position = view.CashierContact.Value + Vector3.up * .026f;
+        Time.time += .5f;
+        PlaceCash(ItemPlace.CashierHand);
+        Check(cash.transform.parent == palm, "La mano alineada en planta pero demasiado alta no toma el billete");
+        shop.exchange.cashier.position = view.CashierContact.Value;
+        PlaceCash(ItemPlace.CashierHand);
+        Time.time += .08f;
+        PlaceCash(ItemPlace.CashierHand);
+        Check(cash.transform.parent == palm, "El donante espera mientras cierran los dedos del receptor");
+        Time.time += .12f;
+        PlaceCash(ItemPlace.CashierHand);
+        Time.time += .5f;
+        PlaceCash(ItemPlace.CashierHand);
+        Check(cash.transform.parent == shop.exchange.cashier, "Después de alcanzar ambos extremos los billetes cambian de mano");
+        Field("money").SetValue(view, null);
+        Field("change").SetValue(view, cash);
+        Check(Endpoint(ItemPlace.CashierHand).y > Endpoint(ItemPlace.CustomerHand).y,
+            "Al dar vuelto se invierten los papeles");
+    }
+
     static void Main()
     {
+        CashApproach();
         using var catalog=JsonDocument.Parse(File.ReadAllText("Assets/Party/Art/Props/ShopObjects/catalog.json"));
         foreach(var row in catalog.RootElement.GetProperty("items").EnumerateArray())
         foreach(float yaw in new[]{0f,90f,180f,270f})
@@ -71,9 +123,25 @@ static class Transfers44
                     Check((item.transform.position-start).magnitude<.00001f,"Espera también el apoyo izquierdo");
                     customerSupport.Contact=sellerSupport.Contact=true;
                 }
+                if (definition.Id == "Pizza" && destination is ItemPlace.CustomerHand or ItemPlace.CashierHand)
+                {
+                    var second = destination == ItemPlace.CustomerHand ? customerSupport : sellerSupport;
+                    second.Distance = .018f;
+                    for (int f = 0; f < 10; f++)
+                    {
+                        Time.time += 1f / 60f;
+                        Place(view, item, destination);
+                    }
+                    Check((item.transform.position - start).magnitude < .00001f,
+                        "La pizza sigue apoyada si la segunda mano se queda a 18 mm del borde");
+                    second.Distance = 0f;
+                }
                 Place(view,item,destination);
+                if (destination is ItemPlace.CustomerHand or ItemPlace.CashierHand)
+                    Check((item.transform.position - start).magnitude < .00001f,
+                        "El producto sigue en su apoyo mientras empieza a cerrar la mano");
                 Vector3 previous=item.transform.position;
-                for(int f=0;f<24;f++)
+                for(int f=0;f<36;f++)
                 {
                     Time.time+=1f/60f;Place(view,item,destination);
                     Check((item.transform.position-previous).magnitude<.025f,"Continuidad de posición "+definition.Id);
@@ -85,10 +153,49 @@ static class Transfers44
                     var target=destination==ItemPlace.Drop?shop.exchange.drop.position:shop.exchange.bag.position;
                     Check((support-target).magnitude<.00001f,"La base queda sobre el mostrador");
                 }
+                if (definition.Id is "LataCola" or "Aceite" or "Cereal")
+                {
+                    if (destination == ItemPlace.Drop)
+                    {
+                        var lateralGrip = view.CashierGripOffset;
+                        lateralGrip.y = 0f;
+                        Check(Vector3.Dot(lateralGrip.normalized, seller.transform.right) > .98f,
+                            "El envase queda listo para la mano derecha del cajero");
+                        Check(!view.CashierProductSupport.HasValue, "Un envase en la bandeja todavía no cuenta como escaneado");
+                    }
+                    if (destination == ItemPlace.CashierHand)
+                    {
+                        Check(view.CashierProductSupport.HasValue, "El lector puede seguir el envase después del agarre");
+                        item.renderer.enabled = false;
+                        Check(!view.CashierProductSupport.HasValue, "El lector no cuenta un producto invisible");
+                        item.renderer.enabled = true;
+                        var palm = view.CashierProductSupport.Value + view.CashierGripOffset;
+                        Check((palm - shop.exchange.cashier.position).magnitude < .00001f,
+                            "La separación de la palma se conserva durante el escaneo");
+                    }
+                    if (destination == ItemPlace.Bag)
+                    {
+                        var lateralGrip = view.ProductGripOffset;
+                        lateralGrip.y = 0f;
+                        Check(Vector3.Dot(lateralGrip.normalized, root.transform.right) > .98f,
+                            "La bandeja presenta el lateral para la mano derecha del comprador");
+                    }
+                }
                 Check(item.name==definition.Id,"Conserva identidad del objeto");
                 if(destination==ItemPlace.CustomerHand) Check(view.HasPickedUp,"Detiene acercamiento de pies cuando ya lo sostiene");
+                if (definition.Id == "Pizza" && destination is ItemPlace.CustomerHand or ItemPlace.CashierHand)
+                {
+                    var second = destination == ItemPlace.CustomerHand ? customerSupport : sellerSupport;
+                    Check(second.Following != null, "Al levantar la pizza, el segundo brazo sigue a la primera palma");
+                }
+                if (destination == ItemPlace.Bag)
+                    Check(!view.CollectionReady, "La compra en la bandeja todavía no se puede llevar");
                 if(destination==ItemPlace.CustomerHand)
                 {
+                    Check(view.CollectionReady, "La compra se puede llevar cuando queda asegurada en la mano");
+                    item.renderer.enabled = false;
+                    Check(!view.CollectionReady, "La recogida exige un producto visible en la mano");
+                    item.renderer.enabled = true;
                     var beforeTurn=item.transform.position;var heading=root.transform.rotation;
                     root.transform.rotation=Quaternion.AngleAxis(180,Vector3.up)*heading;
                     Place(view,item,destination);

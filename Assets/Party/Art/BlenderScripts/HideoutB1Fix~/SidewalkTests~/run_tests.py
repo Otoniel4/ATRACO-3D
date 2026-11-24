@@ -25,9 +25,10 @@ ref = pack/f'ref/net{major}.0'
 street = ROOT/'Assets/Party/Scripts/AI/Street'
 sources = [HERE/'StreetStubs.cs',HERE/'StreetTests.cs',street/'SidewalkGraph.cs',street/'SidewalkWalker.cs',street/'SidewalkClearance.cs',
            HERE/'VisitTests.cs',street/'SidewalkVisit.cs',HERE/'PopulationTests.cs',street/'SidewalkPopulation.cs',
-           ROOT/'Assets/Party/Scripts/Core/Contracts/ITrafficSignals.cs']
+           ROOT/'Assets/Party/Scripts/Core/Contracts/ITrafficSignals.cs',
+           ROOT/'Assets/Party/Scripts/Core/Events/AlertChannel.cs']
 domain = street.parent / 'CityLifeR5/Domain'
-sources.extend(domain / name for name in ('PedestrianRoutine.cs', 'ShopQueue.cs', 'ShopService.cs', 'CounterChoreography.cs'))
+sources.extend(domain / name for name in ('PedestrianRoutine.cs', 'ShopQueue.cs', 'CheckoutLanes.cs', 'ShopService.cs', 'CounterChoreography.cs'))
 sources.append(HERE / 'CounterTests.cs')
 assembly = OUT/'StreetTests.dll'
 args = ['-target:exe', f'-out:"{assembly}"', '-nologo']
@@ -37,6 +38,9 @@ rsp = OUT/'StreetTests.rsp'
 rsp.write_text('\n'.join(args),encoding='utf-8')
 subprocess.run([dotnet,str(compiler),'@'+str(rsp)],cwd=ROOT,check=True)
 (OUT/'StreetTests.runtimeconfig.json').write_text(json.dumps({'runtimeOptions':{'tfm':f'net{major}.0','framework':{'name':'Microsoft.NETCore.App','version':f'{major}.0.0'}}}),encoding='utf-8')
-result = subprocess.run([dotnet,str(assembly)],cwd=ROOT,check=True,capture_output=True,text=True,encoding='utf-8')
+result = subprocess.run([dotnet,str(assembly)],cwd=ROOT,capture_output=True,text=True,encoding='utf-8')
+if result.returncode:
+    print(result.stdout + result.stderr, end='', file=sys.stderr)
+    result.check_returncode()
 (HERE/'runtime-results.txt').write_text(result.stdout,encoding='utf-8')
 print(result.stdout,end='')

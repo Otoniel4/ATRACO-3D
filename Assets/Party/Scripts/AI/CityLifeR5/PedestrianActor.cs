@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 
 namespace Alarma.AI.CityLife
@@ -15,11 +16,18 @@ namespace Alarma.AI.CityLife
         private ShoppingPresentation shopping;
         [SerializeField] private Transform grip;
         private PedestrianReach reach;
+        private PedestrianDiningPose diningPose;
+        private int customerId;
+        private bool recordedMealContact;
         private readonly CommerceHandMotion purchaseHand = new CommerceHandMotion();
         private Transform doorTouch, pocket, streetReturn;
+        private Transform serviceTouch;
+        private BarterExchange activeBarter;
         private Vector3 doorFacing, doorStand;
         private float doorWait, blockedEntry;
         private float contactWait;
+        private float cashPhaseWait;
+        private PedestrianState cashPhase;
         private const float PalmOnPlate = .03f;
         private readonly DoorCrossing crossing = new DoorCrossing();
         private bool doorReported;
@@ -29,32 +37,50 @@ namespace Alarma.AI.CityLife
         [SerializeField] private int walletCents;
         public void ConfigureGrip(Transform hand){grip=hand;}
         public Transform Grip=>grip;
+
+        public PedestrianReach ConfigureReach()
+        {
+            if (grip == null) throw new InvalidOperationException($"{name}: falta el punto de agarre de la mano.");
+            var hand = GetComponent<PedestrianReach>() ?? gameObject.AddComponent<PedestrianReach>();
+            hand.Configure(grip);
+            return hand;
+        }
+
         public int WalletCents => routine?.WalletCents ?? 0;
+        public bool ServiceFinishing => routine != null && shop.IsService && routine.ServiceFinishing;
+        public bool HasClearedExit => streetReturn != null && shop.Entrance != null
+            && shop.Entrance.HasClearedThreshold(transform.position, streetReturn.position)
+            && (!shop.IsService || (transform.position - streetReturn.position).sqrMagnitude <= 9f);
         public void TryLeaveVisit()
         {
             doorWait = 0f;
             routine?.TryLeaveVisit();
         }
         public bool Begin(int id, Vector3 position, ShopActivity targetShop, PedestrianSettings settings, bool shopper, int routeStart,CityTrafficController traffic,
-            bool oneVisit = false, int? wallet = null)
+            bool oneVisit = false, int? wallet = null, bool? wantsToBuy = null)
         {
             if(targetShop==null || !targetShop.IsConfigured || traffic==null)return false;
             if (movement == null) Awake();
             if (!movement.Place(id, position, traffic)) return false;
             Prepare(targetShop, routeStart);
-            routine = new PedestrianRoutine(id, movement, shop.Lanes, shop.CreatePlan(settings, shopper, routeStart, oneVisit, wallet, id),shop.Service);
+            customerId = id;
+            routine = new PedestrianRoutine(id, movement, shop.Lanes,
+                shop.CreatePlan(settings, shopper, routeStart, oneVisit, wallet, id, wantsToBuy), shop.Service);
             routine.Start(); return !Failed;
         }
 
         // Cliente que el jugador encuentra ya dentro: aparece en su puesto mirando productos y sigue su visita.
-        public bool BeginInside(int id, ShopActivity targetShop, PedestrianSettings settings, int routeStart, CityTrafficController traffic, int wallet)
+        public bool BeginInside(int id, ShopActivity targetShop, PedestrianSettings settings, int routeStart, CityTrafficController traffic,
+            int wallet, bool? wantsToBuy = null, Func<Vector3, bool> canSeed = null)
         {
             if (targetShop == null || !targetShop.IsConfigured || traffic == null) return false;
             if (movement == null) Awake();
             Prepare(targetShop, routeStart);
-            routine = new PedestrianRoutine(id, movement, shop.Lanes, shop.CreatePlan(settings, true, routeStart, true, wallet, id), shop.Service);
+            customerId = id;
+            routine = new PedestrianRoutine(id, movement, shop.Lanes,
+                shop.CreatePlan(settings, true, routeStart, true, wallet, id, wantsToBuy, alreadyInside: true), shop.Service);
             int station = routine.BeginInside();
-            if (station < 0 || !movement.Place(id, shop.BrowsePoint(station).position, traffic))
+            if (station < 0 || !PlaceInside(id, shop.BrowsePoint(station).position, traffic, canSeed))
             {
                 routine.Reset(); routine = null;
                 return false;
@@ -63,11 +89,23 @@ namespace Alarma.AI.CityLife
             return !Failed;
         }
 
+        private bool PlaceInside(int id, Vector3 stand, CityTrafficController traffic, Func<Vector3, bool> canSeed)
+        {
+            if (canSeed != null && !canSeed(stand) || !movement.Place(id, stand, traffic)) return false;
+            if (canSeed == null || canSeed(transform.position)) return true;
+            movement.Suspend();
+            return false;
+        }
+
         private void Prepare(ShopActivity targetShop, int routeStart)
         {
             shop = targetShop; presentation.ResetView();
+            recordedMealContact = false;
             streetReturn = shop.WalkRoute.Length > 0 ? shop.WalkRoute[routeStart % shop.WalkRoute.Length] : null;
-            reach=GetComponent<PedestrianReach>();if(reach==null)reach=gameObject.AddComponent<PedestrianReach>();reach.Configure(grip);
+            reach = ConfigureReach();
+            if (shop.DiningSeatCount > 0 && diningPose == null)
+                diningPose = GetComponent<PedestrianDiningPose>() ?? gameObject.AddComponent<PedestrianDiningPose>();
+            if (shop.IsService) return;
             shopping=GetComponent<ShoppingPresentation>();if(shopping==null)shopping=gameObject.AddComponent<ShoppingPresentation>();shopping.Configure(shop,reach.PurchaseGrip);
         }
         private void Update()
@@ -80,30 +118,79 @@ namespace Alarma.AI.CityLife
                 if (doorWait < 5f) return;
             }
             else doorWait = 0f;
-            contactWait = shopping.WaitingForContact ? contactWait + Time.deltaTime : 0f;
-            if (contactWait > 10f)
+            if (shop.IsService)
             {
-                Debug.LogWarning($"Contacto bloqueado en {shop.Tasks.ShopId}, caja {routine.Lane}, estado {routine.State}: {shopping.ContactDescription}. Se cancela la visita sin dejar la fila bloqueada.", this);
+                UpdateServiceVisit();
+                return;
+            }
+            var exchange = shop.ExchangeFor(routine.Lane);
+            bool waitingAtReader = exchange.WaitingAtReader(routine, shopping.CashierProductSupport);
+            bool collecting = routine.State == PedestrianState.Collecting;
+            bool waitingForCollection = collecting && routine.StateSeconds >= routine.Timing.Bag * .9f && !shopping.CollectionReady;
+            bool waitingForContact = routine.Interaction && (shopping.WaitingForContact || waitingAtReader || waitingForCollection);
+            // El reloj de la compra se pausa con el contacto. El plazo de caja sigue aunque el contacto oscile.
+            if (cashPhase != routine.State) { cashPhase = routine.State; cashPhaseWait = 0f; }
+            if (cashPhase == PedestrianState.Paying || cashPhase == PedestrianState.ReceivingReceipt || cashPhase == PedestrianState.Scanning)
+                cashPhaseWait += Time.deltaTime;
+            contactWait = waitingForContact ? contactWait + Time.deltaTime : 0f;
+            float phaseLimit = cashPhase == PedestrianState.Scanning ? routine.Timing.Scan + 7f : 8f;
+            string purchaseIssue = routine.Interaction ? shopping.PurchaseIssue : null;
+            if (purchaseIssue != null || contactWait > 10f || cashPhaseWait > phaseLimit)
+            {
+                string detail = purchaseIssue ?? (waitingAtReader ? exchange.ReaderContactDescription : waitingForCollection
+                    ? "el comprador aún no aseguró el producto de la bandeja" : shopping.ContactDescription);
+                Debug.LogWarning($"Contacto bloqueado en {shop.Tasks.ShopId}, caja {routine.Lane}, estado {routine.State}: {detail}. Se cancela la visita sin dejar la fila bloqueada.", this);
                 routine.CancelInteraction();
                 shopping.ResetView();
                 contactWait = 0f;
+                cashPhaseWait = 0f;
+                waitingForContact = false;
             }
-            routine.Tick(shopping.WaitingForContact ? 0f : Time.deltaTime);movement.Pin(routine.Interaction);
+            float step = waitingForContact ? 0f : Time.deltaTime;
+            if (collecting && !shopping.CollectionReady)
+                step = Mathf.Min(step, Mathf.Max(0f, routine.Timing.Bag * .9f - routine.StateSeconds));
+            if (routine.State == PedestrianState.ServingMeal && shopping.MealIsOnTable)
+                routine.MealServed = true;
+            routine.MealUseActive = shopping.MealUseActive;
+            var previous = routine.State;
+            routine.Tick(step);
+            if (routine.OrdersFood && previous == PedestrianState.Placing && routine.State == PedestrianState.Scanning)
+                shop.PrepareDish(routine.MenuItem);
+            UpdateDiningPose(previous);
+            bool inspecting = routine.State == PedestrianState.InspectingGarment || routine.State == PedestrianState.TryingOn;
+            movement.Pin(routine.Interaction || inspecting || routine.AtTable);
             visibleState=routine.State;walletCents=routine.Session?.WalletCents??0;
-            var exchange = shop.ExchangeFor(routine.Lane);
+            exchange = shop.ExchangeFor(routine.Lane);
             var frame = exchange.Frame(routine);
             LookAtTask(exchange);
             // En el mostrador da medio paso adelante para alcanzar sin estirarse de más.
-            if (frame.CustomerApproach) movement.ApproachDoor(exchange.LeanPoint(reach, shopping.ProductGripOffset, shopping.TwoHands));
+            if (frame.CustomerApproach)
+            {
+                bool cash = !shop.Tasks.IsWithdrawal && (routine.State == PedestrianState.Paying
+                    || routine.State == PedestrianState.ReceivingReceipt);
+                movement.ApproachDoor(exchange.LeanPoint(reach, shopping.ProductGripOffset, shopping.TwoHands,
+                    routine.State == PedestrianState.Collecting, cash ? shopping.CustomerContact : null));
+            }
             else if (routine.State == PedestrianState.PickingUp && routine.Session != null && !shopping.HasPickedUp)
             {
                 Vector3 product = shopping.PickupContact ?? shop.ProductPoint(routine.Session.Station).position;
-                Vector3 toward = Vector3.ProjectOnPlane(product - transform.position, Vector3.up).normalized;
-                Vector3 stand = product - toward * .38f;
+                Vector3 shelf = shop.ProductPoint(routine.Session.Station).position;
+                Vector3 toward = Vector3.ProjectOnPlane(shelf - shop.BrowsePoint(routine.Session.Station).position, Vector3.up).normalized;
+                if (toward.sqrMagnitude < .001f) toward = transform.forward;
+                Vector3 stand = product - toward * .29f;
                 stand.y = transform.position.y;
                 movement.ApproachDoor(shopping.TwoHands ? stand : reach.AlignSurfaceStand(product, stand, toward));
             }
             if (routine.Interaction) exchange.Drive(routine, frame, reach, Pocket, purchaseHand, shopping.CustomerContact, shopping.CashierContact, shopping.ProductGripHeight, shopping.ProductGripOffset, shopping.CashierGripOffset, shopping.TwoHands);
+            else if (routine.AtTable) AnimateDiningHand();
+            else if (routine.OrdersFood && routine.HoldingBag) CarryOrder();
+            else if (routine.Carrying && shopping.CarriesClothingProduct)
+            {
+                if (routine.State == PedestrianState.TryingOn) movement.Face(shop.FittingMirrorFace(routine.FittingRoom));
+                float lift = inspecting ? Mathf.Sin(Mathf.PI * routine.GarmentGestureProgress) : 0f;
+                float side = shopping.TwoHands ? shopping.GarmentPalmSide : reach.GarmentNaturalSide;
+                purchaseHand.Follow(reach, reach.GarmentPalm(side, lift), 1.35f, .13f);
+            }
             else if (routine.Carrying && UsesCatalog && !shopping.TwoHands)
             {
                 // Caminando con el producto en una mano: el brazo sigue el clip de caminar y la mano solo lo sujeta.
@@ -113,7 +200,145 @@ namespace Alarma.AI.CityLife
             else if (routine.Carrying && (!routine.HoldingBag || UsesCatalog))
                 purchaseHand.Follow(reach, transform.TransformPoint(new Vector3(.24f, 1.22f, .28f)), 1.2f, .12f, !shop.Tasks.IsWithdrawal);
             else purchaseHand.Release();
-            presentation.Refresh(routine, movement.Speed, !UsesCatalog);shopping.Refresh(routine, frame);
+            presentation.Refresh(routine, movement.Speed, !UsesCatalog, shop.FittingRoomCount > 0 || routine.OrdersFood);
+            shopping.Refresh(routine, frame);
+        }
+
+        private void CarryOrder()
+        {
+            float stride = Mathf.Min(movement.Speed, 1.6f);
+            float pulse = Mathf.Sin(Time.time * 7.8f + (customerId & 7)) * .008f * stride;
+            Vector3 hold = shopping.OrderPalm(transform.position, shopping.TwoHands ? .39f : .29f, 1.17f + pulse);
+            purchaseHand.Follow(reach, shopping.CustomerContact ?? hold, 1.65f, .11f);
+        }
+
+        private void UpdateDiningPose(PedestrianState previous)
+        {
+            if (diningPose == null) return;
+            if (!routine.AtTable)
+            {
+                diningPose.Blend(null, 0f);
+                return;
+            }
+            var seat = shop.DiningSeatAt(routine.DiningSeat);
+            movement.Face(transform.position + seat.Seat.forward);
+            diningPose.Blend(seat, routine.SeatProgress);
+#if UNITY_EDITOR
+            if (previous != routine.State && routine.State == PedestrianState.Eating)
+                shop.LogVisit(customerId, $"llevó su pedido y lo dejó en la mesa {seat.Table}");
+            if (!recordedMealContact && shopping.MealTasted)
+            {
+                recordedMealContact = true;
+                shop.LogVisit(customerId, $"consumió del pedido tras alcanzar la boca en la mesa {seat.Table}");
+            }
+            if (previous == PedestrianState.ServingMeal && routine.State == PedestrianState.StandingUp)
+                shop.LogVisit(customerId, $"no pudo apoyar el pedido en la mesa {seat.Table} y se lo lleva ({shopping.ContactDescription})");
+#endif
+        }
+
+        private void AnimateDiningHand()
+        {
+            if (routine.State == PedestrianState.ServingMeal)
+            {
+                purchaseHand.Follow(reach, shopping.CustomerContact, 1.4f, .10f, true);
+                return;
+            }
+            if (routine.State == PedestrianState.Eating)
+            {
+                var seat = shop.DiningSeatAt(routine.DiningSeat);
+                shopping.UseMeal(reach, purchaseHand, seat.Seat, diningPose.Mouth(seat.Seat), routine.FinishingMeal);
+                return;
+            }
+            if (routine.State == PedestrianState.SittingDown)
+            {
+                var seat = shop.DiningSeatAt(routine.DiningSeat).Seat;
+                var approach = shop.DiningSeatAt(routine.DiningSeat).Approach;
+                Vector3 body = Vector3.Lerp(transform.position, new Vector3(seat.position.x, approach.position.y, seat.position.z),
+                    routine.SeatProgress);
+                float height = Mathf.Lerp(1.17f, seat.position.y - body.y + .45f, routine.SeatProgress);
+                purchaseHand.Follow(reach, shopping.OrderPalm(body, .30f, height), 1.35f, .11f);
+            }
+            else if (routine.State == PedestrianState.StandingUp && !routine.MealServed) CarryOrder();
+            else purchaseHand.Release();
+        }
+
+        private void UpdateServiceVisit()
+        {
+            bool wasWorking = routine.State == PedestrianState.UsingService;
+            routine.Tick(Time.deltaTime);
+            bool working = routine.State == PedestrianState.UsingService;
+            bool bartering = routine.State == PedestrianState.Bartering;
+            movement.Pin(working || bartering);
+            if (routine.State == PedestrianState.ClearingCounter && movement.Speed > .08f)
+                routine.ClearBarterCounter();
+            if (!bartering) ReleaseBarter();
+            else
+            {
+                activeBarter = shop.BarterAt(routine.Lane);
+                movement.Face(activeBarter.Desk);
+                movement.ApproachDoor(reach.AlignSurfaceStand(activeBarter.Desk, activeBarter.CustomerStand.position, transform.forward));
+                var result = activeBarter.Tick(reach, Time.deltaTime);
+                if (result == BarterExchange.Result.CashPickedUp)
+                {
+                    if (!routine.AcceptBarterCash())
+                    {
+                        routine.CancelBarter();
+                        ReleaseBarter();
+                    }
+                }
+                else if (result == BarterExchange.Result.Finished)
+                {
+                    if (!routine.FinishBarter()) routine.CancelBarter();
+                    movement.Pin(false);
+                    ReleaseBarter();
+                }
+                else if (result == BarterExchange.Result.Cancelled)
+                {
+                    routine.CancelBarter();
+                    movement.Pin(false);
+                    ReleaseBarter();
+                }
+            }
+            if (working)
+            {
+                int station = routine.Session.Station;
+                if (!wasWorking && !shop.Tasks.RequiresServiceContact) shop.AttendService(station);
+                Transform contact = shop.ProductPoint(station);
+                movement.Face(contact.position);
+                bool pressesTerminal = routine.WaitingForServiceContact;
+                if (pressesTerminal || !shop.Tasks.RequiresServiceContact && (routine.StateSeconds < 2.2f || routine.StateSeconds % 9f < 1.25f))
+                {
+                    serviceTouch = contact;
+                    Vector3 stand = shop.BrowsePoint(station).position;
+                    movement.ApproachDoor(reach.AlignSurfaceStand(contact.position, stand, transform.forward));
+                    if (pressesTerminal)
+                    {
+                        reach.ReachObject(contact, true);
+                        reach.SetObjectPose(transform.forward, Vector3.down, 0f);
+                        if (reach.HasContact && routine.ConfirmServiceContact()) shop.AuthorizeService(station);
+                    }
+                    else reach.ReachSurface(contact);
+                }
+                else ReleaseServiceContact();
+            }
+            else ReleaseServiceContact();
+            visibleState = routine.State;
+            walletCents = routine.WalletCents;
+            presentation.Refresh(routine, movement.Speed, false);
+        }
+
+        private void ReleaseServiceContact()
+        {
+            if (serviceTouch == null) return;
+            reach.Release(serviceTouch);
+            serviceTouch = null;
+        }
+
+        private void ReleaseBarter()
+        {
+            if (activeBarter == null) return;
+            activeBarter.Release(reach);
+            activeBarter = null;
         }
 
         private void CheckEntryProgress()
@@ -163,6 +388,8 @@ namespace Alarma.AI.CityLife
         private bool WaitAtDoor()
         {
             var door = shop.Entrance;
+            if (door != null && CrossingDoor)
+                door.HoldForCrossing(transform.position);
             bool atDoor = AtDoorFront(door);
             if (atDoor && doorTouch == null) AcquireContact(door);
             float facing = doorTouch != null ? Vector3.Dot(transform.forward, doorFacing) : 0f;
@@ -181,7 +408,8 @@ namespace Alarma.AI.CityLife
             bool stepping = action.Step && facing >= .9f && movement.ApproachDoor(stand);
             if (routine.Carrying && UsesCatalog)
             {
-                purchaseHand.Follow(reach, transform.TransformPoint(new Vector3(.24f, 1.22f, .28f)), 1.2f, .12f);
+                if (routine.OrdersFood) CarryOrder();
+                else purchaseHand.Follow(reach, transform.TransformPoint(new Vector3(.24f, 1.22f, .28f)), 1.2f, .12f);
                 if (doorLeft == null) doorLeft = GetComponent<CommerceSupportHand>() ?? gameObject.AddComponent<CommerceSupportHand>();
                 if (action.Reach) doorLeft.ReachSurface(doorTouch);
                 shopping.Refresh(routine, shop.ExchangeFor(routine.Lane).Frame(routine));
@@ -197,8 +425,7 @@ namespace Alarma.AI.CityLife
         // mitad de paso) y sin otro cliente entre él y la puerta (ese empuja primero).
         private bool AtDoorFront(ShopDoor door)
         {
-            bool crossingState = routine.State == PedestrianState.Entering || routine.State == PedestrianState.Leaving;
-            if (!crossingState || door == null || !door.InReach(transform.position) || OpenEnough(door)) return false;
+            if (!CrossingDoor || door == null || !door.InReach(transform.position) || OpenEnough(door)) return false;
             if (streetReturn != null && door.OnSameSide(transform.position, streetReturn.position) != (routine.State == PedestrianState.Entering)) return false;
             if (!movement.AtStepEnd && movement.Speed > .05f) return false;
             Vector3 toDoor = door.Gateway.position - transform.position;
@@ -207,8 +434,11 @@ namespace Alarma.AI.CityLife
                 || !Physics.Raycast(transform.position + Vector3.up, toDoor.normalized, toDoor.magnitude, 1 << 29, QueryTriggerInteraction.Ignore);
         }
 
-        // Camina recién con la hoja abierta del todo; si algo la frena a medio abrir, tras dos empujes pasa igual.
-        private bool OpenEnough(ShopDoor door) => door != null && (door.FullyOpen || (door.CanPass && crossing.Pushes >= 2));
+        private bool CrossingDoor => routine.State == PedestrianState.Entering
+            || routine.State == PedestrianState.ClearingCounter || routine.State == PedestrianState.Leaving;
+
+        // Al abrirse lo suficiente, el grafo verifica el cuerpo contra la hoja en cada paso.
+        private static bool OpenEnough(ShopDoor door) => door != null && door.CanPass;
 
         // Placa de empuje de su hoja; si la puerta no la ofrece, empuja en el centro mirando hacia la puerta.
         private void AcquireContact(ShopDoor door)
@@ -246,10 +476,14 @@ namespace Alarma.AI.CityLife
         public void Suspend()
         {
             purchaseHand.Release();
+            diningPose?.Blend(null, 0f);
             ReleaseDoor();
+            ReleaseServiceContact();
+            ReleaseBarter();
             doorWait = 0f;
             blockedEntry = 0f;
             contactWait = 0f;
+            cashPhaseWait = 0f;
             streetReturn = null;
             if (routine != null) { routine.Reset(); routine = null; }
             if(shopping!=null)shopping.ResetView();

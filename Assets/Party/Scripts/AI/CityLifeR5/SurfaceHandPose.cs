@@ -49,5 +49,16 @@ namespace Alarma.AI.CityLife
         public Vector3 WristTarget(Vector3 point, Quaternion rotation) => point - rotation * offset;
         // Dónde queda la palma con la muñeca en ese punto y ese giro (lo inverso de WristTarget).
         public Vector3 PalmAt(Vector3 wrist, Quaternion rotation) => wrist + rotation * offset;
+
+        public Quaternion LimitBend(Quaternion rotation, Vector3 forearm, float degrees)
+        {
+            Vector3 fingers = rotation * frame * Vector3.forward;
+            float dot = Mathf.Clamp(Vector3.Dot(forearm, fingers), -1f, 1f);
+            float angle = (float)(System.Math.Acos(dot) * (180.0 / System.Math.PI));
+            if (angle <= degrees) return rotation;
+            Vector3 limited = Quaternion.Slerp(Quaternion.identity,
+                Quaternion.FromToRotation(forearm, fingers), degrees / angle) * forearm;
+            return Quaternion.FromToRotation(fingers, limited) * rotation;
+        }
     }
 }

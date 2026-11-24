@@ -7,7 +7,7 @@ namespace Alarma.AI.CityLife
         public CityPoint(float x,float y,float z){X=x;Y=y;Z=z;}
     }
     public interface IPedestrianMotor {bool MoveTo(CityPoint destination);bool HasArrived{get;}void Stop();}
-    public enum PedestrianState {Inactive,Walking,WaitingForEntry,Entering,Browsing,PickingUp,WaitingForSpace,Queueing,Placing,Scanning,Paying,ReceivingReceipt,Collecting,ClearingCounter,Leaving,Resting,Failed,Completed,ApproachingCounter}
+    public enum PedestrianState {Inactive,Walking,WaitingForEntry,Entering,Browsing,PickingUp,WaitingForSpace,Queueing,Placing,Scanning,Paying,ReceivingReceipt,Collecting,ClearingCounter,Leaving,Resting,Failed,Completed,ApproachingCounter,UsingService,ApproachingBarter,Bartering,InspectingGarment,ApproachingFittingRoom,TryingOn,LeavingFittingRoom,WalkingToTable,ServingMeal,SittingDown,Eating,StandingUp}
     public sealed class PedestrianPlan
     {
         public CityPoint[] Walk=Array.Empty<CityPoint>(),Entry=Array.Empty<CityPoint>(),BrowseStations=Array.Empty<CityPoint>(),Exit=Array.Empty<CityPoint>();
@@ -15,12 +15,98 @@ namespace Alarma.AI.CityLife
         public CityPoint[][] Queues=Array.Empty<CityPoint[]>();
         public CityPoint[] Counters=Array.Empty<CityPoint>();
         public float BrowseSeconds=1.5f,RestSeconds=3f,TravelTimeout=80f,QueueTimeout=80f;
+        public float ServiceSeconds;
+        public bool RequiresServiceContact;
+        public bool Barter;
         public CounterTiming Timing=CounterTiming.Standard;
         // Puestos que mira antes del suyo y si al final compra: no todos los clientes se llevan algo.
         public int[] Looks=Array.Empty<int>();
         public bool Buys=true;
+        internal FittingRoomReservations FittingRooms;
+        internal DiningReservations Dining;
+        internal float MealSeconds;
+        internal int MenuItem;
+        internal int GarmentStations;
+        internal int PreferredStation = -1;
+        internal float InspectSeconds = 1.65f, FittingSeconds = 4.2f;
+        internal bool TryGarment;
         public int WalletCents=10000;
         public bool VisitsShop=true, OneVisit;
+    }
+
+    internal sealed class DiningReservations
+    {
+        internal const float SitSeconds = 1.35f, StandSeconds = 1.25f;
+        private readonly CityPoint[] approaches, counterExits;
+        private readonly int?[] owners;
+
+        internal DiningReservations(CityPoint[] approaches, CityPoint[] counterExits)
+        {
+            this.approaches = approaches;
+            this.counterExits = counterExits;
+            owners = new int?[approaches.Length];
+        }
+
+        internal CityPoint Approach(int seat) => approaches[seat];
+        internal CityPoint CounterExit(int lane) => counterExits[lane];
+
+        // Las plazas están ordenadas por mesa. Completa la mesa en uso antes de abrir la siguiente.
+        internal int Reserve(int customer)
+        {
+            int seat = Array.IndexOf(owners, customer);
+            if (seat >= 0) return seat;
+            seat = Array.IndexOf(owners, null);
+            if (seat >= 0) owners[seat] = customer;
+            return seat;
+        }
+
+        internal void Release(int seat, int customer)
+        {
+            if (seat >= 0 && owners[seat] == customer) owners[seat] = null;
+        }
+    }
+
+    internal sealed class FittingRoomReservations
+    {
+        private readonly int?[] owners;
+        private readonly CityPoint[] stands, entrances;
+        private readonly Action<int, bool> privacyChanged;
+
+        internal FittingRoomReservations(CityPoint[] stands, CityPoint[] entrances, Action<int, bool> privacyChanged)
+        {
+            this.stands = stands;
+            this.entrances = entrances;
+            this.privacyChanged = privacyChanged;
+            owners = new int?[stands.Length];
+        }
+
+        internal CityPoint Stand(int room) => stands[room];
+        internal CityPoint Entrance(int room) => entrances[room];
+
+        internal int Reserve(int id)
+        {
+            int start = (int)((uint)id % (uint)owners.Length);
+            for (int offset = 0; offset < owners.Length; offset++)
+            {
+                int room = (start + offset) % owners.Length;
+                if (owners[room].HasValue) continue;
+                owners[room] = id;
+                return room;
+            }
+            return -1;
+        }
+
+        internal void Privacy(int room, int id, bool closed)
+        {
+            if (owners[room] == id) privacyChanged(room, closed);
+        }
+
+        internal void Release(int room, int id)
+        {
+            if (owners[room] != id) return;
+            owners[room] = null;
+            privacyChanged(room, false);
+        }
     }
     // Máquina de tareas. Los tiempos de interacción empiezan al llegar, nunca durante el trayecto.
     public sealed class PedestrianRoutine
@@ -28,15 +114,35 @@ namespace Alarma.AI.CityLife
         private const float LookFraction=.7f, LookPatience=6f;
         private readonly int id;private readonly IPedestrianMotor motor;private readonly CheckoutLanes lanes;private readonly ShopService service;private readonly PedestrianPlan plan;
         private int point,queueIndex=-1,look,lane=-1;private float time;private bool browsing;private ShoppingSession session;
+        private bool serviceContact;
+        private int fittingRoom = -1;
+        internal int DiningSeat { get; private set; } = -1;
+        internal bool OrdersFood => plan.Dining != null;
+        internal int MenuItem => plan.MenuItem;
+        internal bool AtTable => State is PedestrianState.ServingMeal or PedestrianState.SittingDown or PedestrianState.Eating or PedestrianState.StandingUp;
+        internal float SeatProgress => State switch
+        {
+            PedestrianState.SittingDown => CounterChoreography.Blend(time / DiningReservations.SitSeconds),
+            PedestrianState.ServingMeal or PedestrianState.Eating => 1f,
+            PedestrianState.StandingUp => 1f - CounterChoreography.Blend(time / DiningReservations.StandSeconds),
+            _ => 0f
+        };
+        internal bool MealServed { get; set; }
+        internal bool MealUseActive { get; set; }
+        internal bool FinishingMeal => time >= plan.MealSeconds - 2.5f;
         public PedestrianState State{get;private set;}=PedestrianState.Inactive;
         public ShoppingSession Session=>session;
         // Caja donde hace fila o paga (-1 antes de elegir).
         public int Lane=>lane;
+        internal int FittingRoom => fittingRoom;
+        internal float GarmentGestureProgress => Math.Min(1f, time / (State == PedestrianState.TryingOn ? plan.FittingSeconds : plan.InspectSeconds));
         public float StateSeconds=>time;
+        public bool ServiceFinishing => State == PedestrianState.UsingService && !WaitingForServiceContact && plan.ServiceSeconds - time <= 6f;
+        internal bool WaitingForServiceContact => State == PedestrianState.UsingService && plan.RequiresServiceContact && !serviceContact;
         public CounterTiming Timing=>plan.Timing;
-        public bool Carrying=>session!=null && (session.Stage==ShoppingStage.InHand || session.Stage==ShoppingStage.Collected);
+        public bool Carrying=>session!=null && !session.BrowsingOnly && (session.Stage==ShoppingStage.InHand || session.Stage==ShoppingStage.Collected);
         public int WalletCents => plan.WalletCents;
-        public bool HoldingBag=>!service.IsWithdrawal && session!=null && session.Stage==ShoppingStage.Collected;
+        public bool HoldingBag=>!service.IsWithdrawal && session!=null && !session.BrowsingOnly && session.Stage==ShoppingStage.Collected;
         public bool Interaction=>State>=PedestrianState.Placing && State<=PedestrianState.Collecting || State==PedestrianState.PickingUp;
         // Puesto que está mirando ahora: primero los ajenos de plan.Looks y al final el reservado.
         public int BrowsingStation=>session==null?-1:look<plan.Looks.Length?plan.Looks[look]:session.Station;
@@ -54,8 +160,8 @@ namespace Alarma.AI.CityLife
         public int BeginInside()
         {
             if(!plan.VisitsShop || plan.Exit.Length==0 || plan.BrowseStations.Length==0 || !QueuesFit()
-               || !service.TryBegin(id,plan.WalletCents,out session)){session=null;return -1;}
-            look=plan.Looks.Length;point=0;
+               || !BeginSession()){session=null;return -1;}
+            look=session.BrowsingOnly ? 0 : plan.Looks.Length;point=0;
             Change(PedestrianState.Browsing);
             return session.Station;
         }
@@ -71,7 +177,7 @@ namespace Alarma.AI.CityLife
                     if(Timeout() || !motor.HasArrived)break;
                     if(++point<plan.Walk.Length)Move(plan.Walk[point]);else {motor.Stop();Change(plan.VisitsShop?PedestrianState.WaitingForEntry:PedestrianState.Resting);}break;
                 case PedestrianState.WaitingForEntry:
-                    if(service.TryBegin(id,plan.WalletCents,out session)){point=0;Change(PedestrianState.Entering);Move(plan.Entry[0]);}
+                    if(BeginSession()){point=0;Change(PedestrianState.Entering);Move(plan.Entry[0]);}
                     else if(time>(plan.OneVisit ? Math.Min(plan.QueueTimeout, 6f) : plan.QueueTimeout))FinishVisit();break;
                 case PedestrianState.Entering:
                     if(Timeout() || !motor.HasArrived)break;
@@ -79,9 +185,59 @@ namespace Alarma.AI.CityLife
                     else {look=0;Change(PedestrianState.Browsing);BrowseNext();}break;
                 case PedestrianState.Browsing:
                     Browse();break;
+                case PedestrianState.UsingService:
+                    if (WaitingForServiceContact)
+                    {
+                        if (time > 8f) BeginExit(direct: true);
+                        break;
+                    }
+                    if (plan.Barter)
+                    {
+                        if (time > plan.ServiceSeconds + plan.QueueTimeout) BeginExit(direct: true);
+                        else if (time >= plan.ServiceSeconds) JoinBarter();
+                        break;
+                    }
+                    if (time >= plan.ServiceSeconds)
+                    {
+                        if (!service.CompleteService(id)) { Fail(); break; }
+                        BeginExit(direct: true);
+                    }
+                    break;
+                case PedestrianState.ApproachingBarter:
+                    if (motor.HasArrived) { motor.Stop(); Change(PedestrianState.Bartering); }
+                    else if (time > 24f) BeginExit(direct: true);
+                    break;
+                case PedestrianState.Bartering:
+                    if (time > 30f) BeginExit(direct: true);
+                    break;
                 case PedestrianState.PickingUp:
                     if(time<timing.Pick)break;if(!service.PickUp(id)){Fail();break;}
+                    if (plan.FittingRooms != null) { Change(PedestrianState.InspectingGarment); break; }
                     Change(PedestrianState.WaitingForSpace);break;
+                case PedestrianState.InspectingGarment:
+                    if (time < plan.InspectSeconds) break;
+                    if (plan.TryGarment && session.Station < plan.GarmentStations) fittingRoom = plan.FittingRooms.Reserve(id);
+                    if (fittingRoom < 0) { Change(PedestrianState.WaitingForSpace); break; }
+                    Change(PedestrianState.ApproachingFittingRoom);
+                    Move(plan.FittingRooms.Stand(fittingRoom));
+                    break;
+                case PedestrianState.ApproachingFittingRoom:
+                    if (Timeout() || !motor.HasArrived) break;
+                    motor.Stop();
+                    plan.FittingRooms.Privacy(fittingRoom, id, true);
+                    Change(PedestrianState.TryingOn);
+                    break;
+                case PedestrianState.TryingOn:
+                    if (time < plan.FittingSeconds) break;
+                    plan.FittingRooms.Privacy(fittingRoom, id, false);
+                    Change(PedestrianState.LeavingFittingRoom);
+                    Move(plan.FittingRooms.Entrance(fittingRoom));
+                    break;
+                case PedestrianState.LeavingFittingRoom:
+                    if (Timeout() || !motor.HasArrived) break;
+                    ReleaseFittingRoom();
+                    Change(PedestrianState.WaitingForSpace);
+                    break;
                 case PedestrianState.WaitingForSpace:
                     int choice=lanes.Choose();if(choice>=0 && lanes[choice].TryJoin(id)){lane=choice;queueIndex=-1;Change(PedestrianState.Queueing);UpdateQueue();}
                     else if(time>plan.QueueTimeout)BeginExit();break;
@@ -100,13 +256,47 @@ namespace Alarma.AI.CityLife
                 case PedestrianState.Scanning:
                     if(time>=timing.Scan){if(service.Scan(id))Change(PedestrianState.Paying);else Fail();}break;
                 case PedestrianState.Paying:
-                    if(time>=timing.Pay){if(service.Pay(id)){if (!service.IsWithdrawal) Purchased?.Invoke();plan.WalletCents=session.WalletCents;Change(PedestrianState.ReceivingReceipt);}else BeginExit();}break;
+                    if(time>=timing.Pay){if(service.Pay(id)){if (!service.IsWithdrawal) Purchased?.Invoke();plan.WalletCents=session.WalletCents;Change(session.ChangeCents > 0 || service.IsWithdrawal ? PedestrianState.ReceivingReceipt : PedestrianState.Collecting);}else BeginExit();}break;
                 case PedestrianState.ReceivingReceipt:if(time>=timing.Change)Change(PedestrianState.Collecting);break;
                 case PedestrianState.Collecting:
-                    if(time<timing.Bag)break;if(!service.Collect(id)){Fail();break;}point=0;Change(PedestrianState.ClearingCounter);Move(plan.Exit[0]);break;
+                    if (time < timing.Bag) break;
+                    if (!service.Collect(id)) { Fail(); break; }
+                    point = 0;
+                    if (plan.MealSeconds > 0f) DiningSeat = plan.Dining.Reserve(id);
+                    Change(PedestrianState.ClearingCounter);
+                    Move(DiningSeat >= 0 ? plan.Dining.CounterExit(lane) : plan.Exit[0]);
+                    break;
                 case PedestrianState.ClearingCounter:
-                    if(Timeout() || !motor.HasArrived)break;
-                    lanes.Release(id);service.Release(id);NextExit();break;
+                    if (Timeout() || !motor.HasArrived) break;
+                    lanes.Release(id);
+                    service.Release(id);
+                    if (DiningSeat < 0) { NextExit(); break; }
+                    Change(PedestrianState.WalkingToTable);
+                    Move(plan.Dining.Approach(DiningSeat));
+                    break;
+                case PedestrianState.WalkingToTable:
+                    if (time > plan.TravelTimeout) { LeaveWithMeal(); break; }
+                    if (!motor.HasArrived) break;
+                    motor.Stop();
+                    MealServed = false;
+                    Change(PedestrianState.SittingDown);
+                    break;
+                case PedestrianState.SittingDown:
+                    if (time >= DiningReservations.SitSeconds) Change(PedestrianState.ServingMeal);
+                    break;
+                case PedestrianState.ServingMeal:
+                    if (MealServed) Change(PedestrianState.Eating);
+                    else if (time >= 4f) Change(PedestrianState.StandingUp);
+                    break;
+                case PedestrianState.Eating:
+                    if (time >= plan.MealSeconds && (!MealUseActive || time >= plan.MealSeconds + 5f))
+                        Change(PedestrianState.StandingUp);
+                    break;
+                case PedestrianState.StandingUp:
+                    if (time < DiningReservations.StandSeconds) break;
+                    if (MealServed) BeginExit();
+                    else LeaveWithMeal();
+                    break;
                 case PedestrianState.Leaving:
                     if(!Timeout() && motor.HasArrived)NextExit();break;
                 case PedestrianState.Resting:
@@ -124,17 +314,83 @@ namespace Alarma.AI.CityLife
                 else Timeout();
                 return;
             }
+            if (plan.ServiceSeconds > 0f) { motor.Stop(); serviceContact = false; Change(PedestrianState.UsingService); return; }
             if(!browsing){browsing=true;time=0;motor.Stop();}
             if(time<plan.BrowseSeconds*(looking?LookFraction:1f))return;
             if(looking){look++;BrowseNext();return;}
-            if(plan.Buys)Change(PedestrianState.PickingUp);else BeginExit();
+            if (session.BrowsingOnly) BeginExit(direct: true);
+            else if (!OrdersFood) Change(PedestrianState.PickingUp);
+            else if (service.PickUp(id)) Change(PedestrianState.WaitingForSpace);
+            else Fail();
         }
-        private void BrowseNext(){browsing=false;Move(plan.BrowseStations[BrowsingStation]);}
+
+        internal bool ConfirmServiceContact()
+        {
+            if (!WaitingForServiceContact) return false;
+            serviceContact = true;
+            time = 0f;
+            return true;
+        }
+
+        private void JoinBarter()
+        {
+            int place = lanes.Choose();
+            if (place < 0 || place >= plan.Counters.Length || !lanes[place].TryJoin(id)) return;
+            lane = place;
+            Change(PedestrianState.ApproachingBarter);
+            Move(plan.Counters[place]);
+        }
+
+        public bool AcceptBarterCash()
+        {
+            if (State != PedestrianState.Bartering || !plan.Barter || !service.CompleteBarter(id)) return false;
+            plan.WalletCents = session.WalletCents;
+            return true;
+        }
+
+        public bool FinishBarter()
+        {
+            if (State != PedestrianState.Bartering || !plan.Barter || session?.Stage != ShoppingStage.Collected) return false;
+            point = plan.OneVisit ? plan.Exit.Length - 1 : 0;
+            Change(PedestrianState.ClearingCounter);
+            Move(plan.Exit[point]);
+            return true;
+        }
+
+        internal void ClearBarterCounter()
+        {
+            if (!plan.Barter || State != PedestrianState.ClearingCounter) return;
+            lanes.Release(id);
+            service.Release(id);
+            Change(PedestrianState.Leaving);
+        }
+
+        public void CancelBarter()
+        {
+            if (State == PedestrianState.Bartering) BeginExit(direct: true);
+        }
+        private bool BeginSession()
+            => service.TryBegin(id, plan.WalletCents, out session, !plan.Buys, plan.PreferredStation)
+                || (plan.OneVisit && service.TryBegin(id, plan.WalletCents, out session, true, plan.PreferredStation));
+
+        private void BrowseNext()
+        {
+            while (look < plan.Looks.Length && plan.Looks[look] == session.Station) look++;
+            browsing = false;
+            Move(plan.BrowseStations[BrowsingStation]);
+        }
         private void NextExit(){Change(PedestrianState.Leaving);if(++point<plan.Exit.Length)Move(plan.Exit[point]);else {motor.Stop();FinishVisit();}}
         private void FinishVisit() => Change(plan.OneVisit ? PedestrianState.Completed : PedestrianState.Resting);
         public void TryLeaveVisit()
         {
-            if (plan.OneVisit && State == PedestrianState.Failed) BeginExit();
+            if (!plan.OneVisit || plan.Exit.Length == 0
+                || (State != PedestrianState.Failed && State != PedestrianState.ClearingCounter && State != PedestrianState.Leaving)) return;
+            lanes.Release(id);
+            ReleaseFittingRoom();
+            ReleaseSeat();
+            service.Release(id);
+            if (!HoldingBag) session = null;
+            LeaveDirectly();
         }
         public void CancelInteraction()
         {
@@ -153,14 +409,52 @@ namespace Alarma.AI.CityLife
             Change(PedestrianState.Leaving);
             Move(plan.Exit[point]);
         }
-        private void BeginExit(){lanes.Release(id);service.Release(id);session=null;point=0;Change(PedestrianState.Leaving);if(plan.Exit.Length>0)Move(plan.Exit[0]);else Change(PedestrianState.Resting);}
+        private void BeginExit(bool direct = false)
+        {
+            lanes.Release(id);
+            ReleaseFittingRoom();
+            ReleaseSeat();
+            service.Release(id);
+            session = null;
+            if (plan.Exit.Length == 0) { FinishVisit(); return; }
+            if (direct && plan.OneVisit) { LeaveDirectly(); return; }
+            point = 0;
+            Change(PedestrianState.Leaving);
+            Move(plan.Exit[point]);
+        }
+
+        private void LeaveWithMeal()
+        {
+            ReleaseSeat();
+            point = 0;
+            Change(PedestrianState.Leaving);
+            Move(plan.Exit[point]);
+        }
+        private void LeaveDirectly()
+        {
+            point = plan.Exit.Length - 1;
+            Change(PedestrianState.Leaving);
+            Move(plan.Exit[point]);
+        }
         private void UpdateQueue(){int i=lane<0?-1:lanes[lane].IndexOf(id);if(i<0 || i>=plan.Queues[lane].Length){Fail();return;}if(i!=queueIndex){queueIndex=i;Move(plan.Queues[lane][i]);}}
         // Cada caja tiene su fila con lugar para todos los que admite.
-        private bool QueuesFit(){if(plan.Queues.Length<lanes.Count)return false;for(int i=0;i<lanes.Count;i++)if(plan.Queues[i]==null || plan.Queues[i].Length<lanes[i].Capacity)return false;return true;}
+        private bool QueuesFit(){if(plan.ServiceSeconds>0f)return true;if(plan.Queues.Length<lanes.Count)return false;for(int i=0;i<lanes.Count;i++)if(plan.Queues[i]==null || plan.Queues[i].Length<lanes[i].Capacity)return false;return true;}
         private bool Timeout(){if(time<=plan.TravelTimeout)return false;Fail();return true;}
         private void Move(CityPoint p){time=0;if(!motor.MoveTo(p))Fail();}
         private void Change(PedestrianState state){State=state;time=0;StateChanged?.Invoke(state);}
-        private void Fail(){lanes.Release(id);service.Release(id);motor.Stop();Change(PedestrianState.Failed);Failed?.Invoke();}
-        public void Reset(){lanes.Release(id);service.Release(id);motor.Stop();session=null;queueIndex=-1;lane=-1;Change(PedestrianState.Inactive);}
+        private void ReleaseFittingRoom()
+        {
+            if (fittingRoom < 0) return;
+            plan.FittingRooms.Release(fittingRoom, id);
+            fittingRoom = -1;
+        }
+        private void ReleaseSeat()
+        {
+            plan.Dining?.Release(DiningSeat, id);
+            DiningSeat = -1;
+        }
+
+        private void Fail(){ReleaseFittingRoom();ReleaseSeat();lanes.Release(id);service.Release(id);motor.Stop();Change(PedestrianState.Failed);Failed?.Invoke();}
+        public void Reset(){ReleaseFittingRoom();ReleaseSeat();lanes.Release(id);service.Release(id);motor.Stop();session=null;queueIndex=-1;lane=-1;Change(PedestrianState.Inactive);}
     }
 }

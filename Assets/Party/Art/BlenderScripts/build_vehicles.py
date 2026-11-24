@@ -7,7 +7,9 @@ Convenciones para Unity (el juego cambia colores y luces en tiempo de ejecución
 - Seat_Driver, Seat_Passenger y SteeringGrip: donde Unity sienta a un civil del elenco al volante y, a veces, a un acompañante.
 Se mantienen: frente hacia -Y, metros, puertas separadas (Door_* con DoorPanel_*), ruedas separadas (Wheel_* con Tire_*),
 asientos y punto de carga como vacíos.
-Uso: blender -b --factory-startup -P build_vehicles.py [-- --export]
+Uso: blender -b --factory-startup -P build_vehicles.py [-- --export | --fuel-only | --nozzle-only]
+--traffic-doors permite preparar los siete autos de tráfico sin sustituir la boquilla.
+--output-art <carpeta> permite verificar una exportación fuera de Assets.
 Sin --export solo renderiza la revisión: los FBX del juego se reemplazan cuando Alain aprueba el diseño.
 Salida: Art/Vehicles/<auto>.fbx, BlenderSources~/Alarma_Vehicles.blend y Previews~/autos_v3_*.png.
 """
@@ -24,7 +26,7 @@ sys.path.insert(0, str(HERE))
 import alarmart as a  # noqa: E402
 
 # Colores propios de los autos (sRGB) e intensidad de brillo. La pintura de cada modelo es la de la revisión: en la calle varía.
-OWN = {"Headlight": ("FFF6D8", 4.0), "TailLight": ("E8322B", 2.5), "Indicator": ("FFA21F", 2.5), "Chrome": ("C9D2D6", 0), "Trim": ("1E252C", 0)}
+OWN = {"Headlight": ("FFF6D8", 4.0), "TailLight": ("E8322B", 2.5), "Indicator": ("FFA21F", 2.5), "Chrome": ("C9D2D6", 0), "Trim": ("1E252C", 0), "FuelHandle": ("A63A37", 0)}
 # nombre, tipo, pintura, largo, ancho, cintura, techo, radio de rueda, techo solar
 CARS = [
     ("Car_Sedan", "sedan", "D9534A", 4.5, 1.80, .97, 1.44, .33, False),
@@ -68,28 +70,23 @@ def use(obj, mat):
     return obj
 
 
-def solid(name, profile, x0, x1, mat, parent=None, top_width=None, split=None, open_bottom=False):
-    # Extruye un perfil lateral (y, z) entre x0 y x1; con top_width estrecha la parte de arriba.
-    # open_bottom deja sin la cara que cierra el último punto con el primero (la base de la cabina de vidrio).
+def solid(name, profile, x0, x1, mat):
+    # Extruye el perfil lateral de la carrocería como un volumen cerrado.
     bm = bmesh.new()
     left = [bm.verts.new((x0, y, z)) for y, z in profile]
     right = [bm.verts.new((x1, y, z)) for y, z in profile]
     bm.faces.new(left)
     bm.faces.new(list(reversed(right)))
-    for i in range(len(profile) - (1 if open_bottom else 0)):
+    for i in range(len(profile)):
         j = (i + 1) % len(profile)
         bm.faces.new((left[i], left[j], right[j], right[i]))
-    if top_width:
-        for v in bm.verts:
-            if v.co.z > split:
-                v.co.x *= top_width / (x1 - x0)
     bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
     data = bpy.data.meshes.new(name + "_Mesh")
     bm.to_mesh(data)
     bm.free()
     obj = bpy.data.objects.new(name, data)
     a.COLLECTION.objects.link(obj)
-    obj.parent = parent or a.ROOT
+    obj.parent = a.ROOT
     data.materials.append(mat)
     return obj
 
@@ -162,7 +159,88 @@ def shape(kind, L, belt, roof):
     return lower, glass
 
 
-def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger):
+def fuel_inlet(body, width, rear_axle, belt, trim):
+    # Lado derecho, por encima del arco y detrás de la puerta. La boca entra en la chapa.
+    x, y, z = -width / 2, rear_axle + .27, belt - .115
+    rotation = (0, math.pi / 2, 0)
+    cut(body, (x, y, z), radius=.064, depth=.25, rotation=rotation)
+    rim = a.torus("FuelInletTrim", (x - .008, y, z), .063, .013, "Navy", rotation=rotation)
+    use(rim, trim)
+    liner = []
+    for depth, radius in ((.007, .057), (.084, .046)):
+        liner.extend((x + depth, y + radius * math.cos(i * math.tau / 16), z + radius * math.sin(i * math.tau / 16)) for i in range(16))
+    faces = [(i, (i + 1) % 16, 16 + (i + 1) % 16, 16 + i) for i in range(16)]
+    faces.append(tuple(range(31, 15, -1)))
+    use(a.mesh("FuelInletRecess", liner, faces), trim)
+    a.empty("FuelInlet", (x + .028, y, z))
+
+def glass_surface(name, points, material, parent=None):
+    data = bpy.data.meshes.new(name + "_Mesh")
+    data.from_pydata(points, [], [tuple(range(len(points)))])
+    data.update()
+    obj = bpy.data.objects.new(name, data)
+    a.COLLECTION.objects.link(obj)
+    obj.parent = parent or a.ROOT
+    data.materials.append(material)
+    bpy.context.view_layer.objects.active = obj
+    skin = obj.modifiers.new("Espesor del vidrio", "SOLIDIFY")
+    skin.thickness = .009
+    bpy.ops.object.modifier_apply(modifier=skin.name)
+    return obj
+
+
+def clip_side_glass(points, edge, after):
+    result = []
+    for prev, current in zip(points[-1:] + points[:-1], points):
+        prev_inside = prev.y >= edge if after else prev.y <= edge
+        inside = current.y >= edge if after else current.y <= edge
+        if prev_inside != inside:
+            result.append(prev.lerp(current, (edge - prev.y) / (current.y - prev.y)))
+        if inside:
+            result.append(current)
+    return result
+
+
+def windshields(glass, width, glass_mat):
+    # Cada parabrisas cierra el extremo de la cabina. El vidrio lateral se monta aparte.
+    for name, lower, upper in (("Windshield", glass[0], glass[1]), ("RearGlass", glass[3], glass[2])):
+        glass_surface(name, [(-width * .48, *lower), (width * .48, *lower),
+                             (width * .40, *upper), (-width * .40, *upper)], glass_mat)
+
+
+def side_window(name, glass, width, sign, start, end, glass_mat, trim, hinge=None):
+    if end - start < .02:
+        return
+    profile = [Vector((sign * width * (.48 if i in (0, 3) else .40), y, z))
+               for i, (y, z) in enumerate(glass)]
+    points = clip_side_glass(clip_side_glass(profile, start, True), end, False)
+    if len(points) < 3:
+        return
+    if hinge is not None:
+        points = [point - hinge.location for point in points]
+        for i, (p, q) in enumerate(zip(points, points[1:] + points[:1])):
+            if (q - p).length > .02:
+                use(a.beam(f"WindowSeal_{name}_{i}", p, q, .012, "Navy", parent=hinge), trim)
+    glass_surface(name, points, glass_mat, hinge)
+
+
+def export_fuel_nozzle():
+    name = "Prop_FuelNozzle"
+    a.begin(name, "Vehicles/Fuel")
+    trim = material("Trim", *OWN["Trim"])
+    metal = material("Chrome", *OWN["Chrome"])
+    red = material("FuelHandle", *OWN["FuelHandle"])
+    use(a.beam("Spout", (0, .135, 0), (0, 0, 0), .017, vertices=10, material="Metal"), metal)
+    use(a.box("HandleBody", (0, .186, -.012), (.086, .131, .083), "Navy", .016), red)
+    use(a.beam("HandGrip", (0, .201, -.018), (0, .266, -.103), .032, vertices=8), trim)
+    use(a.beam("TriggerGuard", (0, .133, -.051), (0, .248, -.116), .012, vertices=8), trim)
+    use(a.beam("HoseCoupler", (0, .257, -.086), (0, .295, -.120), .021, vertices=10), metal)
+    a.empty("NozzleGrip", (0, .211, -.043))
+    a.empty("HoseCoupling", (0, .295, -.120))
+    a.export_asset(name)
+
+
+def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger, with_fuel_inlet=False):
     root = a.begin(name, "Vehicles")
     root["RigStatus"] = "Modelo estático; puertas, ruedas, conductor y luces listos para dinámica"
     root["Design"] = "v3"
@@ -177,10 +255,16 @@ def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger):
     front_axle = f + {"hatch": .82, "van": .78, "coupe": 1.02}.get(kind, .95)
     rear_axle = r - {"hatch": .74, "pickup": 1.1, "van": .85}.get(kind, 1.0)
     lower, glass = shape(kind, L, belt, roof)
+    front_end = (glass[0][0] + glass[-1][0]) / 2 + (.25 if kind == "coupe" else -.05)
+    doors = [("F", glass[0][0] - .02, front_end)]
+    if kind != "coupe":
+        doors.append(("R", front_end, glass[-1][0] if kind == "pickup" else rear_axle - radius - .12))
     body = solid("Body", lower, -W / 2, W / 2, paint)
     soften(body)
     for y in (front_axle, rear_axle):
         cut(body, (0, y, radius), radius=radius + .07, depth=W + .4, rotation=(0, math.pi / 2, 0))
+    if with_fuel_inlet:
+        fuel_inlet(body, W, rear_axle, belt, trim)
     if kind == "pickup":
         # Caja de carga abierta detrás de la cabina.
         bed_front = f + 2.95
@@ -193,30 +277,32 @@ def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger):
     cut(body, (0, (glass[0][0] + .12 + cabin_end) / 2, belt - .18), size=(W - .14, cabin_end - glass[0][0] - .12, .9))
     floor_z = belt - .62
     use(a.box("CabinFloor", (0, (glass[0][0] + cabin_end) / 2 + .06, floor_z), (W - .14, cabin_end - glass[0][0] - .12, .04), "Navy", 0), cabin_mat)
-    for sx in (1, -1):
-        use(a.box("DoorTrim", (sx * (W / 2 - .085), (glass[0][0] + cabin_end) / 2 + .06, belt - .2), (.03, cabin_end - glass[0][0] - .2, .36), "Navy", .01), cabin_mat)
-        use(a.box("Armrest", (sx * (W / 2 - .12), (glass[0][0] + cabin_end) / 2 - .1, belt - .14), (.06, .45, .05), "Navy", .01), seat_mat)
-    solid("WindowCabin", glass, -W * .44, W * .44, glass_mat, top_width=W * .8, split=belt + .05, open_bottom=True)
+    windshields(glass, W, glass_mat)
     roof_front, roof_back = glass[1][0], glass[2][0]
     use(a.box("Roof", (0, (roof_front + roof_back) / 2, roof + .025), (W * .82, roof_back - roof_front + .12, .06), "Navy", .025), paint)
-    # Molduras finas a cada lado de las ventanas (una placa entera taparía la cabina vista desde arriba).
-    for sx in (1, -1):
-        use(a.box("BeltTrim", (sx * W * .445, (glass[0][0] + glass[-1][0]) / 2, belt + .012), (.035, glass[-1][0] - glass[0][0], .025), "Navy", .005), chrome)
     if kind in ("sedan", "hatch") and passenger:
         use(a.box("Sunroof", (0, (roof_front + roof_back) / 2 - .1, roof + .058), (W * .4, .55, .01), "Navy", 0), trim)
-    front_end = (glass[0][0] + glass[-1][0]) / 2 + (.25 if kind == "coupe" else -.05)
-    doors = [("F", glass[0][0] - .02, front_end)]
-    if kind != "coupe":
-        doors.append(("R", front_end, glass[-1][0] if kind == "pickup" else rear_axle - radius - .12))
     for side, sx in (("L", 1), ("R", -1)):  # frente -Y: la izquierda del auto es +X
-        use(a.beam("PillarA_" + side, (sx * W * .43, glass[0][0] + .06, belt), (sx * W * .39, roof_front + .04, roof), .045, "Navy"), paint)
-        use(a.beam("PillarC_" + side, (sx * W * .39, roof_back - .04, roof), (sx * W * .43, glass[-1][0] - .05, belt), .06, "Navy"), paint)
-        use(a.beam("PillarB_" + side, (sx * W * .44, front_end, belt + .02), (sx * W * .40, front_end, roof - .02), .035, "Navy"), trim)
-        use(a.box("SideLine_" + side, (sx * (W / 2 + .004), (front_axle + rear_axle) / 2, belt - .2), (.012, rear_axle - front_axle + .4, .03), "Navy", 0), paint)
+        use(a.beam("PillarA_" + side, (sx * W * .47, glass[0][0] + .06, belt), (sx * W * .39, roof_front + .04, roof), .045, "Navy"), paint)
+        use(a.beam("PillarC_" + side, (sx * W * .39, roof_back - .04, roof), (sx * W * .47, glass[-1][0] - .05, belt), .06, "Navy"), paint)
+        use(a.beam("PillarB_" + side, (sx * W * .47, front_end, belt + .02), (sx * W * .40, front_end, roof - .02), .035, "Navy"), trim)
         for label, y0, y1 in doors:
-            hinge = a.empty("Door_" + label + side, (sx * (W / 2 + .012), y0, belt))
-            panel = a.box("DoorPanel_" + label + side, (0, (y1 - y0) / 2, -(belt - .40) / 2), (.03, y1 - y0 - .03, belt - .40), "Navy", .012, parent=hinge)
+            leaf = label + side
+            length = y1 - y0
+            # Quita la pared de la cabina dentro del vano. El umbral y los pilares siguen en el chasis.
+            cut(body, (sx * (W * .5 + .025), (y0 + y1) * .5, (.4 + belt + .08) * .5),
+                size=(.30, length - .034, belt + .08 - .40))
+            hinge = a.empty("Door_" + leaf, (sx * (W / 2 + .012), y0, belt))
+            panel = a.box("DoorPanel_" + leaf, (0, length / 2, -(belt - .40) / 2), (.03, length - .03, belt - .40), "Navy", .012, parent=hinge)
             use(panel, material("Paint_PoliceDoor", "F7F7F2") if kind == "police" else paint)
+            use(a.box("DoorTrim_" + leaf, (-sx * .044, length / 2, -.18), (.035, length - .10, .27), "Navy", .012, parent=hinge), cabin_mat)
+            use(a.box("Armrest_" + leaf, (-sx * .070, length / 2, -.14), (.06, min(.45, length - .12), .05), "Navy", .01, parent=hinge), seat_mat)
+            use(a.box("BeltTrim_" + leaf, (-sx * .035, length / 2, .012), (.075, length - .035, .026), "Navy", .005, parent=hinge), chrome)
+            side_window("DoorGlass_" + leaf, glass, W, sx, y0 + .018, y1 - .018, glass_mat, trim, hinge)
+            if label == "F":
+                a.empty("DoorAccess_" + leaf, (sx * (W / 2 + .45), y0 + length * .70, .02))
+                use(a.box("Mirror_" + side, (sx * .09, .20, .08), (.1, .17, .11), "Navy", .025, parent=hinge), paint)
+                use(a.beam("MirrorArm_" + side, (0, .22, .04), (sx * .08, .20, .07), .018, "Navy", parent=hinge), trim)
             for edge in (.01, y1 - y0 - .01):
                 use(a.box("DoorSeam_" + label + side, (sx * .017, edge, -(belt - .40) / 2), (.006, .012, belt - .42), "Navy", 0, parent=hinge), trim)
             use(a.box("DoorHandle_" + label + side, (sx * .022, y1 - y0 - .22, -.12), (.03, .16, .035), "Navy", .006, parent=hinge), chrome)
@@ -225,10 +311,9 @@ def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger):
                     use(a.box("Checker_" + label + side + str(k), (sx * .02, .1 + k * .16, -.2 - (k % 2) * .06), (.01, .08, .06), "Navy", 0, parent=hinge), trim)
             if kind == "police" and label == "F":
                 a.text("PoliceDoor_" + side, "POLICÍA", (sx * .025, (y1 - y0) / 2 + .05, -.2), .16, "Navy", rotation=(math.pi / 2, 0, sx * math.pi / 2), parent=hinge)
+        side_window("QuarterGlass_" + side, glass, W, sx, doors[-1][2] + .018, glass[-1][0], glass_mat, trim)
         if kind == "van":
             use(a.box("SlidingRail_" + side, (sx * (W / 2 + .006), front_end + .6, belt + .03), (.02, 1.3, .03), "Navy", 0), trim)
-        use(a.box("Mirror_" + side, (sx * (W / 2 + .1), glass[0][0] + .18, belt + .08), (.1, .17, .11), "Navy", .025), paint)
-        use(a.beam("MirrorArm_" + side, (sx * W / 2, glass[0][0] + .2, belt + .04), (sx * (W / 2 + .08), glass[0][0] + .18, belt + .07), .018, "Navy"), trim)
         use(a.box("SideSkirt_" + side, (sx * (W / 2 - .01), (front_axle + rear_axle) / 2, .33), (.05, rear_axle - front_axle - 2 * radius - .22, .09), "Navy", .01), trim)
         for y, label in ((front_axle, "F"), (rear_axle, "R")):
             arch_trim("ArchTrim_" + side + label, sx * (W / 2 + .01), y, radius, trim)
@@ -242,7 +327,9 @@ def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger):
         use(a.box("TailWrap_" + side, (sx * (W / 2 - .02), r - .12, rear_z), (.05, .22, .11), "Navy", .01), tail)
         use(a.box("RearIndicator_" + side, (sx * W * .2, r - .005, rear_z), (.1, .04, .08), "Navy", .01), amber)
     tall = kind in ("van", "suv")
-    use(a.box("ThirdBrakeLight", (0, r - .08 if tall else glass[-1][0] - .02, roof - .1 if tall else (belt + roof) / 2 + .2), (.4, .03, .04), "Navy", 0), tail)
+    brake_y = r - .08 if tall else glass[3][0] * .77 + glass[2][0] * .23 - .017
+    brake_z = roof - .1 if tall else glass[3][1] * .77 + glass[2][1] * .23
+    use(a.box("ThirdBrakeLight", (0, brake_y, brake_z), (.4, .03, .04), "Navy", 0), tail)
     # Parachoques, parrilla, patentes y escape.
     use(a.box("FrontBumper", (0, f - .015, .41), (W + .05, .17, .21), "Navy", .05), trim)
     use(a.box("RearBumper", (0, r + .015, .41), (W + .05, .17, .21), "Navy", .05), trim)
@@ -407,15 +494,33 @@ def review(names):
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 a.new_scene("Vehicles")
+if "--output-art" in sys.argv:
+    a.ART = Path(sys.argv[sys.argv.index("--output-art") + 1]).resolve()
+    (a.ART / "Vehicles" / "Fuel").mkdir(parents=True, exist_ok=True)
+if "--nozzle-only" in sys.argv:
+    export_fuel_nozzle()
+    sys.exit(0)
 names = []
+traffic_doors = "--traffic-doors" in sys.argv
+fuel_only = "--fuel-only" in sys.argv or traffic_doors
 for car in CARS:
-    build(*car)
+    if fuel_only and car[1] == "police":
+        continue
+    build(*car, with_fuel_inlet=fuel_only)
     names.append(car[0])
     meshes = [o for o in a.descendants(a.CATALOG[car[0]]["root"]) if o.type == "MESH"]
     triangles = sum(len(p.vertices) - 2 for o in meshes for p in o.data.polygons)
-    path = a.export_asset(car[0]) if "--export" in sys.argv else "sin exportar"
+    if fuel_only:
+        a.CATALOG[car[0]]["category"] = "Vehicles/Fuel"
+    path = a.export_asset(car[0]) if "--export" in sys.argv or fuel_only else "sin exportar"
     print("AUTO", car[0], len(meshes), "piezas", triangles, "triángulos", path)
+if fuel_only:
+    if not traffic_doors:
+        export_fuel_nozzle()
+    print("BOCAS_DE_CARGA", names)
+    sys.exit(0)
 if "--export" in sys.argv:
+    material("FuelHandle", *OWN["FuelHandle"])
     # Colores propios para Unity (sRGB); el brillo se reduce porque Unity no usa el mismo motor de luz.
     entries = [dict(name=n, r=int(h[0:2], 16) / 255, g=int(h[2:4], 16) / 255, b=int(h[4:6], 16) / 255, a=al, metallic=0,
                     roughness=.4 if "Paint" in n else .75, emission=round(e * .5, 2)) for n, (h, e, al) in sorted(REGISTRY.items()) if n != "Alarma_Asfalto"]

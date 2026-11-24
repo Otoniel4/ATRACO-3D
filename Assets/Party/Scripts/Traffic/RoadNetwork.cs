@@ -18,8 +18,13 @@ namespace Alarma.Traffic
         [SerializeField] private int[] nextStart = Array.Empty<int>(), next = Array.Empty<int>();
         [SerializeField] private int[] control = Array.Empty<int>(), signal = Array.Empty<int>(), axis = Array.Empty<int>();
         [SerializeField] private float[] speed = Array.Empty<float>();
+        private TrafficRightOfWay priority;
+#if UNITY_EDITOR
+        internal TrafficReview Review { get; set; }
+#endif
 
         public int LinkCount => control.Length;
+        internal TrafficRightOfWay Priority => priority ??= new TrafficRightOfWay(this);
         public int PointCount(int link) => pointStart[link + 1] - pointStart[link];
         public Vector3 Point(int link, int index) { var p = points[pointStart[link] + index]; return new Vector3(p.x, Height, p.y); }
         public int NextCount(int link) => nextStart[link + 1] - nextStart[link];
@@ -32,6 +37,7 @@ namespace Alarma.Traffic
         // Se llama al preparar la ciudad, con los enlaces de city_traffic.json.
         public void Build(IReadOnlyList<(Vector2[] path, int[] successors, int control, int signal, int axis, float speed)> links)
         {
+            priority = null;
             var p = new List<Vector2>(); var n = new List<int>();
             pointStart = new int[links.Count + 1]; nextStart = new int[links.Count + 1];
             control = new int[links.Count]; signal = new int[links.Count]; axis = new int[links.Count]; speed = new float[links.Count];

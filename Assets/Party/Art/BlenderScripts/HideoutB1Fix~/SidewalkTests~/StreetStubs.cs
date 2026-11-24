@@ -4,6 +4,7 @@ using System.Collections.Generic;
 namespace UnityEngine
 {
     public sealed class SerializeField : Attribute { }
+    public sealed class CreateAssetMenuAttribute : Attribute { public string menuName, fileName; }
     public class ScriptableObject { }
     public class MonoBehaviour
     {
@@ -33,14 +34,23 @@ namespace UnityEngine
     }
     public class Transform
     {
+        public Transform parent;
+        public readonly GameObject gameObject = new GameObject();
         public Vector3 position;
         public Quaternion rotation;
         public bool IsChildOf(Transform other) => ReferenceEquals(this, other);
     }
     public struct Quaternion
     {
+        private float yaw;
         public static Quaternion LookRotation(Vector3 direction) => default;
         public static Quaternion RotateTowards(Quaternion from, Quaternion to, float step) => to;
+        public static Quaternion AngleAxis(float degrees, Vector3 axis) => new Quaternion { yaw = degrees * axis.y * MathF.PI / 180f };
+        public static Vector3 operator *(Quaternion rotation, Vector3 point)
+        {
+            float c = MathF.Cos(rotation.yaw), s = MathF.Sin(rotation.yaw);
+            return new Vector3(c * point.x + s * point.z, point.y, c * point.z - s * point.x);
+        }
     }
     public struct Vector2
     {
@@ -70,8 +80,10 @@ namespace UnityEngine
         public static int Max(int a,int b) => Math.Max(a,b);
         public static float Max(float a,float b) => Math.Max(a,b);
         public static int Min(int a,int b) => Math.Min(a,b);
+        public static int Clamp(int v,int min,int max) => Math.Clamp(v,min,max);
         public static float Min(float a,float b) => Math.Min(a,b);
         public static float Abs(float x) => Math.Abs(x);
+        public static float Sqrt(float x) => (float)Math.Sqrt(x);
         public static int CeilToInt(float x) => (int)Math.Ceiling(x);
         public static int FloorToInt(float x) => (int)Math.Floor(x);
     }

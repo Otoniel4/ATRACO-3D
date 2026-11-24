@@ -1,0 +1,123 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1001 &7286781916073511402
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5231072630420012513, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 6402371834196667656, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_Name
+      value: Peaton_NPC04_Lavender
+      objectReference: {fileID: 0}
+    - target: {fileID: 7520116377127858871, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_CullingMode
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: 7940614574850171521, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      propertyPath: m_Radius
+      value: 0.25
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 6402371834196667656, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 2351080012761376511}
+    - targetCorrespondingSourceObject: {fileID: 6402371834196667656, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 5291878977403048786}
+  m_SourcePrefab: {fileID: 100100000, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+--- !u!95 &955620241302420317 stripped
+Animator:
+  m_CorrespondingSourceObject: {fileID: 7520116377127858871, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+  m_PrefabInstance: {fileID: 7286781916073511402}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1 &4451265935093753058 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 6402371834196667656, guid: d7c1b3ccad4465f4cbfff8bcc539c804, type: 3}
+  m_PrefabInstance: {fileID: 7286781916073511402}
+  m_PrefabAsset: {fileID: 0}
+--- !u!54 &2351080012761376511
+Rigidbody:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4451265935093753058}
+  serializedVersion: 5
+  m_Mass: 1
+  m_LinearDamping: 0
+  m_AngularDamping: 0.05
+  m_CenterOfMass: {x: 0, y: 0, z: 0}
+  m_InertiaTensor: {x: 1, y: 1, z: 1}
+  m_InertiaRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ImplicitCom: 1
+  m_ImplicitTensor: 1
+  m_UseGravity: 1
+  m_IsKinematic: 1
+  m_Interpolate: 0
+  m_Constraints: 0
+  m_CollisionDetection: 0
+--- !u!114 &5291878977403048786
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4451265935093753058}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1803ee902f273204bafae0e3a7727a3e, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Alarma.AI::Alarma.AI.Street.SidewalkWalker
+  animator: {fileID: 955620241302420317}

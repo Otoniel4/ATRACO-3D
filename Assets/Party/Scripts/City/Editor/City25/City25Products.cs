@@ -12,26 +12,64 @@ namespace Alarma.City.Editor
     internal static class City25Products
     {
         private const string Root = "Assets/Party/Art/Props/ShopObjects";
-        [Serializable] private sealed class Catalog { public Entry[] items; public Finish[] materials; }
+        [Serializable] private sealed class Catalog { public Entry[] items; public Finish[] materials; public RestaurantMenu[] menus; }
+        [Serializable] internal sealed class RestaurantMenu
+        {
+            public string name, subtitle, accent;
+            public string[] products;
+        }
         [Serializable] private sealed class Entry
         {
-            public string id, shop;
+            public string id, shop, label;
             public Vector3 support, right, left, fingers, normal, leftFingers, leftNormal;
             public float curl;
-            public bool twoHands;
+            public bool twoHands, tryOn;
         }
         [Serializable] private sealed class Finish { public string name; public Color color; public float metallic, roughness; }
         // Poses de dedos hechas en Blender (build_hand_poses.py) y qué pose usa cada objeto.
         private const string HandPoses = "Assets/Party/Art/Characters/Animations/hand_poses.json";
         [Serializable] private sealed class HandCatalog { public Grip[] poses; public GripUse[] objects; }
-        [Serializable] private sealed class Grip { public string id; public float[] thumb, index, middle, ring, pinky; }
+        [Serializable] private sealed class Grip
+        {
+            public string id;
+            public float[] thumb, index, middle, ring, pinky;
+            public bool authoredContact;
+            public float thumbLift;
+        }
         [Serializable] private sealed class GripUse { public string id, pose; }
 
         public static ShopProductDefinition[] Load(string business)
         {
-            var source = AssetDatabase.LoadAssetAtPath<TextAsset>(Root + "/catalog.json");
-            if (source == null) throw new InvalidOperationException("Falta el catálogo aprobado de objetos R44.");
-            var catalog = JsonUtility.FromJson<Catalog>(source.text);
+            var catalog = ReadCatalog("catalog");
+            CreateFinishes(catalog);
+            var hands = LoadHandPoses();
+            return catalog.items.Where(e => e.shop == business).Select(e => Prepare(e, catalog, hands)).ToArray();
+        }
+
+        public static (RestaurantMenu[] Menus, ShopProductDefinition[] Products) LoadRestaurantMenus()
+        {
+            var food = ReadCatalog("restaurant_menus");
+            CreateFinishes(food);
+            var hands = LoadHandPoses();
+            var products = food.items.Select(entry => Prepare(entry, food, hands)).ToList();
+            var original = ReadCatalog("catalog");
+            CreateFinishes(original);
+            var pizza = Prepare(original.items.Single(entry => entry.id == "Pizza"), original, hands);
+            pizza.DisplayName = "Pizza familiar";
+            EditorUtility.SetDirty(pizza);
+            products.Add(pizza);
+            return (food.menus, products.ToArray());
+        }
+
+        private static Catalog ReadCatalog(string name)
+        {
+            var source = AssetDatabase.LoadAssetAtPath<TextAsset>(Root + "/" + name + ".json");
+            if (source == null) throw new InvalidOperationException("Falta el catálogo de objetos " + name + ".");
+            return JsonUtility.FromJson<Catalog>(source.text);
+        }
+
+        private static void CreateFinishes(Catalog catalog)
+        {
             EnsureFolder(Root + "/Materials"); EnsureFolder(Root + "/Definitions");
             foreach (var finish in catalog.materials)
             {
@@ -47,8 +85,6 @@ namespace Alarma.City.Editor
                 material.SetFloat("_Smoothness", 1f - finish.roughness);
                 EditorUtility.SetDirty(material);
             }
-            var hands = LoadHandPoses();
-            return catalog.items.Where(e => e.shop == business).Select(e => Prepare(e, catalog, hands)).ToArray();
         }
 
         // Un asset por pose (ShopObjects/HandPoses) y, por objeto, la pose que le toca. Sin el archivo, los objetos
@@ -67,6 +103,8 @@ namespace Alarma.City.Editor
                 var pose = AssetDatabase.LoadAssetAtPath<HandPose>(path);
                 if (pose == null) { pose = ScriptableObject.CreateInstance<HandPose>(); AssetDatabase.CreateAsset(pose, path); }
                 pose.Id = grip.id;
+                pose.AuthoredContact = grip.authoredContact;
+                pose.ThumbLift = grip.thumbLift;
                 pose.Thumb = Angles(grip.thumb); pose.Index = Angles(grip.index); pose.Middle = Angles(grip.middle);
                 pose.Ring = Angles(grip.ring); pose.Pinky = Angles(grip.pinky);
                 EditorUtility.SetDirty(pose);
@@ -96,7 +134,8 @@ namespace Alarma.City.Editor
             foreach (var finish in catalog.materials)
             {
                 var key = new AssetImporter.SourceAssetIdentifier(typeof(Material), finish.name);
-                var material = AssetDatabase.LoadAssetAtPath<Material>(Root + "/Materials/" + finish.name + ".mat");
+                var material = PackageFinish(entry.id, finish.name)
+                    ?? AssetDatabase.LoadAssetAtPath<Material>(Root + "/Materials/" + finish.name + ".mat");
                 if (!mappings.TryGetValue(key, out var previous) || previous != material)
                 { importer.AddRemap(key, material); changed = true; }
             }
@@ -109,15 +148,32 @@ namespace Alarma.City.Editor
                 AssetDatabase.CreateAsset(definition, path);
             }
             definition.Id = entry.id; definition.Business = entry.shop;
+            definition.DisplayName = string.IsNullOrWhiteSpace(entry.label) ? entry.id : entry.label;
             definition.Model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             definition.Support = entry.support; definition.RightGrip = entry.right; definition.LeftGrip = entry.left;
             definition.Fingers = entry.fingers; definition.PalmNormal = entry.normal;
             definition.LeftFingers = entry.leftFingers; definition.LeftNormal = entry.leftNormal;
-            definition.FingerCurl = entry.curl; definition.TwoHands = entry.twoHands;
+            definition.FingerCurl = entry.curl; definition.TwoHands = entry.twoHands; definition.CanTryOn = entry.tryOn;
             definition.Hand = hands.TryGetValue(entry.id, out var hand) ? hand : null;
             CalibrateImportedAnchors(definition);
             EditorUtility.SetDirty(definition);
             return definition;
+        }
+
+        private static Material PackageFinish(string product, string source)
+        {
+            string folder = Root + "/Materials";
+            if (product == "LataCola" && source == "R44_red")
+                return City25MarketFinishes.Finish(folder, "Cola aluminio lacado", new Color(.68f, .065f, .04f), .34f, .57f, 4);
+            if (product == "Aceite" && source == "R44_green")
+                return City25MarketFinishes.Finish(folder, "Aceite botella oliva", new Color(.24f, .36f, .08f), .06f, .58f, 1);
+            if (product == "Aceite" && source == "R44_cream")
+                return City25MarketFinishes.Finish(folder, "Aceite papel impreso", new Color(.91f, .82f, .56f), 0f, .28f, 3);
+            if (product == "Cereal" && source == "R44_blue")
+                return City25MarketFinishes.Finish(folder, "Cereal cartón impreso", new Color(.10f, .25f, .56f), 0f, .23f, 0);
+            if (product == "Cereal" && source == "R44_cream")
+                return City25MarketFinishes.Finish(folder, "Cereal etiqueta", new Color(.94f, .85f, .64f), 0f, .20f, 3);
+            return null;
         }
 
         // Lee el FBX ya importado: no supone que Blender y Unity conservan el signo del eje lateral.
@@ -139,7 +195,25 @@ namespace Alarma.City.Editor
             float side = Mathf.Sign(definition.RightGrip.x - definition.LeftGrip.x);
             definition.PalmNormal = new Vector3(definition.PalmNormal.x * side, definition.PalmNormal.y, definition.PalmNormal.z);
             definition.LeftNormal = new Vector3(definition.LeftNormal.x * side, definition.LeftNormal.y, definition.LeftNormal.z);
+            if (anchors.Any(t => BlenderAssetNames.Matches(t.name, "GripNormal_R")))
+            {
+                definition.Fingers = (Read("GripForward_R") - definition.RightGrip).normalized;
+                definition.PalmNormal = (Read("GripNormal_R") - definition.RightGrip).normalized;
+                definition.LeftFingers = (Read("GripForward_L") - definition.LeftGrip).normalized;
+                definition.LeftNormal = (Read("GripNormal_L") - definition.LeftGrip).normalized;
+            }
             if (definition.Id == "Vaso") definition.RightGrip = new Vector3(.033f * side, .07f, definition.Support.z);
+            if (definition.Id == "LataCola")
+            {
+                definition.RightGrip.y = definition.Support.y + .058f;
+                definition.LeftGrip.y = definition.RightGrip.y;
+            }
+            if (definition.Id == "Cereal")
+            {
+                // Sujetar los cantos, lejos de los sellos superior e inferior del cartón.
+                definition.RightGrip.x = definition.Support.x + .0525f * side;
+                definition.LeftGrip.x = definition.Support.x - .0525f * side;
+            }
             if (definition.Business == "joyeria") definition.RightGrip = definition.Support - Vector3.up * .004f;
         }
 
@@ -159,6 +233,94 @@ namespace Alarma.City.Editor
                 item.transform.localPosition = center + new Vector3(definition.Id == "Lingote" ? -.55f : .55f, 0f, -.30f) - definition.Support;
                 item.AddComponent<ShopProductInstance>().Definition = definition;
             }
+        }
+    }
+
+    // Acabados propios del supermercado, compartidos por todas sus cajas.
+    internal static class City25MarketFinishes
+    {
+        public static void Apply(GameObject market, string output)
+        {
+            string folder = output + "/MarketFinishes";
+            FlatMaterialLibrary.EnsureFolder(folder);
+            var rubber = Finish(folder, "Caucho", new Color(.16f, .19f, .19f), 0f, .22f, 0);
+            var steel = Finish(folder, "Acero", new Color(.57f, .63f, .65f), .52f, .43f, 1);
+            var wood = Finish(folder, "Madera", new Color(.52f, .33f, .19f), 0f, .29f, 2);
+            var reader = Finish(folder, "Lector", new Color(.12f, .47f, .54f), .12f, .68f, 3);
+            foreach (var renderer in market.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                string name = renderer.gameObject.name;
+                Material finish = name.StartsWith("LaneBelt", StringComparison.Ordinal) ? rubber
+                    : name.StartsWith("LaneScanner", StringComparison.Ordinal) ? reader
+                    : name.StartsWith("LaneCounter", StringComparison.Ordinal) || name.StartsWith("LaneBagging", StringComparison.Ordinal) ? steel
+                    : name.StartsWith("ProduceTable", StringComparison.Ordinal) || name.StartsWith("ProduceCrate", StringComparison.Ordinal) ? wood
+                    : null;
+                if (finish != null) renderer.sharedMaterial = finish;
+            }
+        }
+
+        public static void MarkHandlingArea(Transform workspace, string output)
+        {
+            var deposit = Finish(output + "/MarketFinishes", "Guía depósito", new Color(.84f, .55f, .18f), 0f, .28f, 0);
+            var pickup = Finish(output + "/MarketFinishes", "Guía recogida", new Color(.25f, .66f, .49f), 0f, .28f, 0);
+            Vector3 drop = workspace.position + workspace.right * .055f + workspace.forward * CounterExchange.SupermarketDepositDepth;
+            Vector3 collect = workspace.position - workspace.right * .14f + workspace.forward * .055f;
+            Mark(workspace, drop, deposit);
+            Mark(workspace, collect, pickup);
+        }
+
+        private static void Mark(Transform workspace, Vector3 point, Material finish)
+        {
+            var guide = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            guide.name = finish.name;
+            UnityEngine.Object.DestroyImmediate(guide.GetComponent<Collider>());
+            guide.transform.SetParent(workspace, false);
+            guide.transform.SetPositionAndRotation(point - Vector3.up * .002f, workspace.rotation);
+            guide.transform.localScale = new Vector3(.14f, .003f, .14f);
+            guide.GetComponent<MeshRenderer>().sharedMaterial = finish;
+        }
+
+        internal static Material Finish(string folder, string name, Color color, float metallic, float smoothness, int pattern)
+        {
+            string texturePath = folder + "/" + name + "_Color.asset";
+            var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath);
+            if (texture == null)
+            {
+                const int size = 128;
+                texture = new Texture2D(size, size, TextureFormat.RGBA32, true) { name = name, wrapMode = TextureWrapMode.Repeat };
+                var pixels = new Color[size * size];
+                var random = new System.Random(720 + pattern);
+                for (int y = 0; y < size; y++)
+                    for (int x = 0; x < size; x++)
+                    {
+                        float noise = (float)random.NextDouble() - .5f;
+                        float stripe = Mathf.Sin(y * 2f * Mathf.PI / size * (pattern == 2 ? 9f : 32f));
+                        float variation = pattern == 0 ? stripe * .035f + noise * .12f
+                            : pattern == 1 ? stripe * .055f + noise * .035f
+                            : pattern == 2 ? Mathf.Sin(y * Mathf.PI / 8f + Mathf.Sin(x * Mathf.PI / 32f)) * .09f + noise * .06f
+                            : pattern == 4 ? (y < 13 || y > 115 ? .28f : stripe * .04f + noise * .04f)
+                            : (x < 5 || y < 5 || x >= size - 5 || y >= size - 5) ? -.32f : stripe * .05f;
+                        Color sample = color * (1f + variation);
+                        sample.a = 1f;
+                        pixels[y * size + x] = sample;
+                    }
+                texture.SetPixels(pixels);
+                texture.Apply(true, true);
+                AssetDatabase.CreateAsset(texture, texturePath);
+            }
+            string materialPath = folder + "/" + name + ".mat";
+            var material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit")) { name = name };
+                AssetDatabase.CreateAsset(material, materialPath);
+            }
+            material.SetTexture("_BaseMap", texture);
+            material.SetColor("_BaseColor", Color.white);
+            material.SetFloat("_Metallic", metallic);
+            material.SetFloat("_Smoothness", smoothness);
+            EditorUtility.SetDirty(material);
+            return material;
         }
     }
 }

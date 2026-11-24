@@ -14,9 +14,33 @@ namespace Alarma.AI.CityLife
         private float until, weight, curl, doorUntil;
         private bool adjusted, tracking;
         private float[] angles;
-        public bool Touches(Vector3 point) => palm != null && weight > .9f && Vector3.Distance(palm.Position, point) <= .025f;
+        private string package;
+        private Bounds[] productParts;
+        private Vector3 packageBase;
+        private Quaternion packageOrientation;
+        private Vector3? packageOffset;
+        private Transform packageGrip;
+        private Transform movingGrip;
+        private Vector3 movingGripOffset;
+        public bool Touches(Vector3 point, float tolerance = .025f)
+            => palm != null && weight > .9f && Vector3.Distance(palm.Position, point) <= tolerance;
+        // Cuánto le falta al brazo izquierdo para llegar (0 si llega) y con qué peso está actuando; datos de diagnóstico.
+        public float Shortfall { get; private set; }
+        public float Weight => weight;
 
-        public void Follow(Vector3 point, Vector3 forward, Vector3 outward, float fingerCurl, float[] fingerAngles = null)
+        internal void SetPackageFrame(string id, Vector3 origin, Quaternion orientation, Bounds[] parts,
+            Vector3? offset, Transform grip)
+        {
+            package = id;
+            packageBase = origin;
+            packageOrientation = orientation;
+            productParts = parts;
+            packageOffset = offset;
+            packageGrip = grip;
+        }
+
+        public void Follow(Vector3 point, Vector3 forward, Vector3 outward, float fingerCurl, float[] fingerAngles = null,
+            Transform accompanyingGrip = null, Vector3 gripOffset = default)
         {
             angles = fingerAngles;
             if (Time.time < doorUntil) return;
@@ -30,14 +54,30 @@ namespace Alarma.AI.CityLife
                 fingers = new CommerceFingerPose(wrist, true);
             }
             if (!tracking) { smoothed = palm.Position; velocity = Vector3.zero; tracking = true; }
+            movingGrip = accompanyingGrip;
+            movingGripOffset = gripOffset;
             target = point; direction = forward; normal = outward; curl = fingerCurl; until = Time.time + .08f;
         }
 
         public void ReachSurface(Transform point)
         {
             doorUntil = 0f;
+            SetPackageFrame(null, default, default, null, null, null);
             Follow(point.position, Vector3.up, -point.forward, 0f);
             doorUntil = Time.time + .08f;
+        }
+
+        internal void FollowAttached(Vector3 point, Vector3 forward, Vector3 outward, float fingerCurl, float[] fingerAngles)
+        {
+            if (Time.time < doorUntil || Time.deltaTime <= 0f) return;
+            Follow(point, forward, outward, fingerCurl, fingerAngles);
+            if (palm == null) return;
+            // El producto ya se movió con la mano derecha en este cuadro.
+            Restore();
+            smoothed = point;
+            velocity = Vector3.zero;
+            weight = 1f;
+            Solve(true);
         }
 
         private void Update() => Restore();
@@ -56,14 +96,22 @@ namespace Alarma.AI.CityLife
             bool active = Time.time < until;
             weight = Mathf.MoveTowards(weight, active ? 1f : 0f, Time.deltaTime / .18f);
             if (weight <= 0f) { tracking = false; return; }
+            // Con la caja asegurada, la mano izquierda sigue la derecha del mismo cuadro.
+            smoothed = active && movingGrip != null ? movingGrip.position + movingGripOffset
+                : Vector3.SmoothDamp(smoothed, target, ref velocity, .10f, 1.2f, Time.deltaTime);
+            Solve(active);
+        }
+
+        private void Solve(bool active)
+        {
             upperPose = upper.localRotation; lowerPose = lower.localRotation; wristPose = wrist.localRotation; adjusted = true;
-            smoothed = Vector3.SmoothDamp(smoothed, target, ref velocity, .10f, 1.2f, Time.deltaTime);
             Quaternion rotation = palm.ObjectRotation(direction, normal);
             Vector3 point = palm.WristTarget(smoothed, rotation);
             Vector3 first = lower.position - upper.position, reach = point - upper.position;
             float a = first.magnitude, b = Vector3.Distance(lower.position, wrist.position);
             if (a < .001f || b < .001f || reach.sqrMagnitude < .000001f) return;
             Vector3 axis = reach.normalized;
+            Shortfall = Mathf.Max(0f, reach.magnitude - (a + b));
             float distance = Mathf.Clamp(reach.magnitude, Mathf.Abs(a - b) + .001f, a + b - .001f);
             float along = (a * a - b * b + distance * distance) / (2f * distance);
             // Codo izquierdo abajo, algo afuera y atrás (igual criterio que el brazo derecho en PedestrianReach).
@@ -74,7 +122,10 @@ namespace Alarma.AI.CityLife
             upper.rotation = Quaternion.Slerp(upper.rotation, Quaternion.FromToRotation(first, elbow - upper.position) * upper.rotation, weight);
             lower.rotation = Quaternion.Slerp(lower.rotation, Quaternion.FromToRotation(wrist.position - lower.position, point - lower.position) * lower.rotation, weight);
             wrist.rotation = Quaternion.Slerp(before, rotation, weight);
-            fingers.Apply(weight, curl, angles);
+            Vector3 origin = packageOffset.HasValue && packageGrip != null
+                ? packageGrip.position + packageOffset.Value : packageBase;
+            fingers.Apply(weight, active ? curl : 0f, active ? angles : null,
+                active ? package : null, origin, packageOrientation, active ? productParts : null);
         }
     }
 }

@@ -17,11 +17,14 @@ namespace Alarma.City.Editor
         public const string LaneCashierRole = "cajero";
         private readonly Dictionary<string, UniformModel> slots;
         private readonly Dictionary<string, Material> uniforms;
+        private readonly Dictionary<string, float[]> kitchenGrips;
 
-        private City25Staff(Dictionary<string, UniformModel> wardrobe, Dictionary<string, Material> materials)
+        private City25Staff(Dictionary<string, UniformModel> wardrobe, Dictionary<string, Material> materials,
+            Dictionary<string, float[]> grips)
         {
             slots = wardrobe;
             uniforms = materials;
+            kitchenGrips = grips;
         }
 
         public static City25Staff Load(IEnumerable<ShopLayout> layouts)
@@ -33,7 +36,7 @@ namespace Alarma.City.Editor
                 : FlatMaterialLibrary.Create(City25Paths.Kit, City25Paths.ColorManifests, names);
             var missing = names.Where(n => !materials.ContainsKey(n)).ToArray();
             if (missing.Length > 0) throw new InvalidOperationException("Faltan colores de uniforme en shop_materials.json: " + string.Join(", ", missing));
-            return new City25Staff(data.models.ToDictionary(m => m.model), materials);
+            return new City25Staff(data.models.ToDictionary(m => m.model), materials, City25RestaurantWork.LoadGrips());
         }
 
         // Empleados del local salvo el cajero. Devuelve cuántos colocó.
@@ -57,7 +60,13 @@ namespace Alarma.City.Editor
                 if (post.pose == "seat") Sit(person.gameObject, root, shop.TransformPoint(new Vector3(post.x, post.seat, post.z)), facing);
                 else if (post.pose != "stand") throw new InvalidOperationException($"{shop.name}: pose de empleado desconocida «{post.pose}».");
                 Dress(person.gameObject, prefab.name, post);
-                AddWork(person.gameObject, post.role, shop.TransformPoint(new Vector3(post.x, .1f, post.z)), facing, post.pose == "seat");
+                if (layout.kind == "comida")
+                {
+                    City25RestaurantWork.Dress(person.gameObject, post.role);
+                    var work = City25RestaurantWork.Place(shop, root, person, post.role, kitchenGrips);
+                    root.GetComponent<ShopActivity>().ConfigureFoodPost(post.role, work);
+                }
+                else AddWork(person.gameObject, post.role, shop.TransformPoint(new Vector3(post.x, .1f, post.z)), facing, post.pose == "seat");
                 placed++;
             }
             return placed;
@@ -106,11 +115,18 @@ namespace Alarma.City.Editor
         public void DressCashier(GameObject cashier, string model, ShopLayout layout)
         {
             var post = layout.staff.FirstOrDefault(p => p.role == CashierRole);
-            if (post != null) Dress(cashier, model, post);
+            if (post == null) return;
+            Dress(cashier, model, post);
+            if (layout.kind == "comida") City25RestaurantWork.Dress(cashier, post.role);
         }
 
         // Uniforme de un puesto concreto (cajeros de las cajas extra).
-        public void DressPost(GameObject person, string model, StaffPost post) => Dress(person, model, post);
+        public void DressPost(GameObject person, string model, StaffPost post, bool restaurant = false)
+        {
+            Dress(person, model, post);
+            if (restaurant) City25RestaurantWork.Dress(person, post.role);
+        }
+        public string[] ShirtSlots() => slots.Values.SelectMany(model => model.top).Distinct().ToArray();
 
         private void Dress(GameObject person, string model, StaffPost post)
         {

@@ -18,17 +18,29 @@ namespace Alarma.AI.CityLife
             if (animator != null) animator.applyRootMotion = false;
             if (bag != null) bagRest = Quaternion.Inverse(transform.rotation) * bag.transform.rotation;
         }
-        public void WalkOnly(float speed)
+        public void WalkOnly(float speed) => WalkOnly(speed, false);
+
+        public void WalkOnly(float speed, bool turning)
         {
-            if(bag!=null)bag.SetActive(false);if(animator==null)return;
-            animator.SetFloat(Speed,speed>.08f?1.6f:0);animator.speed=speed>.08f?speed/1.6f:1;animator.SetFloat(Rate,speed);
-            animator.SetBool(Browse,false);animator.SetBool(Carry,false);
+            if (bag != null) bag.SetActive(false);
+            if (animator == null) return;
+            bool moving = speed > .08f;
+            float blend = moving ? 1.6f : turning ? .68f : 0f;
+            animator.SetFloat(Speed, blend);
+            animator.speed = moving ? speed / 1.6f : turning ? .74f : 1f;
+            animator.SetFloat(Rate, speed);
+            animator.SetBool(Browse, false);
+            animator.SetBool(Carry, false);
         }
-        public void Refresh(PedestrianRoutine routine, float speed, bool showBag = true)
+        public void Refresh(PedestrianRoutine routine, float speed, bool showBag = true, bool smoothLocomotion = false)
         {
             if (bag != null) bag.SetActive(routine.HoldingBag && showBag);
             if (animator == null) return;
-            animator.SetFloat(Speed,speed>.08f?1.6f:0);animator.speed=speed>.08f && !routine.Interaction?speed/1.6f:1;animator.SetFloat(Rate,speed);
+            float animationSpeed = routine.Interaction ? 0f : speed;
+            float motion = animationSpeed > .08f ? 1.6f : 0f;
+            if (smoothLocomotion) animator.SetFloat(Speed, motion, .14f, Time.deltaTime);
+            else animator.SetFloat(Speed, motion);
+            animator.speed=animationSpeed>.08f?animationSpeed/1.6f:1;animator.SetFloat(Rate,animationSpeed);
             // Los clips de zancada (Browse, Pay) no se usan mientras el alcance mueve el cuerpo: al tomar el producto y en
             // todo el mostrador la persona queda parada (Idle) y PedestrianReach inclina el tronco y lleva la mano. Sumar
             // las dos cosas dejaba las piernas abiertas dentro del mueble y el torso doblado dos veces.

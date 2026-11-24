@@ -13,6 +13,36 @@ static class GripTests44
     static void Step(object hand,string m)=>hand.GetType().GetMethod(m,BindingFlags.NonPublic|BindingFlags.Instance).Invoke(hand,null);
     static void Main()
     {
+        Vector3 clerkCorner = CashGripGeometry.PalmOffset(.075f, -1f, true);
+        Vector3 clientCorner = CashGripGeometry.PalmOffset(.075f, 1f, true);
+        Vector3 barterClerk = CashGripGeometry.BarterPalmOffset(.08f, .0375f, -1f);
+        Vector3 barterClient = CashGripGeometry.BarterPalmOffset(.08f, .0375f, 1f);
+        if (clientCorner.x <= .075f || clerkCorner.x >= -.075f || clerkCorner.y != clientCorner.y
+            || barterClient.x <= .08f || barterClient.z <= .0375f || barterClerk.x != -barterClient.x
+            || barterClerk.z != -barterClient.z || barterClerk.y != barterClient.y
+            || !CashGripGeometry.AtCorner(new Vector3(.02f, .01f, .01f))
+            || CashGripGeometry.AtCorner(new Vector3(.026f, 0f, 0f))
+            || CashGripGeometry.AtCorner(new Vector3(0f, .013f, 0f))
+            || CashGripGeometry.AtCorner(new Vector3(0f, 0f, .015f)))
+            throw new InvalidOperationException("El billete debe sujetarse por una esquina y exigir contacto en los tres ejes.");
+        if (!CommerceFingerPose.SegmentCrossesRing(new Vector3(.009f, -.010f, 0), new Vector3(0, .025f, 0))
+            || CommerceFingerPose.SegmentCrossesRing(new Vector3(0, -.010f, 0), new Vector3(0, .025f, 0)))
+            throw new InvalidOperationException("El aro debe frenar la falange y mantener libre su abertura.");
+        var partMin = new Vector3(-.05f, .02f, -.025f);
+        var partMax = new Vector3(.05f, .09f, .025f);
+        if (!CommerceFingerPose.SegmentCrossesBox(new Vector3(.08f, .06f, 0), new Vector3(-.16f, 0, 0), partMin, partMax, .004f)
+            || CommerceFingerPose.SegmentCrossesBox(new Vector3(.08f, .1f, 0), new Vector3(-.16f, 0, 0), partMin, partMax, .004f))
+            throw new InvalidOperationException("Una falange debe detenerse al cruzar la pieza y quedar libre si pasa por encima.");
+        if (!CommerceFingerPose.SegmentCrossesPaper(new Vector3(0, -.03f, 0), new Vector3(0, .06f, 0))
+            || !CommerceFingerPose.SegmentCrossesPaper(new Vector3(0, .004f, 0), Vector3.zero)
+            || CommerceFingerPose.SegmentCrossesPaper(new Vector3(0, .011f, 0), new Vector3(.03f, 0, 0))
+            || CommerceFingerPose.SegmentCrossesPaper(new Vector3(.1f, -.03f, 0), new Vector3(0, .06f, 0)))
+            throw new InvalidOperationException("La prueba del papel debe distinguir cruces, segmentos dentro y dedos fuera.");
+        var measuredPaper = new Bounds { min = new Vector3(-.09f, 0f, -.05f), max = new Vector3(.09f, .006f, .05f) };
+        if (!CommerceFingerPose.SegmentCrossesPaper(new Vector3(.089f, -.03f, .049f), new Vector3(0, .06f, 0), measuredPaper)
+            || CommerceFingerPose.SegmentCrossesPaper(new Vector3(.102f, -.03f, .049f), new Vector3(0, .06f, 0), measuredPaper)
+            || CommerceFingerPose.SegmentCrossesPaper(new Vector3(.089f, .02f, .049f), Vector3.zero, measuredPaper))
+            throw new InvalidOperationException("Los dedos deben respetar el tamaño medido del billete, incluida su esquina.");
         using var actors=JsonDocument.Parse(File.ReadAllText("Assets/Party/Art/BlenderScripts/CounterContact40~/bones.json"));
         using var counters=JsonDocument.Parse(File.ReadAllText("Assets/Party/Art/BlenderScripts/CounterContact40~/contacts.json"));
         using var catalog=JsonDocument.Parse(File.ReadAllText("Assets/Party/Art/Props/ShopObjects/catalog.json"));
@@ -20,6 +50,7 @@ static class GripTests44
         foreach(var actor in actors.RootElement.EnumerateArray())
         foreach(var product in catalog.RootElement.GetProperty("items").EnumerateArray())
         foreach(bool cashier in new[]{false,true})
+        foreach(float depositOffset in product.GetProperty("id").GetString()=="LataCola" ? new[]{0f,DepositFixture.Offset} : new[]{0f})
         {
             var data=actor.GetProperty("bones"); var root=Bone("Actor",null,Vector3.zero);
             var spine=Bone("Abdomen",root,V(data.GetProperty("Abdomen")));
@@ -42,7 +73,7 @@ static class GripTests44
             var leftPoint=V(product.GetProperty(cashier&&two?"right":"left"));
             var offset=q*right;
             var center=new Vector3(two?0:upper.position.x-offset.x,counter.GetProperty("center")[1].GetSingle()-.1f,
-                counter.GetProperty("width").GetSingle()*.5f+.255f);
+                counter.GetProperty("width").GetSingle()*.5f+.255f+(cashier?depositOffset:-depositOffset));
             var point=Bone("Target",null,center+offset);
             var fingers=q*V(product.GetProperty(cashier&&two?"leftFingers":"fingers"));
             if(Vector3.Dot(fingers,root.forward)<0f)fingers=-fingers;

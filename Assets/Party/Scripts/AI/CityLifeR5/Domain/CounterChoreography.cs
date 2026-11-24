@@ -3,7 +3,7 @@ namespace Alarma.AI.CityLife
     // A dónde apunta cada mano durante la venta.
     public enum HandGoal { None, Shelf, Drop, Scanner, Bag, Handoff, Till, Pocket, Carry }
     // Dónde está cada objeto de la venta.
-    public enum ItemPlace { Hidden, Shelf, CustomerHand, CashierHand, Drop, Bag, Handoff }
+    public enum ItemPlace { Hidden, Shelf, CustomerHand, CashierHand, Drop, Bag, Handoff, DiningTable }
 
     public readonly struct ExchangeFrame
     {
@@ -28,15 +28,25 @@ namespace Alarma.AI.CityLife
     // y el cliente se lleva la compra. En el banco: saca número, lo entrega en la ventanilla y recibe el efectivo.
     public static class CounterChoreography
     {
-        public const float ScanPickup = .26f, ScanReader = .60f, ScanLanding = .87f, ScanRelease = .97f;
+        public const float ScanPickup = .26f, ScanReader = .52f, ScanReaderRelease = .68f, ScanLanding = .87f, ScanRelease = .97f;
 
         public static float Blend(float progress)
         {
             float t = System.Math.Max(0f, System.Math.Min(1f, progress));
             return t * t * t * (t * (t * 6f - 15f) + 10f);
         }
-        public static ExchangeFrame Evaluate(PedestrianState state, float t, CounterTiming timing, bool withdrawal)
-            => withdrawal ? Withdrawal(state, CanonicalTime(state, t, timing)) : Purchase(state, CanonicalTime(state, t, timing), timing);
+        public static ExchangeFrame Evaluate(PedestrianState state, float t, CounterTiming timing, bool withdrawal, bool givesChange = true)
+            => withdrawal ? Withdrawal(state, CanonicalTime(state, t, timing)) : Purchase(state, CanonicalTime(state, t, timing), givesChange);
+
+        internal static ExchangeFrame Order(PedestrianState state, float seconds, CounterTiming timing, bool givesChange)
+        {
+            if (state == PedestrianState.Placing)
+                return Frame(HandGoal.None, HandGoal.Scanner, ItemPlace.Hidden);
+            if (state is PedestrianState.Scanning or PedestrianState.Paying
+                or PedestrianState.ReceivingReceipt or PedestrianState.Collecting)
+                return Purchase(state, CanonicalTime(state, seconds, timing), givesChange);
+            return Frame(HandGoal.None, HandGoal.None, ItemPlace.Hidden);
+        }
 
         // Los hitos conservan su proporción al ajustar las duraciones de cualquier negocio.
         private static float CanonicalTime(PedestrianState state, float seconds, CounterTiming timing)
@@ -53,7 +63,7 @@ namespace Alarma.AI.CityLife
             }
         }
 
-        private static ExchangeFrame Purchase(PedestrianState state, float t, CounterTiming timing)
+        private static ExchangeFrame Purchase(PedestrianState state, float t, bool givesChange)
         {
             const ItemPlace hidden = ItemPlace.Hidden;
             switch (state)
@@ -61,6 +71,10 @@ namespace Alarma.AI.CityLife
                 case PedestrianState.PickingUp:
                     return Frame(t < .96f ? HandGoal.Shelf : HandGoal.Carry, HandGoal.None, t < .65f ? ItemPlace.Shelf : ItemPlace.CustomerHand);
                 case PedestrianState.WaitingForSpace:
+                case PedestrianState.InspectingGarment:
+                case PedestrianState.ApproachingFittingRoom:
+                case PedestrianState.TryingOn:
+                case PedestrianState.LeavingFittingRoom:
                 case PedestrianState.Queueing:
                 case PedestrianState.ApproachingCounter:
                     return Frame(HandGoal.None, HandGoal.None, ItemPlace.CustomerHand);
@@ -69,23 +83,24 @@ namespace Alarma.AI.CityLife
                 case PedestrianState.Scanning:
                 {
                     float scan = t / 2.4f;
-                    var cashier = scan < ScanPickup ? HandGoal.Drop : scan < ScanReader ? HandGoal.Scanner
+                    var cashier = scan < ScanPickup ? HandGoal.Drop : scan < ScanReaderRelease ? HandGoal.Scanner
                         : scan < ScanRelease ? HandGoal.Bag : HandGoal.None;
                     var product = scan < ScanPickup ? ItemPlace.Drop : scan < ScanLanding ? ItemPlace.CashierHand : ItemPlace.Bag;
                     return Frame(HandGoal.None, cashier, product, approach: true);
                 }
                 case PedestrianState.Paying:
                 {
-                    var customer = t < .5f ? HandGoal.Pocket : t < 1.4f ? HandGoal.Handoff : t < 2.4f ? HandGoal.None : HandGoal.Handoff;
-                    var cashier = t < .8f ? HandGoal.None : t < 1.4f ? HandGoal.Handoff : t < 2.1f ? HandGoal.Till : HandGoal.Handoff;
-                    var money = t < .4f ? hidden : t < 1.3f ? ItemPlace.CustomerHand : t < 2.0f ? ItemPlace.CashierHand : hidden;
-                    var change = t < 2.1f ? hidden : ItemPlace.CashierHand;
-                    return Frame(customer, cashier, ItemPlace.Bag, money, change, approach: true);
+                    var customer = t < .5f ? HandGoal.Pocket : t < 1.4f ? HandGoal.Handoff : HandGoal.None;
+                    var cashier = t < .8f ? HandGoal.None : t < 1.4f ? HandGoal.Handoff : t < 2.4f ? HandGoal.Till : HandGoal.None;
+                    var money = t < .4f ? hidden : t < 1.3f ? ItemPlace.CustomerHand : t < 2.2f ? ItemPlace.CashierHand : hidden;
+                    return Frame(customer, cashier, ItemPlace.Bag, money, approach: true);
                 }
                 case PedestrianState.ReceivingReceipt:
                 {
-                    var change = t < .35f ? ItemPlace.CashierHand : t < .9f ? ItemPlace.CustomerHand : hidden;
-                    return Frame(t < .4f ? HandGoal.Handoff : HandGoal.Pocket, t < .4f ? HandGoal.Handoff : HandGoal.None, ItemPlace.Bag, change: change, approach: true);
+                    if (!givesChange) return Frame(HandGoal.None, HandGoal.None, ItemPlace.Bag, approach: true);
+                    var change = t < .15f || t >= 1.05f ? hidden : t < .63f ? ItemPlace.CashierHand : ItemPlace.CustomerHand;
+                    return Frame(t < .35f ? HandGoal.None : t < .74f ? HandGoal.Handoff : HandGoal.Pocket,
+                        t < .28f ? HandGoal.Till : t < .74f ? HandGoal.Handoff : HandGoal.None, ItemPlace.Bag, change: change, approach: true);
                 }
                 case PedestrianState.Collecting:
                     return Frame(t < 1f ? HandGoal.Bag : HandGoal.Carry, HandGoal.None, t < .65f ? ItemPlace.Bag : ItemPlace.CustomerHand, approach: true);

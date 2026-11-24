@@ -87,6 +87,24 @@
    ]
   },
   {
+   "id": "Gorra_Visera",
+   "authoredContact": true,
+   "thumbLift": 9.76,
+   "thumb": [17, 35, 50],
+   "index": [53, 71, 32],
+   "middle": [39, 56, 22],
+   "ring": [46, 60, 24],
+   "pinky": [50, 65, 25]
+  },
+  {
+   "id": "Pinza_Anillo",
+   "thumb": [3, 31, 40],
+   "index": [16, 90, 88],
+   "middle": [43, 32, 15],
+   "ring": [47, 34, 16],
+   "pinky": [52, 36, 18]
+  },
+  {
    "id": "Plano",
    "thumb": [
     10,
@@ -141,19 +159,215 @@
     81.0,
     70.0
    ]
+  },
+  {
+   "id": "Lata64mm",
+   "thumb": [
+    31.0,
+    0.0,
+    0.0
+   ],
+   "index": [
+    56.0,
+    39.0,
+    43.0
+   ],
+   "middle": [
+    70.0,
+    36.0,
+    63.0
+   ],
+   "ring": [
+    66.0,
+    37.0,
+    48.0
+   ],
+   "pinky": [
+    48.0,
+    34.0,
+    42.0
+   ]
+  },
+  {
+   "id": "Aceite70mm",
+   "thumb": [
+    30.0,
+    0.0,
+    0.0
+   ],
+   "index": [
+    52.0,
+    37.0,
+    40.0
+   ],
+   "middle": [
+    67.0,
+    32.0,
+    59.0
+   ],
+   "ring": [
+    62.0,
+    35.0,
+    44.0
+   ],
+   "pinky": [
+    45.0,
+    32.0,
+    38.0
+   ]
+  },
+  {
+   "id": "Cereal105mm",
+   "thumb": [
+    11.0,
+    0.0,
+    0.0
+   ],
+   "index": [
+    71.0,
+    23.0,
+    1.0
+   ],
+   "middle": [
+    76.0,
+    13.0,
+    5.0
+   ],
+   "ring": [
+    64.0,
+    29.0,
+    0.0
+   ],
+   "pinky": [
+    7.0,
+    82.0,
+    5.0
+   ]
+  },
+  {
+   "id": "Mercado_LataCola",
+   "thumb": [
+    36,
+    28,
+    24
+   ],
+   "index": [
+    68,
+    26,
+    46
+   ],
+   "middle": [
+    68,
+    36,
+    46
+   ],
+   "ring": [
+    62,
+    28,
+    46
+   ],
+   "pinky": [
+    36,
+    40,
+    40
+   ]
+  },
+  {
+   "id": "Mercado_Aceite",
+   "thumb": [
+    36,
+    28,
+    24
+   ],
+   "index": [
+    48,
+    58,
+    0
+   ],
+   "middle": [
+    60,
+    38,
+    34
+   ],
+   "ring": [
+    58,
+    28,
+    46
+   ],
+   "pinky": [
+    60,
+    6,
+    46
+   ]
+  },
+  {
+   "id": "Mercado_Cereal",
+   "thumb": [
+    20,
+    28,
+    24
+   ],
+   "index": [
+    58,
+    44,
+    0
+   ],
+   "middle": [
+    68,
+    28,
+    0
+   ],
+   "ring": [
+    50,
+    50,
+    0
+   ],
+   "pinky": [
+    20,
+    62,
+    20
+   ]
+  },
+  {
+   "id": "Mercado_Billetes",
+   "thumb": [
+    22,
+    30,
+    24
+   ],
+   "index": [
+    12,
+    24,
+    14
+   ],
+   "middle": [
+    29,
+    38,
+    19
+   ],
+   "ring": [
+    37,
+    46,
+    26
+   ],
+   "pinky": [
+    42,
+    49,
+    28
+   ]
+  },
+  {
+   "id": "Recibir_Billetes",
+   "thumb": [0, 6, 5],
+   "index": [4, 7, 3],
+   "middle": [6, 9, 4],
+   "ring": [9, 12, 5],
+   "pinky": [12, 15, 7]
   }
  ],
  "objects": [
   {
    "id": "BotellaReserva",
-   "pose": "Cilindro"
-  },
-  {
-   "id": "LataCola",
-   "pose": "Cilindro"
-  },
-  {
-   "id": "Aceite",
    "pose": "Cilindro"
   },
   {
@@ -169,10 +383,6 @@
    "pose": "Caja"
   },
   {
-   "id": "Cereal",
-   "pose": "Caja"
-  },
-  {
    "id": "Lingote",
    "pose": "Caja"
   },
@@ -185,8 +395,12 @@
    "pose": "Caja"
   },
   {
+   "id": "Gorra",
+   "pose": "Gorra_Visera"
+  },
+  {
    "id": "Anillo",
-   "pose": "Pinza"
+   "pose": "Pinza_Anillo"
   },
   {
    "id": "Reloj",
@@ -215,6 +429,22 @@
   {
    "id": "Bolso",
    "pose": "Asa"
+  },
+  {
+   "id": "LataCola",
+   "pose": "Mercado_LataCola"
+  },
+  {
+   "id": "Aceite",
+   "pose": "Mercado_Aceite"
+  },
+  {
+   "id": "Cereal",
+   "pose": "Mercado_Cereal"
+  },
+  {
+   "id": "Billetes",
+   "pose": "Mercado_Billetes"
   }
  ]
 }

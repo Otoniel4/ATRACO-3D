@@ -48,6 +48,11 @@ namespace Alarma.AI.CityLife
 
         public void Push() => until = Time.time + HoldSeconds;
 
+        public void HoldForCrossing(Vector3 actor)
+        {
+            if (CanPass && InReach(actor)) Push();
+        }
+
         public void PushFrom(Vector3 actor)
         {
             if (!InReach(actor)) return;
@@ -186,6 +191,16 @@ namespace Alarma.AI.CityLife
             Vector3 normal = ClosedNormal(left, leftBox, leftClosed);
             Vector3 origin = threshold.position;
             return (Vector3.Dot(a - origin, normal) >= 0f) == (Vector3.Dot(b - origin, normal) >= 0f);
+        }
+
+        internal bool HasClearedThreshold(Vector3 feet, Vector3 outside)
+        {
+            if (threshold == null) return false;
+            Vector3 normal = ClosedNormal(left, leftBox, leftClosed);
+            Vector3 origin = threshold.position;
+            float side = Vector3.Dot(outside - origin, normal) >= 0f ? 1f : -1f;
+            // El cuerpo entero debe quedar fuera de la zona de cierre.
+            return Vector3.Dot(feet - origin, normal) * side >= .65f;
         }
 
         private bool ThresholdOccupied()

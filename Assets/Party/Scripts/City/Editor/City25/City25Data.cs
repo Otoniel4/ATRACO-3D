@@ -32,7 +32,7 @@ namespace Alarma.City.Editor
                 && Guid.TryParseExact(path.Substring(prefix.Length, 32), "N", out _);
         }
         // Colores planos del kit y del elenco, y los del suelo nuevo.
-        public static readonly string[] ColorManifests = { "Assets/Party/Art/Materials/FlatColors.json", Ground + "/ground_materials.json", Vehicles + "/vehicle_materials.json", Shops + "/shop_materials.json", Kit + "/street_materials.json", Kit + "/district_materials.json", Shops + "/hideout_materials.json", Weapons + "/weapon_materials.json" };
+        public static readonly string[] ColorManifests = { "Assets/Party/Art/Materials/FlatColors.json", Ground + "/ground_materials.json", Vehicles + "/vehicle_materials.json", Shops + "/shop_materials.json", Kit + "/street_materials.json", Kit + "/district_materials.json", Shops + "/hideout_materials.json", Shops + "/service_materials.json", Weapons + "/weapon_materials.json" };
 
         public static T Read<T>(string path) => JsonUtility.FromJson<T>(File.ReadAllText(path)) ?? throw new InvalidDataException("No se pudo leer " + path);
         // Plano: X este, Y norte. Unity: X este, Z norte.
@@ -47,6 +47,7 @@ namespace Alarma.City.Editor
     {
         public string kit, kind, name;
         public float x, y, yaw;
+        public bool parked;
         public float z; // alto del apoyo: vereda o asfalto (0 si va sobre el terreno)
         public int signal = -1, axis = -1; // solo en semáforos: cruce y eje al que miran
         public int[] sector = Array.Empty<int>();
@@ -78,7 +79,10 @@ namespace Alarma.City.Editor
         public float width, depth, door_width;
         public float[] walkable, obstacles, sidewalk, entry, exit, stations, products, queue, counter, scan, cashier, receipt, till;
         public StaffPost[] staff = Array.Empty<StaffPost>();
+        public FittingRoomLayout[] fitting_rooms = Array.Empty<FittingRoomLayout>();
+        public string[] station_products = Array.Empty<string>();
     }
+    [Serializable] internal sealed class FittingRoomLayout { public string curtain; public float[] stand, entrance, barrier; }
     // Puesto de un empleado en coordenadas locales del local; pose «stand» o «seat» y materiales de su uniforme.
     [Serializable] internal sealed class StaffPost { public string role, pose, top, bottom; public float x, z, yaw, seat; }
     // Prendas de cada civil que se cambian por el uniforme (analyze_staff_uniforms.py).

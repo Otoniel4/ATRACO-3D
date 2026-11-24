@@ -5,6 +5,7 @@ using UnityEditor;
 using UnityEngine;
 using Alarma.AI.CityLife;
 using Alarma.AI.Street;
+using Alarma.Core.Editor;
 using Alarma.Traffic;
 
 namespace Alarma.City.Editor
@@ -68,7 +69,7 @@ namespace Alarma.City.Editor
             var population = new GameObject("Peatones").AddComponent<SidewalkPopulation>();
             population.Configure(graph, signals, walkers, observer);
             var approaches = ShopApproaches(shops, graph, walkability);
-            population.ConfigureVisits(approaches, settings);
+            population.ConfigureVisits(approaches, settings, EventAssets.Alerts());
             Debug.Log($"Vida de calle: {approaches.Length}/{shops.Length} comercios conectados a la acera.");
             Debug.Log($"Aceras: {safe.Count} tramos verificados sobre el suelo y sus colliders; {links.Count - safe.Count} descartados.");
             return population;
@@ -98,8 +99,21 @@ namespace Alarma.City.Editor
                         nearest = length;
                     }
                 }
-                if (best != null) visits.Add(best);
-                else Debug.LogWarning($"No se encontró un acceso peatonal libre para {shop.transform.parent.name}.", shop);
+                if (best == null)
+                {
+                    Debug.LogWarning($"No se encontró un acceso peatonal libre para {shop.transform.parent.name}.", shop);
+                    continue;
+                }
+                Vector3 markerPoint = shop.WalkRoute[best.WalkPoint].position;
+                graph.NodesNear(markerPoint, 18f, nearby);
+                var returnNodes = nearby.Where(node => node != best.Node && graph.CanSpawn(node))
+                    .OrderBy(node => (graph.Position(node) - markerPoint).sqrMagnitude)
+                    .Where(node => Vector3.Dot(graph.Position(node) - markerPoint, shop.transform.forward) >= -.7f
+                        && walkability.ClearApproach(graph.Position(node), markerPoint, out _))
+                    .Take(3).ToArray();
+                int initialVisitors = shop.DiningSeatCount > 0 ? shop.StationCount
+                    : shop.FittingRoomCount > 0 ? Mathf.Min(7, shop.StationCount) : 0;
+                visits.Add(new SidewalkVisit(shop, best.Node, best.WalkPoint, best.Approach, returnNodes, initialVisitors));
             }
             return visits.ToArray();
         }

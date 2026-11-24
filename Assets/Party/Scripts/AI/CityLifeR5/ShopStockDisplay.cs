@@ -6,12 +6,24 @@ namespace Alarma.AI.CityLife
     {
         private ShopActivity shop;private GameObject[] displayed;
         private int[] generations;
-        public void Configure(ShopActivity target){shop=target;displayed=new GameObject[shop.StationCount];generations=new int[shop.StationCount];}
+        private string[][] stationOptions;
+        public void Configure(ShopActivity target)
+        {
+            shop = target;
+            displayed = new GameObject[shop.StationCount];
+            generations = new int[shop.StationCount];
+            stationOptions = new string[shop.StationCount][];
+            for (int i = 0; i < stationOptions.Length; i++) stationOptions[i] = shop.ProductIdAt(i)?.Split('|');
+        }
         private void Start(){if(shop==null)Configure(GetComponent<ShopActivity>());Refill();}
         public GameObject Claim(ShoppingSession session)
         {
             if(shop==null)Configure(GetComponent<ShopActivity>());
-            int index=session.Station;if(displayed[index]==null)displayed[index]=MakeProduct(index);return displayed[index];
+            int index = session.Station;
+            if (index < 0 || index >= displayed.Length) return null;
+            if (displayed[index] == null || displayed[index].transform.parent != shop.ProductPoint(index))
+                displayed[index] = MakeProduct(index);
+            return displayed[index];
         }
         private void Refill()
         {
@@ -22,8 +34,26 @@ namespace Alarma.AI.CityLife
         {
             var anchor=shop.ProductPoint(station);
             var catalog=shop.Tasks.Products;
-            var definition=catalog!=null && catalog.Length>0 ? catalog[(station+generations[station]++)%catalog.Length] : null;
-            var item=Instantiate(definition!=null?definition.Model:shop.Tasks.ProductPrefab,anchor);
+            string[] options = stationOptions[station];
+            int generation = generations[station]++;
+            string fixedId = options != null ? options[generation % options.Length] : null;
+            var definition = fixedId != null ? Array.Find(catalog, product => product.Id == fixedId)
+                : catalog != null && catalog.Length > 0 ? catalog[(station + generation) % catalog.Length] : null;
+            var model = definition != null ? definition.Model : shop.Tasks.ProductPrefab;
+            if (model == null) return null;
+            var container = shop.Tasks.ProductContainer;
+            if (definition != null && container != null && container.Model != null)
+            {
+                var caseObject = new GameObject("Estuche de venta");
+                caseObject.transform.SetParent(anchor, false);
+                var tray = Instantiate(container.Model, caseObject.transform, false);
+                tray.transform.localPosition = -container.Support;
+                caseObject.AddComponent<ShopProductInstance>().Definition = container;
+                var jewel = Instantiate(model, caseObject.transform, false);
+                jewel.transform.localPosition = Vector3.up * .020f - definition.Support;
+                return caseObject;
+            }
+            var item=Instantiate(model,anchor);
             if(definition!=null)item.AddComponent<ShopProductInstance>().Definition=definition;
             var parts=definition==null && shop.Tasks.Animation!=null?shop.Tasks.Animation.ProductParts:null;
             Bounds bounds=default;bool found=false;
@@ -33,9 +63,24 @@ namespace Alarma.AI.CityLife
                     part=>renderer.name==part || renderer.name.StartsWith(part+".",StringComparison.Ordinal));
                 renderer.gameObject.SetActive(selected);
                 if(!selected)continue;
+                if (shop.GarmentMaterial(station) is Material swatch
+                    && (renderer.name.StartsWith("Camiseta_doblada", StringComparison.Ordinal) || renderer.name.StartsWith("Sudadera_tela", StringComparison.Ordinal))
+                    && !renderer.name.Contains("_Costura", StringComparison.Ordinal))
+                    renderer.sharedMaterial = swatch;
                 if(found)bounds.Encapsulate(renderer.bounds);else {bounds=renderer.bounds;found=true;}
             }
-            if(definition!=null)item.transform.position=anchor.position-anchor.rotation*definition.Support;
+            if (definition != null)
+            {
+                Quaternion facing = anchor.rotation;
+                if (definition.UsesAuthoredGrip)
+                {
+                    Vector3 fromAisle = Vector3.ProjectOnPlane(anchor.position - shop.BrowsePoint(station).position, Vector3.up);
+                    if (fromAisle.sqrMagnitude > .001f)
+                        facing = definition.FacingForGrip(Quaternion.LookRotation(fromAisle, Vector3.up));
+                    item.transform.rotation = facing * definition.Model.transform.localRotation;
+                }
+                item.transform.position = anchor.position - facing * definition.Support;
+            }
             else if(found)item.transform.position+=anchor.position-new Vector3(bounds.center.x,bounds.min.y,bounds.center.z);
             return item;
         }

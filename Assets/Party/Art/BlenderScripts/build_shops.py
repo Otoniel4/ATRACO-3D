@@ -20,6 +20,12 @@ from mathutils import Matrix, Vector
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import alarmart as a  # noqa: E402
+previous_bytecode_setting = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    from build_clothing_interior import furnish as furnish_clothing  # noqa: E402
+finally:
+    sys.dont_write_bytecode = previous_bytecode_setting
 
 OUT = a.ART / "City" / "Shops"
 LIBRARY = {}
@@ -28,12 +34,16 @@ LIBRARY = {}
 def material(name, hex_color, emission=0.0, alpha=1.0):
     m = bpy.data.materials.get("Alarma_" + name)
     if m:
+        REGISTRY.setdefault(m.name, (hex_color, emission, alpha))
         return m
     m = bpy.data.materials.new("Alarma_" + name)
     color = tuple(a.linear(int(hex_color[i:i + 2], 16) / 255) for i in (0, 2, 4))
     m.diffuse_color = (*color, alpha)
     m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
+    nodes = m.node_tree.nodes
+    bsdf = next((node for node in nodes if node.type == "BSDF_PRINCIPLED"), None) or nodes.new("ShaderNodeBsdfPrincipled")
+    output = next((node for node in nodes if node.type == "OUTPUT_MATERIAL"), None) or nodes.new("ShaderNodeOutputMaterial")
+    m.node_tree.links.new(bsdf.outputs[0], output.inputs[0])
     bsdf.inputs["Base Color"].default_value = (*color, 1)
     bsdf.inputs["Roughness"].default_value = .7
     if emission:
@@ -194,6 +204,8 @@ class Layout:
 
     def __init__(self):
         self.obstacles, self.stations, self.products, self.staff = [], [], [], []
+        self.fitting_rooms = []
+        self.station_products = []
 
     def post(self, role, pose, x, y, yaw, top, bottom, seat=0.0):
         # Puesto de un empleado. yaw 0 mira hacia la calle (-Y en Blender, +Z en Unity); en Unity el giro se invierte.
@@ -781,6 +793,8 @@ def furnish_comida(lay):
     heat, light = material("LamparaCalor", "FF8A3D", 2.0), material("LuzVitrina", "FFF4D6", 2.4)
     shirt, pants = material("Uniforme_Comida_Polera", "D9534A").name, material("Uniforme_Super_Pantalon", "2B2F36").name
     cook = material("Uniforme_Super_Delantal", "F4F1E8").name
+    barista = material("Uniforme_Comida_Barista", "367D73").name
+    dispatch = material("Uniforme_Comida_Despacho", "30445D").name
 
     # Mostrador de pedidos con caja y paso de cocina bajo lámparas de calor.
     cb = B - 4.2
@@ -814,8 +828,11 @@ def furnish_comida(lay):
         prop("Refrigerator", x, B - .7, 180)
     lay.block(-W / 2, cb - .45, W / 2, B)
     lay.post("caja", "stand", 2.0, cb + .85, 0, shirt, pants)
+    lay.post("cajero", "stand", -1.0, cb + .85, 0, shirt, pants)
     lay.post("cocinero", "stand", -2.5, B - 1.55, 180, cook, pants)
     lay.post("cocinera", "stand", 1.5, B - 1.55, 180, cook, pants)
+    lay.post("barista", "stand", -6.8, cb + .57, 0, barista, pants)
+    lay.post("despacho", "stand", 5.18, cb + .70, 0, dispatch, pants)
 
     # A los lados del mostrador: bebidas de autoservicio y estante de retiro numerado.
     use(a.box("DrinkCabinet", (-6.8, cb, .45), (2.2, .7, .9), "Navy", .02), wood)
@@ -875,13 +892,15 @@ def furnish_comida(lay):
         use(a.cyl("Pendant", (3.6, y, 3.1), .25, .25, "Navy", 16), red)
         use(a.cyl("PendantBulb", (3.6, y, 2.96), .12, .05, "Navy", 12), light)
         a.beam("PendantWire", (3.6, y, 3.2), (3.6, y, H - .05), .008, "Rubber")
-    lay.post("mesero", "stand", 5.8, -2.0, -90, shirt, pants)
-    lay.block(5.55, -2.25, 6.05, -1.75)
+    lay.post("mesero", "stand", 8.91, -2.03, 0, shirt, pants)
+    lay.block(8.43, -2.95, 9.32, -1.75)
     use(a.box("WallGraphic", (W / 2 - WALL - .03, 3.0, 2.3), (.03, 4.0, 1.0), "Navy", .01), red)
     a.text("WallGraphicText", "SABOR DE BARRIO", (W / 2 - WALL - .06, 3.0, 2.3), .26, "Ivory", rotation=(math.pi / 2, 0, -math.pi / 2))
     for x in (-2.6, 2.6):
         plant(x, F + .9, .8)
         lay.block(x - .3, F + .6, x + .3, F + 1.2)
+    # Huella del expositor de entrada de los interiores de comida.
+    lay.block(-4.97, -4.51, -3.23, -3.33)
     cameras()
     till = dict(counter=unity(2.0, cb - 1.0), scan=unity(2.0, cb - .25) + [1.1], cashier=unity(2.0, cb + .85),
                 receipt=unity(2.3, cb - .3) + [1.11], till=unity(2.0, cb + .1) + [1.4],
@@ -889,97 +908,8 @@ def furnish_comida(lay):
     return till, {}
 
 
-def round_rack(x, y, colors, chrome):
-    # Perchero redondo: base, poste y aro con prendas colgadas alrededor.
-    use(a.cyl("RackBase", (x, y, .03), .45, .06, "Navy", 16), chrome)
-    a.beam("RackPole", (x, y, 0), (x, y, 1.35), .025, "Metal")
-    use(a.torus("RackRing", (x, y, 1.35), .55, .02, "Navy"), chrome)
-    for k in range(12):
-        angle = k * math.pi / 6
-        garment = use(a.box("Garment", (x + .55 * math.cos(angle), y + .55 * math.sin(angle), 1.0), (.42, .04, .62), "Navy", .01),
-                      colors[k % len(colors)])
-        garment.rotation_euler = (0, 0, angle + math.pi / 2)
-
-
 def furnish_ropa(lay):
-    # Tienda de ropa según las referencias: zona despejada al entrar con mesa de presentación, caja adelante a la
-    # izquierda, lo más vendido en la pared derecha, percheros al centro y probadores con banca para acompañantes.
-    pink, wood = material("Accent_ropa", "C2457A"), material("Madera_Ropa", "8A5A3B")
-    top, chrome = material("Laminado_Ropa", "F6F0F2"), material("Chrome", "C9D2D6")
-    light, mirror = material("LuzVitrina", "FFF4D6", 2.4), material("Espejo", "D7E3EA")
-    tee, jeans = material("Uniforme_Ropa_Polera", "1E1E22").name, material("Uniforme_Ropa_Jean", "3A5A8C").name
-    cloth = [material("Tela_" + n, h) for n, h in (("Rosa", "E58FB1"), ("Marino", "2F4A6D"), ("Mostaza", "D9A93B"),
-                                                   ("Blanca", "F2EFE8"), ("Oliva", "6B7A3A"), ("Coral", "E8735A"))]
-
-    till = cash_counter(lay, -5.4, F + 3.4, 2.8, wood, top, pink)
-    lay.post("caja", "stand", -6.3, F + 3.4, 90, tee, jeans)
-    wall_stock("BagWall", -W / 2 + WALL + .2, F + 2.0, F + 5.0, .4, 2.0, wood, [pink, top], rows=2)
-    use(a.box("BrandPanel", (-W / 2 + WALL + .03, F + 3.5, 2.75), (.03, 2.4, .6), "Navy", .01), pink)
-    a.text("BrandText", "MODA URBANA", (-W / 2 + WALL + .06, F + 3.5, 2.75), .2, "Ivory", rotation=(math.pi / 2, 0, math.pi / 2))
-    lay.block(-W / 2, F + 1.9, -W / 2 + .7, F + 5.1)
-
-    # Vidrieras: maniquíes sobre tarimas a ambos lados de la puerta.
-    for sx in (1, -1):
-        use(a.box("WindowStage", (sx * 6.2, F + .8, .1), (4.0, 1.0, .2), "Navy", .01), wood)
-        for k, x in enumerate((4.8, 6.2, 7.6)):
-            prop("Mannequin", sx * x, F + .8, 0, .2)
-        lay.block(sx * 4.1, F + .25, sx * 8.3, F + 1.35)
-    # Zona de descompresión: mesa de presentación con prendas dobladas y luz de acento.
-    for dx, h in ((-.6, .75), (.6, .6)):
-        use(a.box("FeatureTable", (dx, -5.0, h / 2), (1.1, .9, h), "Navy", .02), wood)
-        for k in range(3):
-            use(a.box("FoldedStack", (dx - .3 + k * .3, -5.0, h + .06), (.26, .32, .12), "Navy", .01), cloth[(k + int(h * 10)) % 6])
-    use(a.cyl("FeatureSpot", (0, -5.0, H - .12), .1, .14, "Navy", 12), light)
-    lay.block(-1.2, -5.5, 1.2, -4.5)
-    lay.station(0, -6.1, -.3, -5.0, .85)
-    lay.station(0, -3.9, .3, -5.0, .7)
-
-    # Pared derecha (la más vista al entrar): rieles con prendas colgadas y cubículos de prendas dobladas encima.
-    for k, y0 in enumerate((-6.0, -3.0, 0.0, 3.0)):
-        a.beam("WallRail", (W / 2 - .55, y0 + .1, 1.6), (W / 2 - .55, y0 + 2.4, 1.6), .02, "Metal")
-        for n in range(12):
-            use(a.box("WallGarment", (W / 2 - .55, y0 + .2 + n * .19, 1.22), (.5, .05, .7), "Navy", .01), cloth[(n // 3 + k) % 6])
-        use(a.box("Cubbies", (W / 2 - .45, y0 + 1.25, 2.35), (.5, 2.3, .6), "Navy", .01), wood)
-        for n in range(4):
-            use(a.box("Folded", (W / 2 - .7, y0 + .5 + n * .5, 2.3), (.06, .38, .3), "Navy", .005), cloth[(n + k + 2) % 6])
-        lay.station(W / 2 - 1.8, y0 + 1.25, W / 2 - .55, y0 + 1.25, 1.2)
-    lay.block(W / 2 - 1.1, -6.1, W / 2, 5.5)
-    # Centro: percheros redondos y percheros rectos hacia la pared izquierda.
-    for x in (-2.6, 2.6):
-        for y in (-1.2, 2.4):
-            round_rack(x, y, cloth[(int(x) + int(y)) % 3::2] + cloth[:1], chrome)
-            lay.block(x - .7, y - .7, x + .7, y + .7)
-            lay.station(x, y - 1.15, x, y - .55, 1.0)
-    for y in (-2.0, .6, 3.2):
-        prop("ClothingRack", -6.4, y, 90)
-        lay.block(-6.8, y - .8, -6.0, y + .8)
-        lay.station(-5.3, y, -6.4, y, 1.2)
-    use(a.box("Rug", (0, .6, .125), (8.0, 7.0, .01), "Navy", 0), material("Alfombra_Ropa", "D8C9B0"))
-    lay.post("vendedora", "stand", 0, .6, 0, tee, jeans)
-    lay.block(-.25, .35, .25, .85)
-
-    # Fondo: cuatro probadores numerados, espejo grande, banca para acompañantes y la encargada.
-    curtain = material("Cortina", "8E5BB0")
-    for k in range(4):
-        x = -7.6 + k * 2.0
-        use(a.box("FittingRoom", (x, B - 1.1, 1.2), (1.8, 1.8, 2.4), "Navy", .02), material("Probador", "E9E3EF"))
-        use(a.box("Curtain", (x, B - 2.02, 1.15), (1.4, .04, 2.1), "Navy", 0), curtain)
-        a.text("RoomNumber", str(k + 1), (x, B - 2.05, 2.3), .14, "Navy")
-    use(a.box("FittingSign", (-4.6, B - 2.1, 2.75), (2.6, .04, .3), "Navy", .005), pink)
-    a.text("FittingText", "PROBADORES", (-4.6, B - 2.13, 2.75), .16, "Ivory")
-    lay.block(-W / 2, B - 2.2, -.5, B)
-    use(a.box("BigMirror", (3.0, B - WALL - .03, 1.3), (1.6, .03, 2.2), "Navy", 0), mirror)
-    use(a.box("BigMirrorFrame", (3.0, B - WALL - .02, 1.3), (1.75, .02, 2.35), "Navy", 0), wood)
-    use(a.box("WaitingBench", (6.4, B - .7, .25), (2.4, .6, .5), "Navy", .04), material("Tapiz_Ropa", "B5875B"))
-    plant(8.6, B - .7, .9)
-    lay.block(5.1, B - 1.1, W / 2, B)
-    lay.post("probadores", "stand", .6, B - 2.6, 0, tee, jeans)
-    lay.block(.35, B - 2.85, .85, B - 2.35)
-    for y in (-1.2, 2.4):
-        use(a.cyl("RackSpot", (-2.6, y, H - .12), .09, .14, "Navy", 12), light)
-        use(a.cyl("RackSpot", (2.6, y, H - .12), .09, .14, "Navy", 12), light)
-    cameras()
-    return till, dict(MUJER=(-2.6, .6), HOMBRE=(2.6, .6))
+    return furnish_clothing(lay, a, material, use, cash_counter, plant, cameras, prop, unity, W, F, B, H)
 
 
 # tipo, letrero, color de acento, pared, piso, baldosa, producto que se lleva el cliente, precio en centavos
@@ -989,7 +919,7 @@ KINDS = {
     "joyeria": ("JOYERÍA", "7B4FA3", "E8DCCB", "3A3542", "2E2A33", "JewelrySet", "Joyas", 250000, furnish_joyeria),
     "banco": ("BANCO", "1F6E4A", "EDEBE4", "E4E0D8", "D6D0C4", "CashStack", "Depósito", 50000, furnish_banco),
     "comida": ("COMIDA", "D9534A", "FBEFE3", "E8DCCB", "D4C3AC", "ProductBox", "Comida", 2500, furnish_comida),
-    "ropa": ("ROPA", "C2457A", "F6F0F2", "C79A6E", "B5875B", "ProductBox", "Ropa", 8000, furnish_ropa),
+    "ropa": ("ROPA", "765043", "EEE6DA", "C9AD90", "C0A68B", "ProductBox", "Ropa", 8000, furnish_ropa),
 }
 
 # Acabados propios por tipo; los demás locales conservan baldosa de 1 m y toldo a rayas.
@@ -1050,6 +980,10 @@ def build_local(kind):
                   sidewalk=[unity(-4.0, F - 2.4), unity(4.0, F - 2.4)],  # frente a la puerta, sin pasar por mesas ni bancas
                   entry=[unity(0, F - 1.6), unity(0, F + .2), unity(0, F + 1.4)], exit=[unity(.6, F + 1.4), unity(.45, F + .2), unity(.5, F - 1.6)],  # sale recto: la hoja abierta queda al costado
                   staff=lay.staff, **till)
+    if lay.fitting_rooms:
+        layout["fitting_rooms"] = lay.fitting_rooms
+        layout["station_products"] = lay.station_products
+        layout["exit"] = [unity(0, F + 1.4), unity(0, F + .2), unity(0, F - 1.6)]
     return root, layout
 
 
@@ -1165,11 +1099,9 @@ def review(root, name, offset):
 def stage():
     scene = bpy.context.scene
     scene.render.resolution_x, scene.render.resolution_y = 1600, 900
-    world = bpy.data.worlds.new("Cielo")
-    world.use_nodes = True
-    world.node_tree.nodes["Background"].inputs["Color"].default_value = (.5, .6, .7, 1)
-    world.node_tree.nodes["Background"].inputs["Strength"].default_value = .6
-    scene.world = world
+    background = next(node for node in scene.world.node_tree.nodes if node.type == "BACKGROUND")
+    background.inputs[0].default_value = (.5, .6, .7, 1)
+    background.inputs[1].default_value = .6
     sun = bpy.data.objects.new("Sol", bpy.data.lights.new("Sol", "SUN"))
     sun.data.energy = 2.6
     sun.rotation_euler = (math.radians(50), 0, math.radians(30))

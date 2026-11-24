@@ -11,6 +11,7 @@ source=(HERE.parents[1]/'HoldGripFix~/GripTests.cs').read_text(encoding='utf-8-s
 source=source.replace('using Alarma.Player.Items;','')
 source=source.replace('public Vector3 right =>','public Vector3 forward => rotation*Vector3.forward;\n        public Vector3 right =>')
 source=source.replace('public static float Clamp(float','public static float MoveTowards(float a,float b,float step)=>a+Math.Clamp(b-a,-step,step);\n        public static float Clamp(float')
+source=source.replace('public static float Clamp(float','public static float Lerp(float a,float b,float t)=>a+(b-a)*Math.Clamp(t,0f,1f);\n        public static float Clamp(float')
 stubs=OUT/'MathStubs.cs';stubs.write_text(source,encoding='utf-8')
 dotnet=shutil.which('dotnet')
 version,parent=re.fullmatch(r'(\S+) \[(.+)\]',subprocess.check_output([dotnet,'--list-sdks'],text=True).strip().splitlines()[-1]).groups()

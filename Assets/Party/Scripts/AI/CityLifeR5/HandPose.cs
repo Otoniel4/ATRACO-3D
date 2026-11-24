@@ -12,6 +12,8 @@ namespace Alarma.AI.CityLife
         public const int Fingers = 5, Joints = 3;
         public string Id;
         public Vector3 Thumb, Index, Middle, Ring, Pinky;
+        public bool AuthoredContact;
+        public float ThumbLift;
         private float[] angles;
 
         // Los quince ángulos en el orden pulgar, índice, medio, anular y meñique (el que usa CommerceFingerPose).

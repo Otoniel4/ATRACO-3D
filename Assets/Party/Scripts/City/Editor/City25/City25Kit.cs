@@ -36,7 +36,8 @@ namespace Alarma.City.Editor
             if (pieces.Length != kit.pieces.Length) throw new InvalidOperationException($"El kit tiene {pieces.Length} FBX y kit.json describe {kit.pieces.Length}.");
             foreach (string path in pieces) Configure(path, false);
             foreach (string path in ground) Configure(path, true);
-            string[] cars = Cars.Select(id => City25Paths.Vehicles + "/" + id + ".fbx").ToArray();
+            string[] cars = Cars.Select(id => City25Paths.Vehicles + "/" + id + ".fbx")
+                .Concat(Cars.Select(TrafficCarPath)).Append(FuelNozzlePath).ToArray();
             foreach (string path in cars) Configure(path, false);
             string[] shops = Directory.GetFiles(City25Paths.Shops, "*.fbx").Select(p => p.Replace('\\', '/')).ToArray();
             foreach (string path in shops) Configure(path, false);
@@ -85,7 +86,15 @@ namespace Alarma.City.Editor
                         || name.StartsWith("Aisle", StringComparison.Ordinal) || name.StartsWith("Sign", StringComparison.Ordinal) || name.StartsWith("Awning", StringComparison.Ordinal)
                         // Alfombras a ras del piso: sin colisión para no frenar la puerta ni los pies.
                         || Rugs.Any(prefix => name.StartsWith(prefix, StringComparison.Ordinal));
-                    if (!decoration && !moving.Any(leaf => filter.transform.IsChildOf(leaf))) filter.gameObject.AddComponent<MeshCollider>();
+                    if (decoration || moving.Any(leaf => filter.transform.IsChildOf(leaf))) continue;
+                    if (name.StartsWith("LaneCounter", StringComparison.Ordinal) && filter.sharedMesh != null)
+                    {
+                        var bounds = filter.sharedMesh.bounds;
+                        var box = filter.gameObject.AddComponent<BoxCollider>();
+                        box.center = bounds.center;
+                        box.size = bounds.size;
+                    }
+                    else filter.gameObject.AddComponent<MeshCollider>();
                 }
                 foreach (var leaf in moving) LeafCollider(leaf);
                 var gateway = new GameObject("Umbral").transform; gateway.SetParent(root.transform, false);
@@ -98,6 +107,7 @@ namespace Alarma.City.Editor
                     root.AddComponent<ReviewSlidingDoor>().Configure(slide, Part(root, "Umbral_Auto"),
                         slide.parent.InverseTransformVector(open.position - slide.position), garage != null);
                 }
+                if (id == "Local_Supermercado") City25MarketFinishes.Apply(root, output);
                 return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/" + id + ".prefab");
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
@@ -143,6 +153,9 @@ namespace Alarma.City.Editor
         }
 
         public static GameObject CarModel(string id) => AssetDatabase.LoadAssetAtPath<GameObject>(City25Paths.Vehicles + "/" + id + ".fbx") ?? throw new FileNotFoundException("Falta el auto", id);
+
+        internal static string TrafficCarPath(string id) => City25Paths.Vehicles + "/Fuel/" + id + ".fbx";
+        internal const string FuelNozzlePath = City25Paths.Vehicles + "/Fuel/Prop_FuelNozzle.fbx";
 
         // Auto estacionado: no se abre ni se mueve, así que sus ~120 piezas se juntan en una malla por material
         // (unas 20). Las luces y el tablero van apagados. Pintura fija según su posición. Se regenera con la ciudad.
@@ -237,7 +250,7 @@ namespace Alarma.City.Editor
             return bounds;
         }
 
-        private static void Configure(string path, bool collider)
+        internal static void Configure(string path, bool collider)
         {
             var importer = (ModelImporter)AssetImporter.GetAtPath(path) ?? throw new InvalidOperationException("No se importó " + path);
             // Colores planos sin mapas de normales ni animaciones; el suelo genera su propia colisión de malla.

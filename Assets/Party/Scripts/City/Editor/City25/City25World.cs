@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -16,6 +17,7 @@ namespace Alarma.City.Editor
             public List<(CityObject data, GameObject instance)> Places = new List<(CityObject, GameObject)>();
             public List<(CityObject data, GameObject instance)> Signals = new List<(CityObject, GameObject)>();
             public int Placed;
+            public int StationDisplayCars;
         }
 
         // Lotes y alcantarillas ya forman parte del suelo exportado desde Blender.
@@ -45,22 +47,42 @@ namespace Alarma.City.Editor
                 }
             result.Sectors = sectors.ToArray();
             var objects = city.objects;
+            var fuelStations = objects.Where(item => item.kit == "Lugar_Gasolinera").ToArray();
             for (int n = 0; n < objects.Length; n++)
             {
                 var o = objects[n];
                 if (n % 250 == 0 && EditorUtility.DisplayCancelableProgressBar("Ciudad 2 km", $"Colocando objetos {n}/{objects.Length}", .55f + .3f * n / objects.Length)) throw new OperationCanceledException();
                 if (GroundOnly.Contains(o.kit)) continue;
+                if (o.parked && o.kit.StartsWith("Car_", StringComparison.Ordinal)
+                    && fuelStations.Any(station => IsStationDisplayCar(station, o)))
+                {
+                    result.StationDisplayCars++;
+                    continue;
+                }
                 if (!prefabs.TryGetValue(o.kit, out var prefab)) throw new InvalidOperationException("El plano usa una pieza que no está en el kit: " + o.kit);
                 // Los locales con interior propio reemplazan al edificio del kit en el mismo lugar.
                 if (o.HasPlace && prefabs.TryGetValue("Local_" + char.ToUpperInvariant(o.place.kind[0]) + o.place.kind.Substring(1), out var local)) prefab = local;
                 var parent = roots[Mathf.Clamp(o.sector[0], 0, count - 1), Mathf.Clamp(o.sector[1], 0, count - 1)];
                 var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab, parent.transform);
                 instance.transform.SetPositionAndRotation(City25Paths.World(o.x, o.y) + Vector3.up * o.z, Quaternion.Euler(0f, o.yaw, 0f));
+                // Las piezas de lote llevan el nombre del plano, aunque el manifiesto antiguo no tenga etiqueta.
+                if (!o.HasPlace && o.kit == "Lugar_Gasolinera")
+                    o.place = new PlaceTag { kind = "gasolinera", name = o.name };
+                if (!o.HasPlace && o.kit == "Lugar_Estacionamiento")
+                    o.place = new PlaceTag { kind = "estacionamiento", name = o.name };
                 if (o.HasPlace) { instance.name = o.place.name + " (" + o.kit + ")"; result.Places.Add((o, instance)); }
                 if (o.signal >= 0) result.Signals.Add((o, instance));
                 result.Placed++;
             }
             return result;
+        }
+
+        internal static bool IsStationDisplayCar(CityObject station, CityObject car)
+        {
+            Vector3 offset = Quaternion.Inverse(Quaternion.Euler(0f, station.yaw, 0f))
+                * City25Paths.World(car.x - station.x, car.y - station.y);
+            return Mathf.Abs(car.z - station.z) <= .025f && Mathf.Abs(offset.x) <= 6.25f
+                && Mathf.Abs(Mathf.Abs(offset.z) - 1f) <= .05f;
         }
     }
 }

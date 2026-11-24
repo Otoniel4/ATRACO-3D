@@ -12,14 +12,29 @@ namespace Alarma.Traffic
     {
         private const float Acceleration = 2.2f, ComfortBrake = 2.8f, BrakeRate = 7f, StopWait = 1.2f, YieldSpeed = 4f;
         private const float TurnSpeed = 4.5f, MaxSteer = 32f, SignalDistance = 35f;
+        private const float FollowingClearance = .85f, FollowingReaction = .45f;
+        private const float MergeLookSeconds = 2.5f, MergeFrontBuffer = 3f, MergeRearBuffer = 1f;
         private static readonly int Obstacles = (1 << 28) | (1 << 29) | (1 << 30); // autos, personajes y jugador
 
         [SerializeField] private Transform[] wheels = System.Array.Empty<Transform>();
         [SerializeField] private float wheelRadius = .34f;
         [SerializeField] private Vector3 halfSize = new Vector3(1f, .75f, 2.2f);
+        [SerializeField] private VehicleServiceDriver serviceDriver;
+        [SerializeField, Range(0f, 1f)] private float fuel, condition;
+        private VehicleServiceBay bay;
+        private enum Visit { Road, Entering, WaitingForDriver, Parked, Leaving, RetreatingFromExit, Reversing }
+        private Visit visit;
+        private int roadStart, serviceIndex;
+        private bool serviceDone, mergeAuthorized, stoppedInFuelQueue, fuelDelivered, fuelPumpCleared;
+        private float blockedSeconds, serviceReservedAt, nextDriverAttempt, pendingFuel;
+        private readonly RaycastHit[] serviceHits = new RaycastHit[16];
+        private readonly Collider[] serviceOverlap = new Collider[16];
+        private readonly Collider[] mergeOverlap = new Collider[32];
+        private Collider serviceBlocker;
+        private const int ServiceObstacles = ~(1 << 31);
 
         private readonly List<Vector3> path = new List<Vector3>(32);
-        private readonly Collider[] hits = new Collider[6];
+        private readonly RaycastHit[] followingHits = new RaycastHit[12];
         private Quaternion[] wheelRest;
         private bool[] frontWheel;
         private RoadNetwork network;
@@ -27,16 +42,45 @@ namespace Alarma.Traffic
         private System.Random random;
         private Collider body;
         private int link, upcoming, index, turnSide;
-        private bool turning, mustStop, obstacle;
-        private float speed, waited, nextScan, remaining, spin, steer;
+        private int reservedJunction = -1;
+        private bool turning, mustStop, crossingGranted, clearingJunction;
+        private float speed, waited, nextScan, followingLimit, remaining, spin, steer, tailClearance;
+#if UNITY_EDITOR
+        private SignalLight reviewEntryLight;
+        private float reviewGreenStop;
+#endif
 
         public bool Braking { get; private set; }
+        public bool CanVisitService => serviceDriver != null && FitsServiceBay();
+        internal bool CanVisitFuelStation => CanVisitService && serviceDriver.CanPayForFuel;
+        public bool HasServiceDestination => bay != null;
+        internal bool ApproachingService => bay != null && visit == Visit.Road;
         // El intermitente se enciende en los últimos metros antes de doblar y durante la curva.
-        public int TurnSignal => turning || remaining < SignalDistance ? turnSide : 0;
+        public int TurnSignal => visit != Visit.Road ? 0 : bay != null && bay.Entry + 1 - roadStart - index <= 2
+            ? 1 : turning || remaining < SignalDistance ? turnSide : 0;
 
         public void Configure(Transform[] wheelTransforms, Vector3 bodyHalfSize, float radius)
         {
             wheels = wheelTransforms; halfSize = bodyHalfSize; wheelRadius = radius;
+        }
+
+        public void ConfigureServiceDriver(VehicleServiceDriver driver) => serviceDriver = driver;
+
+        private bool FitsServiceBay()
+        {
+            Vector3 center = GetComponent<BoxCollider>().center;
+            return halfSize.x + Mathf.Abs(center.x) <= VehicleServiceBay.MaxHalfWidth
+                && halfSize.z + Mathf.Abs(center.z) <= VehicleServiceBay.MaxHalfLength;
+        }
+
+        public bool TryAssignService(VehicleServiceBay destination)
+        {
+            if (!CanVisitService || bay != null || visit != Visit.Road || turning || link != destination.Link
+                || roadStart + index >= destination.Entry || destination.Kind == VehicleServiceKind.Fuel && fuel >= .87f
+                || !destination.Reserve(this)) return false;
+            bay = destination;
+            serviceReservedAt = Time.time;
+            return true;
         }
 
         private void Awake()
@@ -50,19 +94,34 @@ namespace Alarma.Traffic
             }
         }
 
-        public void Begin(RoadNetwork roads, ITrafficSignals lights, int startLink, int startPoint, int seed)
+        public void Begin(RoadNetwork roads, ITrafficSignals lights, int startLink, int startPoint, int seed, VehicleServiceBay destination = null)
         {
+            ReleaseJunction();
+            EndVisit();
+            if (serviceDriver != null) serviceDriver.ResetWallet();
             network = roads; signals = lights; random = new System.Random(seed);
             body = GetComponent<Collider>();
             speed = 0f; steer = 0f;
-            obstacle = false; nextScan = 0f; Braking = false;
+            Braking = false;
             Follow(startLink, Mathf.Clamp(startPoint, 0, network.PointCount(startLink) - 2));
             transform.SetPositionAndRotation(path[index - 1], Quaternion.LookRotation(path[index] - path[index - 1]));
+            fuel = .24f + (float)random.NextDouble() * .32f;
+            condition = .5f + (float)random.NextDouble() * .38f;
+            if (destination != null && CanVisitService && destination.Reserve(this))
+            {
+                bay = destination;
+                serviceReservedAt = Time.time;
+            }
         }
 
         private void Follow(int newLink, int fromPoint)
         {
-            link = newLink; turning = false; mustStop = false; waited = 0f;
+            link = newLink; roadStart = fromPoint; turning = false; mustStop = crossingGranted = false; waited = 0f;
+            nextScan = 0f;
+            followingLimit = float.MaxValue;
+#if UNITY_EDITOR
+            reviewGreenStop = 0f;
+#endif
             path.Clear();
             for (int i = fromPoint; i < network.PointCount(link); i++) path.Add(network.Point(link, i));
             index = 1;
@@ -82,6 +141,11 @@ namespace Alarma.Traffic
             path.Clear();
             for (int i = 0; i <= 16; i++) { float t = i / 16f; path.Add((1 - t) * (1 - t) * a + 2 * (1 - t) * t * control + t * t * b); }
             index = 1; turning = true;
+            nextScan = 0f;
+#if UNITY_EDITOR
+            if (network.Control(link) == LinkControl.Signal && signals != null)
+                reviewEntryLight = signals.Light(network.Signal(link), network.Axis(link));
+#endif
         }
 
         private static Vector3 Crossing(Vector3 a, Vector3 da, Vector3 b, Vector3 db)
@@ -98,11 +162,16 @@ namespace Alarma.Traffic
         {
             if (network == null) return;
             float dt = Time.deltaTime;
-            // Una espera larga no desactiva la detección. El auto vuelve a avanzar al despejarse el carril.
+            if (dt <= 0f) return;
+            if (visit != Visit.Road)
+            {
+                TickService(dt);
+                return;
+            }
             if (Time.time >= nextScan)
             {
                 nextScan = Time.time + .1f;
-                obstacle = Blocked();
+                followingLimit = turning && turnSide != 0 ? float.MaxValue : ScanFollowingSpeed();
             }
             remaining = turning ? 0f : Remaining();
             float cruise = network.Speed(link);
@@ -110,33 +179,88 @@ namespace Alarma.Traffic
             // Reduce de a poco para llegar a la curva a velocidad de giro, como un conductor real.
             if (!turning && turnSide != 0) target = Mathf.Min(target, Mathf.Sqrt(TurnSpeed * TurnSpeed + 2f * ComfortBrake * remaining));
             if (!turning) target = Mathf.Min(target, LineSpeed(dt));
-            if (obstacle) target = 0f;
-            float rate = target > speed ? Acceleration : (obstacle || speed - target > 2.5f ? BrakeRate : ComfortBrake);
+            if (bay != null)
+            {
+                if (!bay.OccupiedBy(this) || turning || roadStart + index > bay.Entry || Time.time - serviceReservedAt > 36f) EndVisit();
+                else
+                {
+                    float toEntrance = Vector3.Distance(transform.position, path[index]);
+                    for (int i = index; roadStart + i < bay.Entry; i++)
+                        toEntrance += Vector3.Distance(path[i], path[i + 1]);
+                    target = Mathf.Min(target, Mathf.Sqrt(9f + 2f * ComfortBrake * toEntrance));
+                }
+            }
+            target = Mathf.Min(target, followingLimit);
+            float rate = target > speed ? Acceleration : (followingLimit <= .1f || speed - target > 2.5f ? BrakeRate : ComfortBrake);
             speed = Mathf.MoveTowards(speed, target, rate * dt);
             Braking = target < speed - .05f || (speed < .3f && target < .1f);
-            Advance(speed * dt);
+            float travel = speed * Mathf.Min(dt, .1f);
+            if (!turning && mustStop)
+            {
+                float safeDistance = Mathf.Max(0f, remaining - StopBuffer);
+                if (travel > safeDistance)
+                {
+                    travel = safeDistance;
+                    speed = 0f;
+                    Braking = true;
+                }
+            }
+#if UNITY_EDITOR
+            ReviewGreenStop(dt);
+#endif
+            Advance(travel, dt);
             AnimateWheels(dt);
         }
+
+        private float StopBuffer => halfSize.z + ((BoxCollider)body).center.z + .35f;
 
         // Velocidad para detenerse con suavidad en la línea de parada cuando hace falta.
         private float LineSpeed(float dt)
         {
-            var control = network.Control(link);
-            if (control == LinkControl.Free) return float.MaxValue;
-            if (control == LinkControl.Yield) return Mathf.Max(YieldSpeed, Mathf.Sqrt(2f * ComfortBrake * remaining));
-            if (control == LinkControl.Signal)
+            LinkControl control = network.Control(link);
+            float toStop = Mathf.Max(0f, remaining - StopBuffer);
+            if (crossingGranted && remaining >= StopBuffer - .08f && !CanRequestCrossing(control, toStop))
             {
-                // Frena si puede detenerse antes de la línea; en amarillo pide holgura, y si ya no alcanza, pasa.
-                var light = signals.Light(network.Signal(link), network.Axis(link));
-                float braking = speed * speed / (2f * BrakeRate);
-                mustStop = light == SignalLight.Red ? remaining + .1f > braking : light == SignalLight.Yellow && remaining > braking + 1f;
+                crossingGranted = false;
+                if (!clearingJunction) ReleaseJunction();
             }
-            else if (control == LinkControl.Stop)
-            {
-                mustStop = waited < StopWait;
-                if (remaining < .4f && speed < .1f) waited += dt;
-            }
-            return mustStop ? Mathf.Sqrt(2f * ComfortBrake * Mathf.Max(0f, remaining - .3f)) : float.MaxValue;
+            if (crossingGranted) return control == LinkControl.Yield ? YieldSpeed : float.MaxValue;
+
+            if (control == LinkControl.Stop && toStop <= .12f && speed < .15f) waited += dt;
+            float requestDistance = Mathf.Clamp(speed * .65f + .7f, .7f, 3.2f);
+            if (toStop <= requestDistance && CanRequestCrossing(control, toStop) && followingLimit > .15f)
+                crossingGranted = TryReserveJunction(control);
+
+            mustStop = !crossingGranted;
+            if (mustStop) return Mathf.Sqrt(2f * ComfortBrake * toStop);
+            return control == LinkControl.Yield ? YieldSpeed : float.MaxValue;
+        }
+
+        private bool CanRequestCrossing(LinkControl control, float toStop)
+        {
+            if (control == LinkControl.Stop) return waited >= StopWait;
+            if (control != LinkControl.Signal || signals == null) return true;
+            SignalLight light = signals.Light(network.Signal(link), network.Axis(link));
+            return light == SignalLight.Green || light == SignalLight.Yellow
+                && speed > 1f && toStop < speed * speed / (2f * ComfortBrake);
+        }
+
+        private bool TryReserveJunction(LinkControl control)
+        {
+            int junction = network.Priority.Junction(link);
+            if (reservedJunction >= 0 && reservedJunction != junction) return false;
+
+            Vector3 start = network.Point(upcoming, 0);
+            Vector3 heading = network.Point(upcoming, 1) - start;
+            Vector3 forward = Vector3.ProjectOnPlane(heading, Vector3.up).normalized;
+            float ahead = halfSize.z * 2f + 1.15f;
+            float behind = control == LinkControl.Yield ? 5f : .25f;
+            Vector3 center = start + forward * ((ahead - behind) * .5f) + Vector3.up * .85f;
+            Physics.SyncTransforms();
+            if (OverlapMotion(center, new Vector3(halfSize.x + .08f, .75f, (ahead + behind) * .5f),
+                Quaternion.LookRotation(forward), Obstacles) || !network.Priority.TryCross(junction, link, control, this)) return false;
+            reservedJunction = junction;
+            return true;
         }
 
         private float Remaining()
@@ -146,30 +270,399 @@ namespace Alarma.Traffic
             return total;
         }
 
-        private void Advance(float distance)
+        private void Advance(float distance, float dt)
         {
-            Vector3 position = transform.position;
             while (distance > 0f)
             {
+                Vector3 position = transform.position;
                 Vector3 toNext = path[index] - position;
                 float length = toNext.magnitude;
-                if (length > distance) { position += toNext / length * distance; break; }
-                position = path[index]; distance -= length; index++;
+                Vector3 step = length > distance ? toNext / length * distance : toNext;
+                if (step.sqrMagnitude > .00000001f && !AdvanceOnRoad(step, dt))
+                {
+                    speed = 0f;
+                    Braking = true;
+                    return;
+                }
+                if (length > distance) return;
+                distance -= length;
+                index++;
+                if (bay != null && !turning && roadStart + index - 1 == bay.Entry)
+                {
+                    // Mantiene libre la entrada pública si otra maniobra ocupa el patio.
+                    if (network.Priority.TryDriveThrough(bay.transform.parent, this))
+                    {
+                        if (crossingGranted) ReleaseJunction();
+                        serviceIndex = 1;
+                        visit = Visit.Entering;
+                        blockedSeconds = 0f;
+                        mergeAuthorized = false;
+                        return;
+                    }
+                    EndVisit();
+                }
                 if (index < path.Count) continue;
-                if (turning) Follow(upcoming, 0);
-                else if (mustStop) { index = path.Count - 1; break; }
+                if (turning)
+                {
+#if UNITY_EDITOR
+                    if (network.Control(link) == LinkControl.Signal && signals != null)
+                        network.Review?.Cleared(this, link, reviewEntryLight);
+#endif
+                    Follow(upcoming, 0);
+                    clearingJunction = true;
+                    tailClearance = halfSize.z - ((BoxCollider)body).center.z + .8f;
+                }
+                else if (!crossingGranted) { index = path.Count - 1; return; }
                 else Turn();
             }
-            transform.position = position;
-            // Mira hacia un punto un poco más adelante del camino: el giro del auto queda suave y sin saltos.
+        }
+
+        private bool AdvanceOnRoad(Vector3 step, float dt)
+        {
+            Vector3 position = transform.position + step;
             Vector3 ahead = AheadPoint(position, 2.2f + speed * .35f) - position;
             ahead.y = 0f;
+            Quaternion rotation = transform.rotation;
             if (ahead.sqrMagnitude > .01f)
             {
-                float angle = Vector3.SignedAngle(transform.forward, ahead, Vector3.up);
-                steer = Mathf.Lerp(steer, Mathf.Clamp(angle * 2.5f, -MaxSteer, MaxSteer), 6f * Time.deltaTime);
-                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(ahead), 5f * Time.deltaTime);
+                rotation = Quaternion.Slerp(rotation, Quaternion.LookRotation(ahead), 5f * dt);
+                steer = Mathf.Lerp(steer, Mathf.Clamp(Vector3.SignedAngle(transform.forward, ahead, Vector3.up) * 2.5f,
+                    -MaxSteer, MaxSteer), 6f * dt);
             }
+            Physics.SyncTransforms();
+            if (!MotionClear(step, rotation, 1, Obstacles, .12f)
+                && (Quaternion.Angle(transform.rotation, rotation) < .5f || !MotionClear(step, rotation, 4, Obstacles, .12f)))
+                return false;
+            transform.SetPositionAndRotation(position, rotation);
+            AdvanceTailClearance(step.magnitude);
+            return true;
+        }
+
+        private void AdvanceTailClearance(float distance)
+        {
+            if (!clearingJunction) return;
+            tailClearance -= distance;
+            if (tailClearance > 0f) return;
+            clearingJunction = false;
+            if (!crossingGranted) ReleaseJunction();
+        }
+
+#if UNITY_EDITOR
+        private void ReviewGreenStop(float dt)
+        {
+            const float reportAfter = 4f;
+            if (network.Review == null || turning || speed >= .25f || remaining > StopBuffer + 1f
+                || network.Control(link) != LinkControl.Signal || signals == null
+                || signals.Light(network.Signal(link), network.Axis(link)) != SignalLight.Green)
+            {
+                reviewGreenStop = 0f;
+                return;
+            }
+            if (reviewGreenStop >= reportAfter) return;
+            reviewGreenStop += dt;
+            if (reviewGreenStop >= reportAfter) network.Review.Delayed(this, link, reviewGreenStop);
+        }
+#endif
+
+        private void ReleaseJunction()
+        {
+            if (reservedJunction >= 0 && network != null) network.Priority.LeaveCrossing(reservedJunction, this);
+            reservedJunction = -1;
+            crossingGranted = clearingJunction = false;
+        }
+
+        private void TickService(float dt)
+        {
+            if (bay == null) { EndVisit(); return; }
+            if (visit == Visit.WaitingForDriver)
+            {
+                speed = 0f;
+                Braking = true;
+                blockedSeconds += dt;
+                if (Time.time < nextDriverAttempt) return;
+                nextDriverAttempt = Time.time + .45f;
+                Physics.SyncTransforms();
+                if (serviceDriver.StartVisit(bay))
+                {
+                    pendingFuel = fuel;
+                    visit = Visit.Parked;
+                }
+                else if (blockedSeconds >= (bay.Kind == VehicleServiceKind.Fuel ? 12f : 5f)) BeginDeparture();
+                return;
+            }
+            if (visit == Visit.Parked)
+            {
+                speed = 0f;
+                Braking = true;
+                float seconds = bay.Kind == VehicleServiceKind.Workshop ? 22f : 15f;
+                serviceDriver.Tick(dt, bay, seconds);
+                if (bay.Kind == VehicleServiceKind.Workshop) bay.AttendWorkshop(serviceDriver.Working);
+                if (serviceDriver.Working)
+                {
+                    if (bay.Kind == VehicleServiceKind.Fuel) pendingFuel = Mathf.MoveTowards(pendingFuel, 1f, dt / 6f);
+                    if (bay.Kind == VehicleServiceKind.Workshop) condition = Mathf.MoveTowards(condition, 1f, dt / 15f);
+                }
+                if (bay.Kind == VehicleServiceKind.Fuel && serviceDriver.FuelDelivered && !fuelDelivered)
+                {
+                    fuelDelivered = true;
+                    fuel = Mathf.Max(fuel, pendingFuel);
+                    bay.LogFuelVisit(this, "completó ocho segundos de carga");
+                }
+                if (serviceDriver.Walking) return;
+                serviceDone = serviceDriver.Completed && (bay.Kind != VehicleServiceKind.Fuel || fuelDelivered && serviceDriver.FuelPaid);
+                BeginDeparture();
+                return;
+            }
+
+            bool reverse = visit == Visit.Reversing || visit == Visit.RetreatingFromExit;
+            Vector3[] route = visit == Visit.Leaving || visit == Visit.RetreatingFromExit ? bay.Departure : bay.Arrival;
+            int queueStop = visit == Visit.Entering ? bay.StopFor(this) : route.Length - 1;
+            if (visit == Visit.Entering && serviceIndex > queueStop)
+            {
+                network.Priority.LeaveLotPath(bay.transform.parent, this);
+                if (bay.Kind == VehicleServiceKind.Fuel && !stoppedInFuelQueue)
+                {
+                    stoppedInFuelQueue = true;
+                    bay.LogFuelVisit(this, "espera en la fila");
+                }
+                speed = 0f;
+                Braking = true;
+                return;
+            }
+            if (!network.Priority.TryDriveThrough(bay.transform.parent, this))
+            {
+                speed = 0f;
+                Braking = true;
+                return;
+            }
+            Vector3 delta = route[serviceIndex] - transform.position;
+            float length = delta.magnitude;
+            bool last = reverse ? serviceIndex == 0 : serviceIndex == route.Length - 1;
+            float targetSpeed = visit == Visit.Entering && (last || serviceIndex >= route.Length - 5) ? 1.1f : 3.1f;
+            if (visit == Visit.Entering && serviceIndex >= queueStop - 3) targetSpeed = 1.1f;
+            if (reverse) targetSpeed = 1.4f;
+            speed = Mathf.MoveTowards(speed, targetSpeed, Acceleration * dt);
+            Vector3 step = Vector3.ClampMagnitude(delta, speed * Mathf.Min(dt, .1f));
+            bool moving = step.sqrMagnitude > .00000001f;
+            // Otro auto o peatón pudo avanzar desde el último paso de física.
+            if (moving) Physics.SyncTransforms();
+            bool joining = !mergeAuthorized && (visit == Visit.Leaving || visit == Visit.Reversing) && NearMerge(route, reverse);
+            if (joining && !MergeClear(reverse ? bay.Entry : bay.Exit))
+            {
+                WaitForServicePath(dt, beforeMerge: true, waitingForLane: true);
+                return;
+            }
+            if (moving && ServiceBlocked(step, reverse))
+            {
+                if (visit == Visit.Entering && bay.HasFollower(this)) { speed = 0f; Braking = true; }
+                else WaitForServicePath(dt, beforeMerge: !mergeAuthorized);
+                return;
+            }
+            if (joining && moving) mergeAuthorized = true;
+            blockedSeconds = 0f;
+            Braking = targetSpeed < 2f;
+            transform.position += step;
+            AdvanceTailClearance(step.magnitude);
+            if (visit == Visit.Leaving && serviceDone && bay.Kind == VehicleServiceKind.Fuel && !fuelPumpCleared)
+                FreeFuelPumpIfClear(route[0]);
+            AnimateWheels(reverse ? -dt : dt);
+            if (length > step.magnitude + .002f) return;
+            transform.position = route[serviceIndex];
+            if (!last) { serviceIndex += reverse ? -1 : 1; return; }
+            if (visit == Visit.Entering)
+            {
+                network.Priority.LeaveLotPath(bay.transform.parent, this);
+                if (bay.Kind == VehicleServiceKind.Fuel) bay.LogFuelVisit(this, "llegó al surtidor");
+                speed = 0f;
+                visit = Visit.WaitingForDriver;
+                nextDriverAttempt = Time.time;
+                return;
+            }
+            if (visit == Visit.RetreatingFromExit)
+            {
+                visit = Visit.Reversing;
+                serviceIndex = bay.Arrival.Length - 2;
+                return;
+            }
+            int rejoin = reverse ? bay.Entry : bay.Exit;
+            Follow(link, rejoin);
+            nextScan = 0f;
+            EndVisit(rejoined: true);
+        }
+
+        private void FreeFuelPumpIfClear(Vector3 pump)
+        {
+            Vector3 clearance = Vector3.ProjectOnPlane(transform.position - pump, Vector3.up);
+            const float carRadius = 2.67f; // Diagonal de la envolvente máxima de la plaza.
+            const float spacing = carRadius * 2f + .45f;
+            if (clearance.sqrMagnitude < spacing * spacing) return;
+            fuelPumpCleared = true;
+            bay.Release(this, completed: true);
+            bay.LogFuelVisit(this, "dejó libre el surtidor para el siguiente auto");
+        }
+
+        private void BeginDeparture()
+        {
+            if (!serviceDone && bay.Kind == VehicleServiceKind.Fuel && serviceDriver.ServiceIssue is string reason)
+                bay.LogFuelVisit(this, $"servicio interrumpido porque {reason}");
+            visit = Visit.Leaving;
+            serviceIndex = 1;
+            blockedSeconds = 0f;
+            network.Priority.RequestDeparture(bay.transform.parent, this);
+        }
+
+        private void WaitForServicePath(float dt, bool beforeMerge, bool waitingForLane = false)
+        {
+            Braking = true;
+            speed = 0f;
+            float previousWait = blockedSeconds;
+            blockedSeconds += dt;
+            if (visit == Visit.Leaving && bay.Kind == VehicleServiceKind.Fuel && previousWait < 4f && blockedSeconds >= 4f)
+            {
+                string reason = waitingForLane ? "la salida espera un hueco en el carril"
+                    : serviceBlocker != null ? $"la salida está bloqueada por {serviceBlocker.name}" : "la salida está bloqueada en el patio";
+                bay.LogFuelVisit(this, reason);
+            }
+            if (visit == Visit.Entering && blockedSeconds >= 8f) visit = Visit.Reversing;
+            else if (visit == Visit.Leaving && beforeMerge && blockedSeconds >= 12f
+                && !fuelPumpCleared && !bay.HasFollower(this)) visit = Visit.RetreatingFromExit;
+            else return;
+            serviceIndex--;
+            blockedSeconds = 0f;
+            mergeAuthorized = false;
+        }
+
+        private bool ServiceBlocked(Vector3 step, bool reverse)
+        {
+            serviceBlocker = null;
+            Vector3 heading = reverse ? -step : step;
+            heading.y = 0f;
+            if (heading.sqrMagnitude < .00000001f) return false;
+            Quaternion facing = Quaternion.LookRotation(heading);
+            Quaternion rotation = Quaternion.RotateTowards(transform.rotation, facing, 18f);
+            if (!MotionClear(step, rotation, 1, ServiceObstacles)
+                && (Quaternion.Angle(transform.rotation, rotation) < .5f || !MotionClear(step, rotation, 4, ServiceObstacles))) return true;
+            steer = Mathf.Lerp(steer, Mathf.Clamp(Vector3.SignedAngle(transform.forward, heading, Vector3.up) * 2f, -MaxSteer, MaxSteer), .38f);
+            transform.rotation = rotation;
+            return false;
+        }
+
+        private bool MotionClear(Vector3 step, Quaternion destination, int sections, int obstacles, float margin = 0f)
+        {
+            Quaternion start = transform.rotation;
+            Vector3 extents = new Vector3(halfSize.x + margin, Mathf.Max(.29f, halfSize.y - .10f), halfSize.z + margin);
+            Vector3 chassis = ((BoxCollider)body).center;
+            chassis.y = 0f;
+            Vector3 part = step / sections;
+            Vector3 origin = transform.position + Vector3.up * (extents.y + .17f);
+            Quaternion from = start;
+            for (int section = 0; section < sections; section++)
+            {
+                Quaternion to = Quaternion.Slerp(start, destination, (section + 1f) / sections);
+                Quaternion middle = Quaternion.Slerp(from, to, .5f);
+                Vector3 center = origin + part * section + middle * chassis;
+                Vector3 swept = VehicleServiceSweep.HalfExtents(extents, chassis, from, to);
+                if (OverlapMotion(center, swept, middle, obstacles) || OverlapMotion(center + part, swept, middle, obstacles)) return false;
+                int count = Physics.BoxCastNonAlloc(center, swept, part.normalized, serviceHits, middle, part.magnitude,
+                    obstacles, QueryTriggerInteraction.Ignore);
+                if (count == serviceHits.Length) return false;
+                for (int i = 0; i < count; i++)
+                {
+                    Collider hit = serviceHits[i].collider;
+                    if (hit.transform.IsChildOf(transform)) continue;
+                    serviceBlocker = hit;
+                    return false;
+                }
+                from = to;
+            }
+            return true;
+        }
+
+        private bool OverlapMotion(Vector3 center, Vector3 extents, Quaternion rotation, int obstacles)
+        {
+            int overlaps = Physics.OverlapBoxNonAlloc(center, extents, serviceOverlap, rotation, obstacles, QueryTriggerInteraction.Ignore);
+            if (overlaps == serviceOverlap.Length) return true;
+            for (int i = 0; i < overlaps; i++)
+            {
+                Collider hit = serviceOverlap[i];
+                if (hit.transform.IsChildOf(transform)) continue;
+                serviceBlocker = hit;
+                return true;
+            }
+            return false;
+        }
+
+        private bool MergeClear(int roadPoint)
+        {
+            Vector3 merge = network.Point(link, roadPoint);
+            Vector3 forward = (network.Point(link, roadPoint + 1) - merge).normalized;
+            var chassis = (BoxCollider)body;
+            float front = halfSize.z + chassis.center.z;
+            float rear = halfSize.z - chassis.center.z;
+            float ahead = front + MergeFrontBuffer;
+            float behind = rear + MergeRearBuffer + network.Speed(link) * MergeLookSeconds;
+            Vector3 center = merge + forward * ((ahead - behind) * .5f) + Vector3.up;
+            int count = Physics.OverlapBoxNonAlloc(center, new Vector3(halfSize.x, .72f, (ahead + behind) * .5f), mergeOverlap,
+                Quaternion.LookRotation(forward), Obstacles, QueryTriggerInteraction.Ignore);
+            if (count == mergeOverlap.Length) return false;
+            for (int i = 0; i < count; i++)
+            {
+                Collider other = mergeOverlap[i];
+                if (other.transform.IsChildOf(transform)) continue;
+                Bounds bounds = other.bounds;
+                float position = Vector3.Dot(bounds.center - merge, forward);
+                Vector3 extents = bounds.extents;
+                float length = Mathf.Abs(forward.x) * extents.x + Mathf.Abs(forward.z) * extents.z;
+                Rigidbody rigidbody = other.attachedRigidbody;
+                float closing = rigidbody == null ? 0f : Vector3.Dot(rigidbody.linearVelocity, forward);
+                if (rigidbody != null && rigidbody.TryGetComponent(out TrafficCar traffic))
+                    closing = Vector3.Dot(traffic.transform.forward, forward) * traffic.speed;
+                if (!MergeGapFits(position, length, front, rear, closing)) return false;
+            }
+            return true;
+        }
+
+        internal static bool MergeGapFits(float position, float length, float front, float rear, float speed)
+        {
+            if (position >= 0f) return position - length >= front + MergeFrontBuffer;
+            return -position - length >= rear + MergeRearBuffer + Mathf.Max(0f, speed) * MergeLookSeconds;
+        }
+
+        private bool NearMerge(Vector3[] route, bool reverse)
+        {
+            int end = reverse ? 0 : route.Length - 1;
+            Vector3 direction = route[end] - route[reverse ? 1 : end - 1];
+            direction.y = 0f;
+            Vector3 fromLane = transform.position - route[end];
+            fromLane.y = 0f;
+            return Vector3.Cross(direction.normalized, fromLane).sqrMagnitude <= 3.4f * 3.4f;
+        }
+
+        private void EndVisit(bool rejoined = false)
+        {
+            if (bay != null)
+            {
+                network?.Priority.LeaveLotPath(bay.transform.parent, this);
+                if (rejoined && bay.Kind == VehicleServiceKind.Fuel)
+                {
+                    string queue = stoppedInFuelQueue ? "con espera en fila" : "sin espera en fila";
+                    string outcome = serviceDone ? "cargó, pagó y volvió al carril" : "volvió al carril sin completar el servicio";
+                    bay.LogFuelVisit(this, $"{outcome} ({queue})");
+                }
+                bay.Release(this, rejoined && serviceDone);
+            }
+            if (serviceDriver != null) serviceDriver.Board();
+            bay = null;
+            serviceBlocker = null;
+            visit = Visit.Road;
+            serviceDone = stoppedInFuelQueue = fuelDelivered = fuelPumpCleared = false;
+        }
+
+        private void OnDisable()
+        {
+            EndVisit();
+            ReleaseJunction();
+            network = null;
         }
 
         private Vector3 AheadPoint(Vector3 from, float distance)
@@ -192,13 +685,40 @@ namespace Alarma.Traffic
                 wheels[i].rotation = transform.rotation * Quaternion.Euler(0f, frontWheel[i] ? steer : 0f, 0f) * Quaternion.Euler(spin, 0f, 0f) * wheelRest[i];
         }
 
-        private bool Blocked()
+        private float ScanFollowingSpeed()
         {
-            float look = 2.5f + speed * 1.3f;
-            Vector3 center = transform.position + transform.forward * (halfSize.z + look / 2f) + Vector3.up * .9f;
-            int count = Physics.OverlapBoxNonAlloc(center, new Vector3(halfSize.x * .8f, .7f, look / 2f), hits, transform.rotation, Obstacles, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < count; i++) if (hits[i] != body) return true;
-            return false;
+            float look = Mathf.Max(4f, FollowingClearance + speed * FollowingReaction + speed * speed / (2f * ComfortBrake));
+            Vector3 forward = transform.forward;
+            Vector3 chassis = ((BoxCollider)body).center;
+            Vector3 center = transform.position + forward * (chassis.z + halfSize.z - .05f)
+                + transform.right * chassis.x + Vector3.up * .9f;
+            Physics.SyncTransforms();
+            int count = Physics.BoxCastNonAlloc(center, new Vector3(halfSize.x, .7f, .05f), forward,
+                followingHits, transform.rotation, look, Obstacles, QueryTriggerInteraction.Ignore);
+            if (count == followingHits.Length) return 0f;
+
+            float limit = float.MaxValue;
+            for (int i = 0; i < count; i++)
+            {
+                RaycastHit hit = followingHits[i];
+                if (hit.transform.IsChildOf(transform)) continue;
+                float leadSpeed = 0f;
+                Rigidbody other = hit.rigidbody;
+                if (other != null && other.TryGetComponent(out TrafficCar lead))
+                {
+                    float alignment = Vector3.Dot(lead.transform.forward, forward);
+                    if (alignment > .9f) leadSpeed = lead.speed * alignment;
+                }
+                limit = Mathf.Min(limit, SafeFollowingSpeed(hit.distance, speed, leadSpeed));
+            }
+            return limit;
+        }
+
+        private static float SafeFollowingSpeed(float gap, float ownSpeed, float leadSpeed)
+        {
+            if (gap <= FollowingClearance) return 0f;
+            float brakingRoom = gap - FollowingClearance - ownSpeed * FollowingReaction;
+            return Mathf.Sqrt(Mathf.Max(0f, leadSpeed * leadSpeed + 2f * ComfortBrake * brakingRoom));
         }
     }
 }

@@ -22,25 +22,40 @@ namespace Alarma.AI.CityLife
         // Punto junto a la cadera derecha (el bolsillo) al que la palma llega con el brazo casi estirado y el cuerpo
         // derecho. Sale del largo real del brazo: un punto fijo a 95 cm del piso quedaba 10 cm más lejos de lo que el
         // brazo alcanza y la persona se doblaba hasta el tope para sacar o guardar el dinero.
-        public Vector3 PocketPoint
+        public Vector3 PocketPoint => PocketWithPalm(false);
+        internal Vector3 CashPocketPoint => PocketWithPalm(true);
+        internal float GarmentNaturalSide => shoulderSide + .025f;
+        internal Vector3 GarmentPalm(float side, float lift)
         {
-            get
-            {
-                Vector3 ahead = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
-                Vector3 wrist = transform.position + Vector3.Cross(Vector3.up, ahead) * (shoulderSide + .03f)
-                    + Vector3.up * (shoulderHeight - armLength * .88f) + ahead * (shoulderAhead + armLength * .3f);
-                return surfaceHand != null ? surfaceHand.PalmAt(wrist, surfaceHand.HoldingRotation(ahead)) : wrist;
-            }
+            Vector3 forward = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+            Vector3 right = Vector3.Cross(Vector3.up, forward);
+            return transform.position + right * side + Vector3.up * (shoulderHeight - armLength * Mathf.Lerp(.69f, .37f, lift))
+                + forward * (shoulderAhead + armLength * Mathf.Lerp(.42f, .55f, lift));
+        }
+
+        private Vector3 PocketWithPalm(bool graspFromAbove)
+        {
+            Vector3 ahead = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+            Vector3 wrist = transform.position + Vector3.Cross(Vector3.up, ahead) * (shoulderSide + .03f)
+                + Vector3.up * (shoulderHeight - armLength * PocketDrop) + ahead * (shoulderAhead + armLength * PocketAhead);
+            if (surfaceHand == null) return wrist;
+            Quaternion rotation = graspFromAbove ? surfaceHand.GraspRotation(ahead) : surfaceHand.HoldingRotation(ahead);
+            return surfaceHand.PalmAt(wrist, rotation);
         }
         private float commerceLean;
         // Tope de la inclinación total (los mostradores piden hasta 46° con la persona en su puesto; más que eso ya no
         // es una postura humana), cuánto la compensa el cuello y cuánto la acompaña el brazo libre. Medidos con
         // Art/BlenderScripts/CounterPosture46~/preview.py. MaxSide y MinAhead limitan el desvío lateral a unos 40°.
-        private const float MaxLean = 48f, MaxSide = .64f, MinAhead = .77f, NeckShare = .45f, FreeArmFollow = .7f;
+        private const float MaxLean = 54f, MaxSide = .64f, MinAhead = .77f, NeckShare = .45f, FreeArmFollow = .7f;
         // Rapidez con que la mano gira hacia el agarre pedido (por segundo; 12 ≈ llega en un cuarto de segundo).
         private const float HandTurnRate = 12f;
-        // Adelanto mínimo del punto respecto del hombro, en metros, para que el cuerpo se incline hacia él.
-        private const float LeanFrom = .2f;
+        // Agacharse hacia estantes bajos: desde LowFrom metros de altura el tope sube de MaxLean hasta LowLean en LowTo.
+        private const float LowLean = 95f, LowFrom = 1.1f, LowTo = .75f;
+        // Tope al entregar o recibir el billete: casi derecho. Con 6° al cajero le faltaban 8 cm para llegar a la esquina.
+        private const float PaymentLean = 22f, HoseLean = 16f;
+        // Bolsillo: cuánto baja y cuánto se adelanta la muñeca, en largos de brazo. Queda a 0,8 del alcance: con 0,93 la
+        // revisión en Play mostró que el vaivén del cuerpo dejaba la palma 1 cm fuera de tolerancia y el pago se cancelaba.
+        private const float PocketDrop = .76f, PocketAhead = .25f;
         // Huesos que reparten la inclinación, de abajo hacia arriba, con la parte que gira cada uno (suman 1).
         private Transform[] leanChain = Array.Empty<Transform>();
         private float[] leanShare = Array.Empty<float>();
@@ -52,19 +67,87 @@ namespace Alarma.AI.CityLife
         private Vector3 objectFingers, objectNormal;
         private float objectPoseUntil, objectCurl = 1f;
         private float[] objectFingerAngles;
+        private string objectPackage;
+        private Vector3 packageBase;
+        private Quaternion packageOrientation;
+        private Vector3? packageOffsetFromPalm;
+        private Transform packageGrip;
+        private Bounds[] productParts;
+        private Transform trackedPackage;
+        private Transform clearedPaper;
+        private Vector3 trackedSupport;
+        private Quaternion trackedFrame;
+        internal void SetPackageFrame(Vector3 support, Quaternion orientation, Vector3? offsetFromPalm = null,
+            Transform supportingGrip = null, Bounds[] productParts = null)
+        {
+            packageBase = support;
+            packageOrientation = orientation;
+            packageOffsetFromPalm = offsetFromPalm;
+            packageGrip = supportingGrip;
+            this.productParts = productParts;
+            trackedPackage = null;
+        }
+
+        internal void TrackPackageFrame(Transform model, Vector3 localSupport, Quaternion localFrame, Bounds[] parts)
+        {
+            trackedPackage = model;
+            trackedSupport = localSupport;
+            trackedFrame = localFrame;
+            productParts = parts;
+        }
+
+        internal bool FingersClearOf(Transform paper) => clearedPaper == paper;
+
+        private void PoseFingers(float strength, Vector3 palm)
+        {
+            bool posed = Time.time < objectPoseUntil;
+            if (posed && authoredGrip != null)
+            {
+                purchaseFingers?.ApplyAuthored(strength, authoredGrip, gripClosure);
+                clearedPaper = null;
+                return;
+            }
+            Vector3 support = packageOffsetFromPalm.HasValue ? palm + packageOffsetFromPalm.Value : packageBase;
+            Quaternion frame = packageOrientation;
+            if (trackedPackage != null)
+            {
+                support = trackedPackage.position + trackedPackage.rotation * trackedSupport;
+                frame = trackedPackage.rotation * trackedFrame;
+            }
+            purchaseFingers?.Apply(strength, posed ? objectCurl : UprightHose ? .68f : 1f, posed ? objectFingerAngles : null,
+                posed ? objectPackage : null, support, frame, posed ? productParts : null);
+            clearedPaper = posed && trackedPackage != null && objectPackage == "Billete_Alarma"
+                && purchaseFingers != null && purchaseFingers.ClearsPaper(support, frame, productParts[0]) ? trackedPackage : null;
+        }
         // Giro de la mano que se aplica: sigue al pedido de a poco, nunca de golpe.
         private Quaternion handRotation = Quaternion.identity;
         private bool handTracking;
-        public void SetObjectPose(Vector3 fingers, Vector3 normal, float curl, float[] fingerAngles = null)
+        private float uprightPaymentUntil = float.NegativeInfinity;
+        private float uprightHoseUntil = float.NegativeInfinity;
+        private float kitchenReachUntil = float.NegativeInfinity;
+        internal void UseUprightPayment() => uprightPaymentUntil = Time.time + .08f;
+        internal void UseKitchenReach() => kitchenReachUntil = Time.time + .08f;
+        private bool UprightPayment => holding && Time.time < uprightPaymentUntil;
+        private bool UprightHose => holding && Time.time < uprightHoseUntil;
+        private bool alignClothingElbow;
+        private HandPose authoredGrip;
+        private float gripClosure;
+
+        public void SetObjectPose(Vector3 fingers, Vector3 normal, float curl, float[] fingerAngles = null, string package = null,
+            bool alignClothingElbow = false, HandPose gripProfile = null, float closure = 0f)
         {
+            authoredGrip = gripProfile;
+            gripClosure = closure;
             objectFingerAngles = fingerAngles;
             // Quien entrega elige el sentido de los dedos según hacia dónde mira el cuerpo. Con el objeto casi de costado
             // ese sentido cambiaba de un cuadro al siguiente y la muñeca daba media vuelta ida y vuelta (el brazo se
             // doblaba y parpadeaba). Mientras se sigue sujetando, se conserva el sentido ya elegido.
             bool sameGrip = Time.time < objectPoseUntil + .25f;
-            if (sameGrip && Vector3.Dot(fingers, objectFingers) < 0f
+            if (gripProfile == null && sameGrip && Vector3.Dot(fingers, objectFingers) < 0f
                 && Mathf.Abs(Vector3.Dot(fingers.normalized, transform.forward)) < .5f) fingers = -fingers;
             objectFingers = fingers; objectNormal = normal; objectCurl = curl;
+            objectPackage = package;
+            this.alignClothingElbow = alignClothingElbow;
             objectPoseUntil = Time.time + .08f;
         }
         private Transform freeArm;
@@ -83,12 +166,25 @@ namespace Alarma.AI.CityLife
         private SurfaceHandPose surfaceHand;
         private Quaternion wristPose;
         private float palmError = float.PositiveInfinity;
+        private Transform solvedTarget;
+        private Vector3 solvedPalm, solvedGrip;
+        private int solvedFrame;
         // Abdomen y brazos recuperan la pose original antes de que el Animator escriba el fotograma siguiente.
         private Quaternion upperPose, lowerPose;
         private bool adjusted;
+        // Verdadero mientras la mano está guiada hacia un punto (para herramientas de revisión).
+        public bool Reaching => target != null && weight > .5f;
         public bool HasContact => weight > .85f && palmError <= (surface ? .008f : .035f);
         public Vector3 PalmPosition => (surface || holding) && surfaceHand != null ? surfaceHand.Position
             : grip != null ? grip.position : transform.position;
+
+        // Update restaura el esqueleto antes de animar. Las interacciones leen la última pose resuelta.
+        public bool TryGetSolvedHand(Transform point, out Vector3 palm, out Vector3 purchaseGripPosition)
+        {
+            palm = solvedPalm;
+            purchaseGripPosition = solvedGrip;
+            return point != null && solvedTarget == point && Time.frameCount - solvedFrame <= 1;
+        }
 
         // La distancia lateral sale del rig real, no de un hombro supuesto a 22 cm del centro. Se usa la del cuerpo en
         // reposo: con la del cuadro actual (ya inclinado y con el brazo movido) el puesto cambiaba al acercarse y la
@@ -177,6 +273,12 @@ namespace Alarma.AI.CityLife
             holding = true;
             graspFromAbove = fromAbove;
         }
+
+        public void ReachHose(Transform point)
+        {
+            ReachObject(point);
+            uprightHoseUntil = Time.time + .08f;
+        }
         public void Release(Transform point)
         {
             if (target == point) until = 0;
@@ -216,6 +318,7 @@ namespace Alarma.AI.CityLife
         {
             RestorePose();
             target = null;
+            solvedTarget = null;
             weight = 0;
             palmError = float.PositiveInfinity;
         }
@@ -234,6 +337,7 @@ namespace Alarma.AI.CityLife
 
         private void LateUpdate()
         {
+            solvedTarget = null;
             if (grip == null || upper == null || lower == null || spine == null || Time.deltaTime <= 0) return;
             bool active = target != null && Time.time <= until;
             weight = Mathf.MoveTowards(weight, active ? 1f : 0f, Time.deltaTime / (active ? .14f : .18f));
@@ -241,11 +345,7 @@ namespace Alarma.AI.CityLife
             {
                 palmError = float.PositiveInfinity;
                 handTracking = false;
-                if (RelaxedCarry && purchaseFingers != null)
-                {
-                    bool posed = Time.time < objectPoseUntil;
-                    purchaseFingers.Apply(1f, posed ? objectCurl : 1f, posed ? objectFingerAngles : null);
-                }
+                if (RelaxedCarry) PoseFingers(1f, PurchaseGrip.position);
                 return;
             }
             if (holding && surfaceHand != null)
@@ -267,7 +367,8 @@ namespace Alarma.AI.CityLife
 
             Vector3 direction = target.position - upper.position;
             direction.y = 0;
-            if (direction.sqrMagnitude > .001f)
+            bool kitchenReach = holding && Time.time < kitchenReachUntil;
+            if (!kitchenReach && direction.sqrMagnitude > .001f)
             {
                 if (holding && surfaceHand != null) LeanToReach(direction.normalized, freeWorld);
                 // Puertas y gestos cortos: una inclinación leve del abdomen, como antes.
@@ -278,16 +379,42 @@ namespace Alarma.AI.CityLife
                 Quaternion before = surfaceHand.Wrist.rotation;
                 Quaternion rotation = surface ? surfaceHand.Rotation(target.forward) : ObjectRotation();
                 SolveArm(surfaceHand.WristTarget(target.position, rotation), surfaceHand.Wrist);
-                surfaceHand.Wrist.rotation = Quaternion.Slerp(before, rotation, weight);
-                if (holding)
+                if (kitchenReach || UprightPayment || UprightHose || (holding && Time.time < objectPoseUntil && (objectPackage == "LataCola" || objectPackage == "Aceite" || objectPackage == "Cereal")))
                 {
-                    bool posed = Time.time < objectPoseUntil;
-                    purchaseFingers?.Apply(weight, posed ? objectCurl : 1f, posed ? objectFingerAngles : null);
+                    Vector3 forearm = (surfaceHand.Wrist.position - lower.position).normalized;
+                    float maxBend = UprightPayment || kitchenReach ? 28f : 35f;
+                    rotation = surfaceHand.LimitBend(rotation, forearm, maxBend);
+                    SolveArm(surfaceHand.WristTarget(target.position, rotation), surfaceHand.Wrist);
+                    rotation = surfaceHand.LimitBend(rotation, (surfaceHand.Wrist.position - lower.position).normalized,
+                        maxBend);
+                    SolveArm(surfaceHand.WristTarget(target.position, rotation), surfaceHand.Wrist);
                 }
+                surfaceHand.Wrist.rotation = Quaternion.Slerp(before, rotation, weight);
+                if (holding) PoseFingers(weight, packageGrip != null ? packageGrip.position : surfaceHand.Position);
             }
             else SolveArm(target.position, grip);
             palmError = Vector3.Distance(PalmPosition, target.position);
+            if (active && weight > .85f)
+            {
+                solvedTarget = target;
+                solvedPalm = PalmPosition;
+                solvedGrip = PurchaseGrip.position;
+                solvedFrame = Time.frameCount;
+            }
         }
+
+        // Cuánto le falta al brazo para llegar al punto pedido aun con la inclinación permitida, en metros (0 si llega).
+        // Es un dato de diagnóstico: los avisos de contacto bloqueado lo muestran para distinguir «no alcanza» de
+        // «alcanza pero la mano quedó mal orientada».
+        public float Shortfall { get; private set; }
+        // Inclinación aplicada y la máxima que se permitió para el punto actual, en grados (diagnóstico).
+        public float LeanNow => commerceLean;
+        public float LeanAllowed { get; private set; }
+
+        // Tope de inclinación según la altura del punto sobre los pies. En el mostrador vale MaxLean; para algo más
+        // bajo (un estante cerca del piso) una persona se agacha más, hasta LowLean.
+        private static float LeanLimit(float height)
+            => Mathf.Lerp(MaxLean, LowLean, Mathf.Clamp((LowFrom - height) / (LowFrom - LowTo), 0f, 1f));
 
         // Inclina solo lo necesario para que el brazo llegue; nunca alarga los huesos ni mueve los pies a través del mueble.
         private void LeanToReach(Vector3 direction, Quaternion freeWorld)
@@ -301,16 +428,19 @@ namespace Alarma.AI.CityLife
             Vector3 wrist = surfaceHand.WristTarget(target.position, ObjectRotation());
             float length = Vector3.Distance(upper.position, lower.position)
                 + Vector3.Distance(lower.position, surfaceHand.Wrist.position) - .006f;
-            float desired = MaxLean, nearest = float.PositiveInfinity;
-            // Inclinarse solo sirve para llegar a algo que está adelante. Un punto junto al cuerpo (el bolsillo, el
-            // objeto que ya lleva) se alcanza con el brazo; buscarlo con el tronco lo doblaba hasta el tope.
-            float limit = Vector3.Dot(wrist - upper.position, ahead) < LeanFrom ? 0f : MaxLean;
+            // La búsqueda de abajo solo inclina si acerca el hombro al punto: el bolsillo, que está al alcance del brazo,
+            // queda en 0°. (Una regla anterior prohibía inclinarse hacia puntos poco adelantados y dejaba sin alcanzar
+            // productos que están abajo del hombro, como los de la máquina de retiro.)
+            float limit = UprightHose ? HoseLean : UprightPayment ? PaymentLean : LeanLimit(wrist.y - transform.position.y);
+            float desired = limit, nearest = float.PositiveInfinity;
             for (float candidate = 0f; candidate <= limit; candidate += 2f)
             {
                 float distance = Vector3.Distance(ShoulderAt(candidate, axis), wrist);
                 if (distance < nearest) { nearest = distance; desired = candidate; }
                 if (distance <= length) break;
             }
+            Shortfall = Mathf.Max(0f, nearest - length);
+            LeanAllowed = limit;
             commerceLean = Mathf.MoveTowards(commerceLean, desired, Time.deltaTime * 75f);
             float lean = commerceLean * weight;
             // De la cadera hacia arriba: cada giro arrastra a los huesos que siguen.
@@ -335,9 +465,16 @@ namespace Alarma.AI.CityLife
 
         private Quaternion ObjectRotation() => handRotation;
 
-        private Quaternion WantedObjectRotation() => Time.time < objectPoseUntil
-            ? surfaceHand.ObjectRotation(objectFingers, objectNormal)
-            : graspFromAbove ? surfaceHand.GraspRotation(transform.forward) : surfaceHand.HoldingRotation(transform.forward);
+        private Quaternion WantedObjectRotation()
+        {
+            if (UprightHose)
+            {
+                float drop = Mathf.Clamp((upper.position.y - target.position.y) / .50f, .25f, 1f);
+                return surfaceHand.ObjectRotation(transform.forward * .60f - Vector3.up * drop, -transform.right);
+            }
+            if (Time.time < objectPoseUntil) return surfaceHand.ObjectRotation(objectFingers, objectNormal);
+            return graspFromAbove ? surfaceHand.GraspRotation(transform.forward) : surfaceHand.HoldingRotation(transform.forward);
+        }
 
         private void SolveArm(Vector3 point, Transform endpoint)
         {
@@ -355,7 +492,18 @@ namespace Alarma.AI.CityLife
             Vector3 natural = Vector3.down + transform.right * .45f - transform.forward * .25f;
             Vector3 bend = Vector3.ProjectOnPlane(holding ? natural : upperBone, direction);
             if (bend.sqrMagnitude < .0001f) bend = Vector3.ProjectOnPlane(Vector3.down + transform.right * .45f, direction);
-            Vector3 elbow = shoulder + direction * along + bend.normalized * Mathf.Sqrt(Mathf.Max(0, a * a - along * along));
+            Vector3 pivot = shoulder + direction * along;
+            float radius = Mathf.Sqrt(Mathf.Max(0, a * a - along * along));
+            Vector3 elbow = pivot + bend.normalized * radius;
+            if (holding && alignClothingElbow && Time.time < objectPoseUntil)
+            {
+                // Acomoda el codo para conservar el contacto calibrado de la palma.
+                Vector3 aligned = Vector3.ProjectOnPlane(-objectFingers, direction);
+                float agreement = Vector3.Dot((point - elbow).normalized, objectFingers.normalized);
+                float correction = .52f * Mathf.Clamp((.743f - agreement) / .243f, 0f, 1f);
+                if (aligned.sqrMagnitude > .001f && correction > 0f)
+                    elbow = pivot + (bend.normalized * (1f - correction) + aligned.normalized * correction).normalized * radius;
+            }
 
             Quaternion upperGoal = Quaternion.FromToRotation(upperBone, elbow - shoulder) * upper.rotation;
             upper.rotation = Quaternion.Slerp(upper.rotation, upperGoal, weight);

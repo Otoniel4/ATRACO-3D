@@ -18,8 +18,8 @@ STEP = 1.               # paso de búsqueda, en grados
 LIMIT = {'finger': (90., 100., 70.), 'thumb': (50., 45., 60.)}
 # Qué pose usa cada objeto del catálogo de los negocios.
 OBJECTS = {
-    'BotellaReserva': 'Cilindro', 'LataCola': 'Cilindro', 'Aceite': 'Cilindro', 'Vaso': 'Cilindro',
-    'Leche': 'Caja', 'Cafe': 'Caja', 'Cereal': 'Caja', 'Lingote': 'Caja', 'Hamburguesa': 'Caja', 'Zapatilla': 'Caja',
+    'BotellaReserva': 'Cilindro', 'LataCola': 'Lata64mm', 'Aceite': 'Aceite70mm', 'Vaso': 'Cilindro',
+    'Leche': 'Caja', 'Cafe': 'Caja', 'Cereal': 'Cereal105mm', 'Lingote': 'Caja', 'Hamburguesa': 'Caja', 'Zapatilla': 'Caja',
     'Anillo': 'Pinza', 'Reloj': 'Pinza', 'Collar': 'Pinza',
     'Sobre': 'Plano', 'Pizza': 'Plano', 'Camiseta': 'Plano',
     'Maletin': 'Asa', 'Bolso': 'Asa',
@@ -90,6 +90,28 @@ class Hand:
             angles.append(round(angle, 1))
         return angles
 
+    def fit_box(self, finger, centre, half):
+        names = chain(finger)
+        limits = LIMIT['thumb' if finger == 'Thumb' else 'finger']
+        def gap(i):
+            p = self.end(names, i) - centre
+            outside = Vector(tuple(max(0., abs(p.dot(axis)) - extent) for axis, extent in zip(
+                (self.fingers, self.across, self.normal), half)))
+            return outside.length - THICK
+        angles = []
+        for i, name in enumerate(names):
+            angle, nearest = 0., gap(i)
+            while angle < limits[i] and nearest > 0:
+                self.bend(name, STEP)
+                distance = gap(i)
+                if distance > nearest + 1e-5:
+                    self.bend(name, -STEP)
+                    break
+                angle += STEP
+                nearest = distance
+            angles.append(angle)
+        return angles
+
     def apply(self, pose):
         for finger in FINGERS:
             for name, angle in zip(chain(finger), pose[finger.lower()]): self.bend(name, angle)
@@ -147,11 +169,19 @@ def build(hand, pose_id, mat, known=None):
         bpy.ops.mesh.primitive_uv_sphere_add(radius=.006, location=tip); bpy.context.object.data.materials.append(mat)
         return pose
     # El punto de la palma (el mismo que usa el juego para apoyar el objeto) queda sobre la superficie del objeto.
-    radius, shift = {'Cilindro': (.034, 0.), 'Caja': (.05, 0.), 'Asa': (.013, .02)}[pose_id]
+    if pose_id == 'Cereal105mm':
+        centre = p + n * .0525
+        half = (.0275, .115, .0525)
+        if known: pose = known; hand.apply(pose)
+        else: pose = {finger.lower(): hand.fit_box(finger, centre, half) for finger in FINGERS}
+        slab(centre, n, f, tuple(extent * 2 for extent in half), mat)
+        return pose
+    radius, shift = {'Cilindro': (.034, 0.), 'Caja': (.05, 0.), 'Asa': (.013, .02),
+                     'Lata64mm': (.032, 0.), 'Aceite70mm': (.035, 0.)}[pose_id]
     centre = p + f * shift + n * radius
     if known: pose = known; hand.apply(pose)
     else: pose = {finger.lower(): hand.wrap(finger, centre, a, radius) for finger in FINGERS}
-    cylinder(centre, a, radius, .22, mat)
+    cylinder(centre, a, radius, {'Lata64mm': .116, 'Aceite70mm': .178}.get(pose_id, .22), mat)
     return pose
 
 
@@ -184,7 +214,7 @@ def render(name, hands, view):
     bpy.data.images.remove(sheet)
 
 
-POSES = ('Cilindro', 'Caja', 'Pinza', 'Plano', 'Asa')
+POSES = ('Cilindro', 'Caja', 'Pinza', 'Plano', 'Asa', 'Lata64mm', 'Aceite70mm', 'Cereal105mm')
 cast = sorted((ART / 'Characters/Cast').glob('NPC*.fbx'))
 found = {}
 # La primera pasada ajusta las poses sobre un hombre; la segunda las aplica tal cual a una mujer para comprobar que

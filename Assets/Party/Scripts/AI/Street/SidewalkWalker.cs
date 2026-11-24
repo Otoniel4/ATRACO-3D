@@ -15,7 +15,7 @@ namespace Alarma.AI.Street
     {
         private static readonly int SpeedParameter = Animator.StringToHash("Speed");
         private const float WalkSpeed = 1.4f, AnimatorWalk = 1.6f, TurnSpeed = 300f, CrossingMargin = 2f;
-        private enum VisitPhase { Walking, Approaching, Inside, Returning }
+        private enum VisitPhase { Walking, WaitingAtEntrance, Approaching, Inside, Returning }
 
         [SerializeField] private Animator animator;
         private SidewalkGraph graph;
@@ -23,22 +23,67 @@ namespace Alarma.AI.Street
         private System.Random random;
         private int previous, current, next, edge, avoided;
         private float blockedFor, retryAt, avoidUntil;
+        private float approachUntil;
         private bool waiting, retreating, aligning;
         private Vector3 target;
         private SidewalkVisitPlanner planner;
         private SidewalkVisit[] shops;
         private SidewalkVisit visit;
+        private SidewalkVisit returningFrom;
         private PedestrianActor shopper;
         private PedestrianSettings shopSettings;
         private readonly List<int> visitPath = new List<int>();
         private VisitPhase phase;
         private int serial, wallet, visitStep;
-        private float reconsiderAt, crossingWaitUntil, lastMovedAt;
+        private float reconsiderAt, nextVisitSearchAt, crossingWaitUntil, lastMovedAt;
         private Vector3 lastProgress;
-        private bool triedExit;
+        private float nextExitRetry;
+        private int returnChoice;
+        private float returnProgressAt, returnDistance;
+#if UNITY_EDITOR
+        private bool recordedInside;
+        private ShopActivity resumedFromShop;
+        private Vector3 resumedAt;
+#endif
 
         public bool NeedsReplacement => (phase != VisitPhase.Inside || shopper.Failed) && Time.time - lastMovedAt > 22f;
         internal bool Visiting => visit != null;
+        internal bool IsApproachingVisit => phase is VisitPhase.Walking or VisitPhase.WaitingAtEntrance or VisitPhase.Approaching;
+        internal bool IsInsideVisit => phase == VisitPhase.Inside;
+        internal bool IsFinishingVisit => phase == VisitPhase.Returning
+            || phase == VisitPhase.Inside && (shopper.CurrentState is PedestrianState.Collecting
+                or PedestrianState.ClearingCounter or PedestrianState.Leaving or PedestrianState.Completed
+                || shopper.ServiceFinishing);
+        internal bool IsEnteringDoor => phase == VisitPhase.Approaching
+            || phase == VisitPhase.Inside && shopper.CurrentState is PedestrianState.Walking
+                or PedestrianState.WaitingForEntry or PedestrianState.Entering;
+
+        internal bool ControlsEntrance(SidewalkVisit destination, Vector3 gateway)
+            => IsEnteringDoor && (!destination.Shop.IsService || phase == VisitPhase.Approaching
+                || (transform.position - gateway).sqrMagnitude <= 9f);
+
+        internal bool IsLeavingVisitNear(Vector3 door)
+            => (transform.position - door).sqrMagnitude <= 3f * 3f
+                && (phase == VisitPhase.Returning || phase == VisitPhase.Inside
+                    && (shopper.CurrentState == PedestrianState.Leaving || shopper.CurrentState == PedestrianState.ClearingCounter
+                        || shopper.CurrentState == PedestrianState.Completed));
+
+        internal bool TryGetVisitOrigin(out int node)
+        {
+            node = next >= 0 ? next : current;
+            return graph != null && planner != null && shopper != null && visit == null
+                && phase == VisitPhase.Walking && Time.time >= reconsiderAt
+                && (next < 0 || graph.Signal(edge) == SidewalkGraph.Sidewalk);
+        }
+
+        internal bool TryScheduleVisit(SidewalkVisit destination)
+        {
+            if (!TryGetVisitOrigin(out int routeStart) || !planner.Route(graph, routeStart, destination, visitPath)) return false;
+            visit = destination;
+            visitStep = next >= 0 ? -1 : 0;
+            visit.Reserve(this, SidewalkVisitPlanner.ArrivalSpacing);
+            return true;
+        }
 
         public void Configure(Animator body) => animator = body;
 
@@ -48,21 +93,26 @@ namespace Alarma.AI.Street
         // assigned: local al que la población envía este peatón; start: dónde empieza esa visita.
         internal bool Begin(SidewalkGraph network, ITrafficSignals lights, int node, int seed,
             SidewalkVisitPlanner visitPlanner, SidewalkVisit[] destinations, PedestrianSettings settings, int id,
-            SidewalkVisit assigned = null, VisitStart start = VisitStart.Sidewalk)
+            SidewalkVisit assigned = null, VisitStart start = VisitStart.Sidewalk, Func<Vector3, bool> canSeedInside = null)
         {
             graph = network; signals = lights; random = new System.Random(seed);
             previous = -1; current = node; avoided = -1; next = -1;
             planner = visitPlanner; shops = destinations; shopSettings = settings; serial = id;
             shopper = GetComponent<PedestrianActor>();
             phase = VisitPhase.Walking;
-            visit = null; visitStep = 0; triedExit = false;
+            visit = returningFrom = null; visitStep = 0; nextExitRetry = 0f;
+#if UNITY_EDITOR
+            recordedInside = false;
+            resumedFromShop = null;
+#endif
             waiting = retreating = aligning = false; blockedFor = 0f;
             wallet = 200000;
             foreach (var destination in shops)
                 wallet = Mathf.Max(wallet, destination.Shop.Tasks.CustomerWalletCents);
             if (shops.Length > 0) wallet = (int)(wallet * (.35 + .65 * random.NextDouble()));
             reconsiderAt = Time.time + .5f + (float)random.NextDouble() * 2.5f;
-            if (assigned != null && !Assign(assigned, start)) { graph = null; return false; }
+            nextVisitSearchAt = reconsiderAt;
+            if (assigned != null && !Assign(assigned, start, canSeedInside)) { graph = null; return false; }
             // Dentro del local ya lo colocó su rutina en el puesto que reservó.
             if (phase != VisitPhase.Inside) transform.position = phase == VisitPhase.Approaching ? assigned.Approach : graph.Position(node);
             lastProgress = transform.position;
@@ -75,7 +125,7 @@ namespace Alarma.AI.Street
         }
 
         // Reserva el local antes de dar el primer paso: va por su acera, ya está en la entrada o ya está comprando dentro.
-        private bool Assign(SidewalkVisit destination, VisitStart start)
+        private bool Assign(SidewalkVisit destination, VisitStart start, Func<Vector3, bool> canSeedInside)
         {
             if (shopper == null || planner == null || shopSettings == null) return false;
             if (start == VisitStart.Sidewalk)
@@ -87,37 +137,57 @@ namespace Alarma.AI.Street
                 current = destination.Node;
                 visitPath.Clear();
             }
-            if (!destination.Affords(wallet)) wallet = Mathf.Max(wallet, destination.Shop.Tasks.CustomerWalletCents);
             var shop = destination.Shop;
             // Parte frente a su local; la rutina interior lo lleva enseguida al puesto que reserva.
             if (start == VisitStart.Inside) transform.position = graph.Position(destination.Node);
-            if (start == VisitStart.Inside && !shopper.BeginInside(serial, shop, shopSettings, destination.WalkPoint, shop.Traffic, wallet)) return false;
+            if (start == VisitStart.Inside)
+            {
+                if (!shopper.BeginInside(serial, shop, shopSettings, destination.WalkPoint, shop.Traffic, wallet,
+                    destination.WantsToBuy(shopSettings.BuyChance), canSeedInside)) return false;
+                destination.RecordEntry(shopSettings.BuyChance);
+#if UNITY_EDITOR
+                recordedInside = true;
+                shop.LogVisit(serial, "ya estaba dentro");
+#endif
+            }
             visit = destination;
-            visit.Reserve(this, SidewalkVisitPlanner.ArrivalSpacing);
-            if (start == VisitStart.Door) phase = VisitPhase.Approaching;
+            visit.Reserve(this, SidewalkVisitPlanner.ArrivalSpacing, start != VisitStart.Inside);
+            if (start == VisitStart.Door) StartApproach(alreadyAtApproach: true);
             if (start == VisitStart.Inside) phase = VisitPhase.Inside;
             return true;
         }
 
-        private void ChooseNext()
+        private void ChooseNext(bool sidewalkOnly = false)
         {
             int start = graph.EdgeStart(current), count = graph.EdgeEnd(current) - start;
             next = -1; retreating = false; blockedFor = 0f;
             if (count == 0) return;
-            if (visit == null && shopper != null && planner != null && shopSettings != null && Time.time >= reconsiderAt)
+            if (visit == null && shopper != null && planner != null && shopSettings != null
+                && Time.time >= reconsiderAt && Time.time >= nextVisitSearchAt)
             {
-                reconsiderAt = Time.time + 2f + (float)random.NextDouble() * 3f;
-                visit = planner.Find(graph, current, shops, wallet, visitPath);
+                nextVisitSearchAt = Time.time + 2f + (float)random.NextDouble() * 3f;
+                visit = planner.Find(graph, current, shops, visitPath);
                 visit?.Reserve(this, SidewalkVisitPlanner.ArrivalSpacing);
                 visitStep = 0;
             }
             if (visit != null)
             {
-                if (current == visit.Node) { phase = VisitPhase.Approaching; return; }
-                if (visitStep < visitPath.Count)
-                    for (int candidate = start; candidate < start + count; candidate++)
-                        if (graph.Target(candidate) == visitPath[visitStep]) { Follow(candidate); return; }
-                ReleaseVisit(4f);
+                if (current == visit.Node)
+                {
+                    if (visit.CanAdmit(planner.Capacity) && !visit.EntranceBusy(this)) { StartApproach(); return; }
+                    if (WaitOffDoorway()) return;
+                    // Si alguien está cruzando, deja la boca libre y sigue por su acera.
+                    if (visit.QueuesAtEntrance) reconsiderAt = Time.time + 4f + (float)random.NextDouble() * 3f;
+                    ReleaseVisit(0f);
+                    sidewalkOnly = true;
+                }
+                else
+                {
+                    if (visitStep < visitPath.Count)
+                        for (int candidate = start; candidate < start + count; candidate++)
+                            if (graph.Target(candidate) == visitPath[visitStep]) { Follow(candidate); return; }
+                    ReleaseVisit(4f);
+                }
             }
             // Se evita volver por donde vino salvo en un callejón sin salida.
             int pick = random.Next(count);
@@ -127,6 +197,7 @@ namespace Alarma.AI.Street
                 {
                     int candidate = start + (pick + i) % count;
                     int destination = graph.Target(candidate);
+                    if (sidewalkOnly && graph.Signal(candidate) != SidewalkGraph.Sidewalk) continue;
                     if (destination == avoided && Time.time < avoidUntil) continue;
                     if (pass == 0 && count > 1 && destination == previous) continue;
                     Follow(candidate); return;
@@ -153,6 +224,8 @@ namespace Alarma.AI.Street
                 lastProgress = transform.position;
             }
             if (phase != VisitPhase.Walking) { VisitShop(); return; }
+            if (visit != null && !visit.Open) ReleaseVisit(4f);
+            if (visit != null && Time.time - lastMovedAt > 7f) { Detour(); return; }
             if (next < 0)
             {
                 if (Time.time >= retryAt) ChooseNext();
@@ -201,6 +274,14 @@ namespace Alarma.AI.Street
                 return;
             }
             transform.position = moved;
+#if UNITY_EDITOR
+            if (resumedFromShop != null && graph.Signal(edge) == SidewalkGraph.Sidewalk
+                && Flat(moved - resumedAt).sqrMagnitude >= .25f)
+            {
+                resumedFromShop.LogVisit(serial, "siguió caminando por la acera");
+                resumedFromShop = null;
+            }
+#endif
             blockedFor = 0f;
             Turn(toTarget);
             Animate(AnimatorWalk);
@@ -229,24 +310,80 @@ namespace Alarma.AI.Street
             ChooseNext();
         }
 
+        private void StartApproach(bool alreadyAtApproach = false)
+        {
+            visit.LeaveEntranceWait(this);
+            phase = VisitPhase.Approaching;
+            blockedFor = 0f;
+            float walkSeconds = alreadyAtApproach ? 0f : Flat(visit.Approach - transform.position).magnitude / WalkSpeed;
+            approachUntil = Time.time + Mathf.Max(7f, walkSeconds + 3f);
+        }
+
+        private bool WaitOffDoorway()
+        {
+            if (!visit.Open || !visit.TryWaitAtEntrance(this, transform.position)) return false;
+            phase = VisitPhase.WaitingAtEntrance;
+            approachUntil = Time.time + 9f;
+            Animate(0f);
+            return true;
+        }
+
         private void VisitShop()
         {
+            if (phase == VisitPhase.WaitingAtEntrance)
+            {
+                if (!visit.Open || Time.time >= approachUntil) StartReturn();
+                else if (visit.CanAdmit(planner.Capacity) && !visit.EntranceBusy(this)) StartApproach();
+                else
+                {
+                    Turn(Flat(visit.Approach - transform.position));
+                    Animate(0f);
+                }
+                return;
+            }
             if (phase == VisitPhase.Inside)
             {
-                if (shopper.Failed)
+                var state = shopper.CurrentState;
+#if UNITY_EDITOR
+                if (!recordedInside && state == PedestrianState.Browsing)
                 {
-                    if (!triedExit) { triedExit = true; shopper.TryLeaveVisit(); }
+                    recordedInside = true;
+                    visit.Shop.LogVisit(serial, "entró desde la calle");
+                }
+#endif
+                float stoppedFor = Time.time - lastMovedAt;
+                bool exited = state == PedestrianState.Completed
+                    || (shopper.Failed || state == PedestrianState.Leaving && stoppedFor >= 2.5f) && shopper.HasClearedExit;
+                if (exited)
+                {
+                    wallet = shopper.WalletCents;
+                    shopper.Suspend();
+                    StartReturn(completedVisit: true);
+                }
+                else
+                {
+                    bool exiting = state == PedestrianState.ClearingCounter || state == PedestrianState.Leaving;
+                    if (Time.time >= nextExitRetry && (shopper.Failed || exiting && stoppedFor >= 12f))
+                    {
+                        nextExitRetry = Time.time + (shopper.Failed ? 2f : 8f);
+                        shopper.TryLeaveVisit();
+                    }
                     return;
                 }
-                if (shopper.CurrentState != PedestrianState.Completed) return;
-                wallet = shopper.WalletCents;
-                shopper.Suspend();
-                phase = VisitPhase.Returning;
-                blockedFor = 0f;
-                ReleaseVisit(1.5f); // ya salió: libera su lugar para que entre el siguiente cliente
             }
 
-            Vector3 destination = phase == VisitPhase.Approaching ? visit.Approach : graph.Position(current);
+            if (phase == VisitPhase.Returning)
+            {
+                ReturnToSidewalk();
+                return;
+            }
+            if (!visit.CanAdmit(planner.Capacity) || visit.HasExitAtDoor || Time.time >= approachUntil)
+            {
+                if (Time.time < approachUntil && WaitOffDoorway()) return;
+                StartReturn();
+                return;
+            }
+            Vector3 destination = visit.Approach;
             Vector3 position = transform.position;
             Vector3 direction = Flat(destination - position);
             float step = WalkSpeed * Mathf.Min(Time.deltaTime, .1f);
@@ -256,35 +393,95 @@ namespace Alarma.AI.Street
             {
                 blockedFor += Time.deltaTime;
                 Animate(0f);
-                if (phase == VisitPhase.Approaching && blockedFor > 2.5f) { phase = VisitPhase.Returning; blockedFor = 0f; }
-                // De vuelta a la acera y bloqueado (otra persona de frente, un árbol): sigue su camino por otro nodo.
-                if (phase == VisitPhase.Returning && blockedFor > 2f) { blockedFor = 0f; phase = VisitPhase.Walking; ReleaseVisit(3f); ChooseNext(); }
+                if (blockedFor > 2.5f) StartReturn();
                 return;
             }
             transform.position = moved;
             Turn(direction);
             Animate(AnimatorWalk);
             blockedFor = 0f;
-            if (!arrived) return;
-            if (phase == VisitPhase.Approaching)
+            if (!Reached(moved, destination)) return;
+            var shop = visit.Shop;
+            if (shop != null && shop.isActiveAndEnabled && shopper.Begin(serial, moved, shop, shopSettings, true,
+                visit.WalkPoint, shop.Traffic, true, wallet, visit.WantsToBuy(shopSettings.BuyChance)))
             {
-                var shop = visit.Shop;
-                if (shop != null && shop.isActiveAndEnabled && shopper.Begin(serial, moved, shop, shopSettings, true,
-                    visit.WalkPoint, shop.Traffic, true, wallet))
-                {
-                    triedExit = false;
-                    phase = VisitPhase.Inside;
-                    return;
-                }
-                shopper.Suspend();
-                phase = VisitPhase.Returning;
+                visit.RecordEntry(shopSettings.BuyChance);
+                nextExitRetry = 0f;
+                phase = VisitPhase.Inside;
                 return;
             }
-            phase = VisitPhase.Walking;
-            ReleaseVisit(5f);
-            ChooseNext();
+            shopper.Suspend();
+            StartReturn();
         }
 
+        private void StartReturn(bool completedVisit = false)
+        {
+            returningFrom = visit;
+            phase = VisitPhase.Returning;
+            returnChoice = !completedVisit && returningFrom.HasExitAtDoor && returningFrom.ReturnCount > 1 ? 1 : 0;
+            returnDistance = float.PositiveInfinity;
+            returnProgressAt = Time.time;
+            // Quien salió conserva prioridad hasta reincorporarse; quien cedió ya no pide paso en la puerta.
+            if (!completedVisit)
+            {
+                if (returningFrom.QueuesAtEntrance) reconsiderAt = Time.time + 4f + (float)random.NextDouble() * 3f;
+                ReleaseVisit(0f);
+            }
+        }
+
+        private void ReturnToSidewalk()
+        {
+            int node = returningFrom.ReturnNode(returnChoice);
+            Vector3 destination = graph.Position(node);
+            Vector3 position = transform.position;
+            Vector3 direction = Flat(destination - position);
+            float distance = direction.magnitude;
+            if (distance < returnDistance - .10f)
+            {
+                returnDistance = distance;
+                returnProgressAt = Time.time;
+            }
+            else if (Time.time - returnProgressAt >= 2f)
+            {
+                returnChoice = (returnChoice + 1) % returningFrom.ReturnCount;
+                returnDistance = float.PositiveInfinity;
+                returnProgressAt = Time.time;
+                return;
+            }
+            float step = WalkSpeed * Mathf.Min(Time.deltaTime, .1f);
+            Vector3 proposed = distance <= step ? destination : position + direction.normalized * step;
+            if (!SidewalkClearance.TryMove(position, proposed, transform, out Vector3 moved)
+                && !Sidestep(position, direction, step, out moved))
+            {
+                Animate(0f);
+                return;
+            }
+            transform.position = moved;
+            Turn(Flat(moved - position));
+            Animate(AnimatorWalk);
+            if (!Reached(moved, destination)) return;
+            current = node;
+            if (visit != null)
+            {
+#if UNITY_EDITOR
+                if (recordedInside)
+                {
+                    resumedFromShop = visit.Shop;
+                    resumedAt = moved;
+                }
+#endif
+                ReleaseVisit(0f);
+                reconsiderAt = Time.time + 22f + (float)random.NextDouble() * 13f;
+            }
+#if UNITY_EDITOR
+            recordedInside = false;
+#endif
+            returningFrom = null;
+            phase = VisitPhase.Walking;
+            ChooseNext(sidewalkOnly: true);
+        }
+
+        private static bool Reached(Vector3 feet, Vector3 goal) => Flat(feet - goal).sqrMagnitude <= .05f * .05f;
         // Esquiva como una persona: si el paso recto está ocupado, prueba un poco hacia los costados.
         private bool Sidestep(Vector3 position, Vector3 direction, float step, out Vector3 moved)
         {

@@ -17,6 +17,7 @@ namespace Alarma.City.Editor
         private readonly string fallbackScene;
         private readonly bool previousHasContent;
         private bool stageStarted;
+        private bool publishedMainReport;
         public string Output => City25Paths.Revisions + "/R_" + revision;
         public string ScenePath => Output + City25Paths.SceneSuffix;
         public bool Published { get; private set; }
@@ -40,7 +41,7 @@ namespace Alarma.City.Editor
             return stage;
         }
 
-        public void SaveAndOpenStage(Scene stage)
+        public Scene SaveAndOpenStage(Scene stage)
         {
             // Importar la copia antes de abrirla evita que Unity trate su escritura como una edición externa.
             if (!EditorSceneManager.SaveScene(stage, ScenePath, saveAsCopy: true))
@@ -50,6 +51,7 @@ namespace Alarma.City.Editor
             if (!saved.IsValid() || !saved.isLoaded || saved.path != ScenePath
                 || !saved.GetRootGameObjects().Any(root => root.GetComponentInChildren<Camera>() != null))
                 throw new IOException("La copia guardada no cargó una escena con cámara.");
+            return saved;
         }
 
         public void Publish(string report)
@@ -61,9 +63,51 @@ namespace Alarma.City.Editor
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             using (var writer = new StreamWriter(stream))
                 writer.Write(report);
-            if (File.Exists(City25Paths.Report)) File.Replace(temporary, City25Paths.Report, null);
-            else File.Move(temporary, City25Paths.Report);
+            try
+            {
+                if (File.Exists(City25Paths.Report)) File.Replace(temporary, City25Paths.Report, null);
+                else File.Move(temporary, City25Paths.Report);
+                publishedMainReport = true;
+            }
+            catch (IOException error)
+            {
+                // Un informe bloqueado no invalida una escena que ya se guardó y abrió con cámara.
+                File.WriteAllText(Output + "/BuildReport.json", report);
+                Debug.LogWarning("Alarma: se usará el informe de la revisión nueva. No se pudo actualizar "
+                    + City25Paths.Report + ": " + error.Message);
+            }
             Published = true;
+        }
+
+        // Después de publicar, retira las ciudades anteriores: cada una ocupa unos 270 MB y 34 acumuladas llegaron a
+        // 6 GB. Se conservan la nueva, las que figuran en Build Settings y las que .gitignore exceptúa (están en Git).
+        // Devuelve cuántas borró; si alguna no se puede borrar queda en disco y solo se avisa.
+        public int RemoveOlderRevisions()
+        {
+            if (!Published || !publishedMainReport || !Directory.Exists(City25Paths.Revisions)) return 0;
+            var keep = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal) { "R_" + revision };
+            foreach (var entry in EditorBuildSettings.scenes) Keep(keep, entry.path);
+            if (File.Exists(".gitignore"))
+                foreach (string line in File.ReadAllLines(".gitignore"))
+                    if (line.StartsWith("!", StringComparison.Ordinal)) Keep(keep, line);
+            int removed = 0;
+            foreach (string folder in Directory.GetDirectories(City25Paths.Revisions, "R_*"))
+            {
+                string name = Path.GetFileName(folder);
+                // Solo carpetas con el nombre que genera esta clase y que no sean enlaces a otro lugar.
+                if (keep.Contains(name) || name.Length != 34 || !Guid.TryParseExact(name.Substring(2), "N", out _)
+                    || (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0) continue;
+                if (AssetDatabase.DeleteAsset(City25Paths.Revisions + "/" + name)) removed++;
+                else Debug.LogWarning("No se pudo retirar la ciudad anterior " + name + "; queda en disco.");
+            }
+            return removed;
+        }
+
+        private static void Keep(System.Collections.Generic.HashSet<string> keep, string text)
+        {
+            const string marker = "Revisiones/R_";
+            int at = text == null ? -1 : text.IndexOf(marker, StringComparison.Ordinal);
+            if (at >= 0 && text.Length >= at + marker.Length + 32) keep.Add("R_" + text.Substring(at + marker.Length, 32));
         }
 
         public string Restore()

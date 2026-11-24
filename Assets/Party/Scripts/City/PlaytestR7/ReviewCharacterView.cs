@@ -56,7 +56,13 @@ namespace Alarma.City.Playtest
         private void Animate(float speed)
         {
             // Amortiguar el parámetro mezcla caminar y correr sin cortes de un fotograma a otro.
-            if(animator==null)return;animator.SetFloat(SpeedId,speed,.1f,Time.deltaTime);animator.SetFloat("WalkRate",Mathf.Clamp(speed,0,4));animator.SetBool("Browse",false);animator.SetBool("Pay",false);animator.SetBool("Carry",false);
+            if (animator == null) return;
+            if (speed <= .08f) animator.SetFloat(SpeedId, 0f);
+            else animator.SetFloat(SpeedId, speed, .1f, Time.deltaTime);
+            animator.SetFloat("WalkRate", Mathf.Clamp(speed, 0, 4));
+            animator.SetBool("Browse", false);
+            animator.SetBool("Pay", false);
+            animator.SetBool("Carry", false);
         }
         private void OnDestroy(){if(motor!=null)motor.SpeedChanged-=Animate;}
     }
