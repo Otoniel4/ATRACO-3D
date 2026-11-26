@@ -10,10 +10,11 @@ namespace Alarma.UI.Hud
     // Lo usan la barra rápida y la pantalla de la mochila, así ambos se ven iguales.
     internal sealed class ItemSlotWidget
     {
-        public static readonly Color Accent = new Color(1f, .78f, .2f);
-        private static readonly Color Stowed = new Color(.62f, .52f, .3f, .95f);
-        private static readonly Color Border = new Color(.3f, .34f, .4f, .95f), Fill = new Color(.07f, .09f, .12f, .88f);
+        public static readonly Color Accent = MapUi.Accent;
+        private static readonly Color Stowed = new Color32(142, 123, 89, 255);
+        private static readonly Color Fill = new Color32(28, 39, 50, 246);
         private readonly Image frame;
+        private readonly Image line;
         private readonly RawImage icon;
         private readonly Text count, hint;
 
@@ -24,12 +25,15 @@ namespace Alarma.UI.Hud
             Rect = MapUi.Rect(name, parent);
             Rect.sizeDelta = new Vector2(size, size);
             frame = Rect.gameObject.AddComponent<Image>();
-            frame.color = Border;
+            frame.color = MapUi.Border;
             frame.raycastTarget = onClick != null;
             var inside = MapUi.Panel("Fondo", Rect, Fill).rectTransform;
-            MapUi.Place(inside, Vector2.zero, Vector2.one, new Vector2(3, 3), new Vector2(-3, -3));
+            MapUi.Place(inside, Vector2.zero, Vector2.one, new Vector2(1, 1), new Vector2(-1, -1));
             icon = MapUi.Raw("Ícono", Rect, null, size);
-            MapUi.Place(icon.rectTransform, Vector2.zero, Vector2.one, new Vector2(8, 8), new Vector2(-8, -8));
+            MapUi.Place(icon.rectTransform, Vector2.zero, Vector2.one, new Vector2(8, 7), new Vector2(-8, -9));
+            line = MapUi.Panel("Selección", Rect, Accent);
+            MapUi.Place(line.rectTransform, Vector2.zero, Vector2.right, new Vector2(8, 0), new Vector2(-8, 3));
+            line.enabled = false;
             hint = MapUi.Label("Tipo", Rect, "", Mathf.RoundToInt(size * .15f), new Color(1, 1, 1, .45f), TextAnchor.MiddleCenter);
             MapUi.Place(hint.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             count = MapUi.Label("Cantidad", Rect, "", Mathf.RoundToInt(size * .22f), Color.white, TextAnchor.LowerRight);
@@ -55,9 +59,9 @@ namespace Alarma.UI.Hud
             icon.enabled = icon.texture != null;
             count.text = stack.Count > 1 ? "x" + stack.Count : "";
             hint.text = stack.IsEmpty ? emptyLabel : (icon.enabled ? "" : stack.Item.DisplayName);
-            frame.color = highlighted ? (stowed ? Stowed : Accent) : Border;
-            icon.color = stowed ? new Color(1, 1, 1, .45f) : Color.white;
-            Rect.localScale = Vector3.one * (highlighted && !stowed ? 1.08f : 1f);
+            line.enabled = highlighted && !stowed;
+            frame.color = highlighted ? (stowed ? Stowed : Accent) : MapUi.Border;
+            icon.color = stowed ? new Color(1, 1, 1, .62f) : Color.white;
         }
     }
 }

@@ -1,6 +1,7 @@
 using UnityEngine;
 using Alarma.Core.Contracts;
 using Alarma.Core.Events;
+using Alarma.AI.CityLife;
 
 namespace Alarma.AI.Reactions
 {
@@ -43,7 +44,7 @@ namespace Alarma.AI.Reactions
             reaction.name = doublePrefab.name + " (reacción)";
             if (visual != null) reaction.CopyPose(visual);
             // El personal está en su puesto: no corre, se agacha ahí mismo.
-            if (GetComponent<Alarma.AI.CityLife.StaffWork>() != null) reaction.MarkStaff();
+            if (GetComponent<StaffWork>() != null || GetComponent<OfficeWork>() != null) reaction.MarkStaff();
             gameObject.SetActive(false);
             spawned = reaction;
             return reaction;

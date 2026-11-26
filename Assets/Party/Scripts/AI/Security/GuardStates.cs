@@ -146,7 +146,7 @@ namespace Alarma.AI.Security
                 return;
             }
             guard.Motor.Stop();
-            guard.transform.rotation = guard.PostFacing;
+            guard.SetFacing(guard.PostFacing);
             guard.Change(new PostState());
         }
     }

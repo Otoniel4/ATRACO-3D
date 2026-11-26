@@ -15,6 +15,7 @@ namespace Alarma.AI.Reactions
         private const float BlendSeconds = .45f;
         [SerializeField] private Animator animator;
         [SerializeField, Tooltip("Cápsula del cuerpo de pie: se apaga mientras está en el suelo.")] private Collider standing;
+        [SerializeField] private Collider[] standingContacts = Array.Empty<Collider>();
         [SerializeField] private Rigidbody[] bodies = Array.Empty<Rigidbody>();
         [SerializeField] private Transform pelvis, head, chest;
         [SerializeField, Tooltip("Frente del cuerpo en ejes del pecho (para saber si cayó boca arriba).")] private Vector3 chestFront = Vector3.forward;
@@ -41,6 +42,7 @@ namespace Alarma.AI.Reactions
             blend = -1f;
             animator.enabled = false;
             if (standing != null) standing.enabled = false;
+            foreach (var shape in standingContacts) if (shape != null) shape.enabled = false;
             foreach (var body in bodies)
             {
                 body.isKinematic = false;
@@ -93,9 +95,9 @@ namespace Alarma.AI.Reactions
 
         // Lo llama el editor sobre la pose de reposo: una parte con peso, forma y articulación por zona del cuerpo
         // (pelvis, abdomen, pecho, cabeza, brazos, antebrazos, muslos, piernas y pies), todas quietas hasta caer.
-        public void Build(Animator body, Collider capsule)
+        public void Build(Animator body, Collider capsule, Collider[] poseContacts = null)
         {
-            animator = body; standing = capsule;
+            animator = body; standing = capsule; standingContacts = poseContacts ?? Array.Empty<Collider>();
             Transform Bone(string name) => body.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name)
                                            ?? throw new InvalidOperationException("Falta el hueso " + name + " en " + body.name);
             Vector3 right = body.transform.right;

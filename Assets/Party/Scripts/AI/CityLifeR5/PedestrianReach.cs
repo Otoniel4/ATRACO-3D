@@ -13,6 +13,8 @@ namespace Alarma.AI.CityLife
         private Transform target;
         private float until, weight;
         private bool surface;
+        private float surfaceBlendIn = .14f;
+        private float surfaceWeight = 1f;
         private bool holding;
         // Cuánto queda el hombro derecho hacia el costado del cuerpo en reposo, en metros.
         private float shoulderSide;
@@ -98,6 +100,9 @@ namespace Alarma.AI.CityLife
 
         internal bool FingersClearOf(Transform paper) => clearedPaper == paper;
 
+        internal bool ClearsKitchenTool(Vector3 position, Quaternion orientation, Bounds[] parts)
+            => purchaseFingers != null && purchaseFingers.ClearsTool(position, orientation, parts);
+
         private void PoseFingers(float strength, Vector3 palm)
         {
             bool posed = Time.time < objectPoseUntil;
@@ -132,6 +137,29 @@ namespace Alarma.AI.CityLife
         private bool alignClothingElbow;
         private HandPose authoredGrip;
         private float gripClosure;
+        private Transform shelfProduct;
+        private int shelfReachFrame = -1;
+        private Collider[] shelfHits;
+        private System.Func<Vector3, Vector3, float, bool> shelfOverlap;
+
+        internal void ProtectShelfReach(Transform product)
+        {
+            shelfProduct = product;
+            shelfReachFrame = Time.frameCount;
+        }
+
+        private bool HitsShelfSolid(Vector3 start, Vector3 end, float radius)
+        {
+            shelfHits ??= new Collider[24];
+            int count = Physics.OverlapCapsuleNonAlloc(start, end, radius, shelfHits, Physics.AllLayers, QueryTriggerInteraction.Ignore);
+            if (count == shelfHits.Length) return true;
+            for (int i = 0; i < count; i++)
+            {
+                var hit = shelfHits[i].transform;
+                if (!hit.IsChildOf(transform) && !hit.IsChildOf(shelfProduct)) return true;
+            }
+            return false;
+        }
 
         public void SetObjectPose(Vector3 fingers, Vector3 normal, float curl, float[] fingerAngles = null, string package = null,
             bool alignClothingElbow = false, HandPose gripProfile = null, float closure = 0f)
@@ -154,6 +182,8 @@ namespace Alarma.AI.CityLife
         private Quaternion freeArmPose;
         [SerializeField] private Transform purchaseGrip;
         private CommerceFingerPose purchaseFingers;
+        private CommerceSupportHand supportHand;
+        internal void RegisterSupportHand(CommerceSupportHand support) => supportHand = support;
         public Transform PurchaseGrip => purchaseGrip != null ? purchaseGrip : grip;
         // Llevar relajado: mientras camina con algo en la mano y no hay nada que alcanzar, el brazo lo mueve el clip
         // (balanceo natural) y acá solo se cierran los dedos sobre el objeto. Antes la mano iba fija a un punto frente
@@ -175,6 +205,13 @@ namespace Alarma.AI.CityLife
         // Verdadero mientras la mano está guiada hacia un punto (para herramientas de revisión).
         public bool Reaching => target != null && weight > .5f;
         public bool HasContact => weight > .85f && palmError <= (surface ? .008f : .035f);
+        internal bool TryGetIndexTip(out Vector3 tip)
+        {
+            if (purchaseFingers != null) return purchaseFingers.TryGetIndexTip(out tip);
+            tip = default;
+            return false;
+        }
+        public Vector3 ShoulderPosition => upper != null ? upper.position : transform.position;
         public Vector3 PalmPosition => (surface || holding) && surfaceHand != null ? surfaceHand.Position
             : grip != null ? grip.position : transform.position;
 
@@ -266,7 +303,12 @@ namespace Alarma.AI.CityLife
         private void Awake() { if (grip != null) Configure(grip); }
 
         public void Reach(Transform point, float seconds = .1f) => SetTarget(point, seconds, false);
-        public void ReachSurface(Transform point) => SetTarget(point, .18f, true);
+        public void ReachSurface(Transform point, bool quickContact = false, float strength = 1f)
+        {
+            surfaceBlendIn = quickContact ? .065f : .14f;
+            surfaceWeight = Mathf.Clamp01(strength);
+            SetTarget(point, .18f, true);
+        }
         public void ReachObject(Transform point, bool fromAbove = false)
         {
             SetTarget(point, .15f, false);
@@ -323,8 +365,9 @@ namespace Alarma.AI.CityLife
             palmError = float.PositiveInfinity;
         }
 
-        private void RestorePose()
+        internal void RestorePose()
         {
+            supportHand?.RestorePose();
             purchaseFingers?.Restore();
             if (!adjusted) return;
             for (int i = 0; i < bent.Length; i++) bent[i].localRotation = bentPose[i];
@@ -340,7 +383,9 @@ namespace Alarma.AI.CityLife
             solvedTarget = null;
             if (grip == null || upper == null || lower == null || spine == null || Time.deltaTime <= 0) return;
             bool active = target != null && Time.time <= until;
-            weight = Mathf.MoveTowards(weight, active ? 1f : 0f, Time.deltaTime / (active ? .14f : .18f));
+            float blendTime = active ? (surface ? surfaceBlendIn : .14f) : .18f;
+            float wantedWeight = active ? (surface ? surfaceWeight : 1f) : 0f;
+            weight = Mathf.MoveTowards(weight, wantedWeight, Time.deltaTime / blendTime);
             if (target == null || weight <= 0)
             {
                 palmError = float.PositiveInfinity;
@@ -368,7 +413,8 @@ namespace Alarma.AI.CityLife
             Vector3 direction = target.position - upper.position;
             direction.y = 0;
             bool kitchenReach = holding && Time.time < kitchenReachUntil;
-            if (!kitchenReach && direction.sqrMagnitude > .001f)
+            bool shelfReach = shelfReachFrame == Time.frameCount && shelfProduct != null;
+            if (!kitchenReach && !shelfReach && direction.sqrMagnitude > .001f)
             {
                 if (holding && surfaceHand != null) LeanToReach(direction.normalized, freeWorld);
                 // Puertas y gestos cortos: una inclinación leve del abdomen, como antes.
@@ -382,7 +428,7 @@ namespace Alarma.AI.CityLife
                 if (kitchenReach || UprightPayment || UprightHose || (holding && Time.time < objectPoseUntil && (objectPackage == "LataCola" || objectPackage == "Aceite" || objectPackage == "Cereal")))
                 {
                     Vector3 forearm = (surfaceHand.Wrist.position - lower.position).normalized;
-                    float maxBend = UprightPayment || kitchenReach ? 28f : 35f;
+                    float maxBend = UprightPayment ? 28f : kitchenReach ? 38f : 35f;
                     rotation = surfaceHand.LimitBend(rotation, forearm, maxBend);
                     SolveArm(surfaceHand.WristTarget(target.position, rotation), surfaceHand.Wrist);
                     rotation = surfaceHand.LimitBend(rotation, (surfaceHand.Wrist.position - lower.position).normalized,
@@ -393,6 +439,14 @@ namespace Alarma.AI.CityLife
                 if (holding) PoseFingers(weight, packageGrip != null ? packageGrip.position : surfaceHand.Position);
             }
             else SolveArm(target.position, grip);
+            if (shelfReach && surfaceHand != null && (HitsShelfSolid(lower.position, surfaceHand.Wrist.position, .035f)
+                || HitsShelfSolid(surfaceHand.Wrist.position, surfaceHand.Position, .025f)
+                || purchaseFingers?.HitsSolid(shelfOverlap ??= HitsShelfSolid) == true))
+            {
+                RestorePose();
+                palmError = float.PositiveInfinity;
+                return;
+            }
             palmError = Vector3.Distance(PalmPosition, target.position);
             if (active && weight > .85f)
             {

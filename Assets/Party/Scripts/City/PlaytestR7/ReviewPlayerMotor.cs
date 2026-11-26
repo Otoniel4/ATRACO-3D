@@ -17,8 +17,6 @@ namespace Alarma.City.Playtest
         private Vector3 spawn,planar;
         private float vertical;
         private bool needsGround=true;
-        private bool doorLocked;
-        private Vector3 doorDirection, doorFacing;
         public float Speed{get;private set;}
         // Apuntando: el cuerpo mira hacia la cámara, camina de costado más despacio y no corre.
         public bool FaceView{get;set;}
@@ -31,37 +29,22 @@ namespace Alarma.City.Playtest
         // Lo pide un objeto que necesita que el jugador se pare en un lugar (bridas: detrás de la persona arrodillada).
         public void AlignTo(Pose pose){alignTarget=pose;alignLeft=AlignSeconds;}
         public event Action<float> SpeedChanged;
-        public bool DoorInteractionActive => doorLocked;
+        public bool DoorHandBusy { get; set; }
+        public Vector3 DoorFacing { get; set; }
         public float BodyRadius => controller != null ? controller.radius : .24f;
-        public Vector3 MoveDirection => Quaternion.Euler(0, view != null ? view.Yaw : 0, 0)
+        public bool CanUseDoor => input != null && input.Active && !Blocked && !HoldStill
+            && !needsGround && alignLeft <= 0f && controller != null && controller.enabled
+            && world != null && world.ReadyAt(transform.position);
+        public Vector3 DoorApproachVelocity => MoveDirection * MovementSpeed;
+        private float MovementSpeed => FaceView ? WalkSpeed * .6f : input.Run ? RunSpeed : WalkSpeed;
+        private Vector3 MoveDirection => Quaternion.Euler(0, view != null ? view.Yaw : 0, 0)
             * new Vector3(input != null ? input.Move.x : 0, 0, input != null ? input.Move.y : 0);
-
-        public bool BeginDoorInteraction()
-        {
-            if (doorLocked || needsGround || controller == null || !controller.enabled) return false;
-            doorLocked = true;
-            planar = Vector3.zero;
-            return true;
-        }
-
-        public void GuideDoorInteraction(Vector3 delta, Vector3 facing)
-        {
-            if (!doorLocked) return;
-            doorDirection = Vector3.ClampMagnitude(delta / Mathf.Max(Time.deltaTime, .001f), 1.25f);
-            doorFacing = facing;
-        }
-
-        public void EndDoorInteraction()
-        {
-            doorLocked = false;
-            doorDirection = doorFacing = planar = Vector3.zero;
-        }
         public void Configure(ReviewInput controls,ReviewCamera camera,IPlayableWorld playable,Vector3 position)
         {input=controls;view=camera;world=playable;worldSource=playable as MonoBehaviour;spawn=position;transform.position=position;}
         private void Awake(){controller=GetComponent<CharacterController>();world??=worldSource as IPlayableWorld;spawn=transform.position;}
         public void Teleport(Vector3 position)
         {
-            EndDoorInteraction();
+            DoorHandBusy=false;DoorFacing=Vector3.zero;
             if(controller==null)controller=GetComponent<CharacterController>();controller.enabled=false;transform.position=position;controller.enabled=true;planar=Vector3.zero;vertical=0;needsGround=true;
         }
         private void Update()
@@ -77,9 +60,9 @@ namespace Alarma.City.Playtest
                 controller.enabled=false;transform.position=grounded;controller.enabled=true;spawn=grounded;vertical=0;
                 needsGround=false;
             }
-            Vector3 direction = doorLocked ? doorFacing : input.Active && !Blocked ? MoveDirection : Vector3.zero;
+            Vector3 direction = input.Active && !Blocked ? MoveDirection : Vector3.zero;
             // Arranque y frenado graduales: sin saltos de velocidad ni pies que patinan al soltar las teclas.
-            if(alignLeft>0f && !doorLocked)
+            if(alignLeft>0f)
             {
                 // Se desliza hasta el punto pedido en AlignSeconds y gira hacia donde se pide.
                 Vector3 gap=alignTarget.position-transform.position;gap.y=0;
@@ -88,11 +71,13 @@ namespace Alarma.City.Playtest
             }
             else
             {
-                Vector3 target = doorLocked ? doorDirection : HoldStill || Blocked ? Vector3.zero : direction * (FaceView ? WalkSpeed * .6f : input.Run ? RunSpeed : WalkSpeed);
-                planar = doorLocked ? target : Vector3.MoveTowards(planar, target,
+                Vector3 target = HoldStill || Blocked ? Vector3.zero : direction * MovementSpeed;
+                planar = Vector3.MoveTowards(planar, target,
                     (target.sqrMagnitude > planar.sqrMagnitude ? Acceleration : Deceleration) * Time.deltaTime);
-                if(FaceView && !doorLocked && !Blocked)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.Euler(0,view.Yaw,0),TurnSpeed*Time.deltaTime);
+                if(FaceView && !Blocked)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.Euler(0,view.Yaw,0),TurnSpeed*Time.deltaTime);
                 else if(direction.sqrMagnitude>.001f)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(direction),TurnSpeed*Time.deltaTime);
+                else if(input.Active && !Blocked && !HoldStill && DoorFacing.sqrMagnitude>.001f)
+                    transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(DoorFacing),TurnSpeed*Time.deltaTime);
             }
             if(controller.isGrounded && vertical<0)vertical=-2;else vertical-=Gravity*Time.deltaTime;
             Physics.SyncTransforms();controller.Move((planar+Vector3.up*vertical)*Time.deltaTime);

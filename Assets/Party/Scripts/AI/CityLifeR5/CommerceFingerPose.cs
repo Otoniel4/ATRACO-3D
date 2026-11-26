@@ -66,6 +66,25 @@ namespace Alarma.AI.CityLife
             }
         }
 
+        public bool TryGetIndexTip(out Vector3 tip)
+        {
+            foreach (var joint in joints)
+            {
+                if (joint.slot != 2 * JointsPerFinger - 1) continue;
+                tip = joint.bone.position + joint.bone.rotation * joint.tip;
+                return true;
+            }
+            tip = default;
+            return false;
+        }
+
+        internal bool HitsSolid(System.Func<Vector3, Vector3, float, bool> overlaps)
+        {
+            foreach (var joint in joints)
+                if (overlaps(joint.bone.position, joint.bone.position + joint.bone.rotation * joint.tip, .009f)) return true;
+            return false;
+        }
+
         public void Apply(float weight, float curl = 1f, float[] pose = null,
             string package = null, Vector3 surface = default, Quaternion orientation = default, Bounds[] productParts = null)
         {
@@ -163,6 +182,20 @@ namespace Alarma.AI.CityLife
                 Vector3 start = inverseFrame * (joint.bone.position - origin);
                 Vector3 segment = inverseFrame * (joint.bone.rotation * joint.tip);
                 if (SegmentCrossesPaper(start, segment, bounds)) return false;
+            }
+            return true;
+        }
+
+        internal bool ClearsTool(Vector3 origin, Quaternion orientation, Bounds[] parts)
+        {
+            if (joints.Count == 0) return false;
+            Quaternion inverse = Quaternion.Inverse(orientation);
+            foreach (var joint in joints)
+            {
+                Vector3 start = inverse * (joint.bone.position - origin);
+                Vector3 segment = inverse * (joint.bone.rotation * joint.tip);
+                foreach (var part in parts)
+                    if (SegmentCrossesBox(start, segment, part.min, part.max, 0f)) return false;
             }
             return true;
         }

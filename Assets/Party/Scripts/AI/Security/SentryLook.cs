@@ -1,3 +1,4 @@
+using Alarma.AI.Reactions;
 using UnityEngine;
 
 namespace Alarma.AI.Security
@@ -9,17 +10,20 @@ namespace Alarma.AI.Security
         [SerializeField, Min(1f)] private float period = 9f;
         private Quaternion rest;
         private float phase;
+        private INpcMotionConstraint collision;
 
         private void Awake()
         {
             rest = transform.rotation;
             phase = Random.value * period;
+            collision = GetComponent<INpcMotionConstraint>();
         }
 
         private void Update()
         {
             float t = (Time.time + phase) / period * Mathf.PI * 2f;
-            transform.rotation = rest * Quaternion.Euler(0f, Mathf.Sin(t) * sweep, 0f);
+            Quaternion facing = rest * Quaternion.Euler(0f, Mathf.Sin(t) * sweep, 0f);
+            if (collision == null || collision.AllowsMotion(transform.position, facing)) transform.rotation = facing;
         }
     }
 }

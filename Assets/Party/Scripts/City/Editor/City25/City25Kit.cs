@@ -34,22 +34,35 @@ namespace Alarma.City.Editor
             string[] pieces = Directory.GetFiles(City25Paths.Kit, "*.fbx", SearchOption.AllDirectories).Select(p => p.Replace('\\', '/')).ToArray();
             string[] ground = Directory.GetFiles(City25Paths.Ground, "*.fbx").Select(p => p.Replace('\\', '/')).ToArray();
             if (pieces.Length != kit.pieces.Length) throw new InvalidOperationException($"El kit tiene {pieces.Length} FBX y kit.json describe {kit.pieces.Length}.");
-            foreach (string path in pieces) Configure(path, false);
-            foreach (string path in ground) Configure(path, true);
+            foreach (string path in pieces)
+                Configure(path, false, useSourceMaterialNames: path.Contains("/Trees/"));
+            Configure(City25Paths.Details + "/SignalFaces.fbx", false, useSourceMaterialNames: true);
+            foreach (string path in ground) Configure(path, true, useSourceMaterialNames: true);
             string[] cars = Cars.Select(id => City25Paths.Vehicles + "/" + id + ".fbx")
-                .Concat(Cars.Select(TrafficCarPath)).Append(FuelNozzlePath).ToArray();
-            foreach (string path in cars) Configure(path, false);
+                .Concat(Cars.Select(TrafficCarPath)).Append(FuelNozzlePath).Append(City25Paths.Vehicles + "/Car_Police.fbx").ToArray();
+            foreach (string path in cars) Configure(path, false, useSourceMaterialNames: path == FuelNozzlePath
+                || path.EndsWith("/Car_Police.fbx", StringComparison.Ordinal));
             string[] shops = Directory.GetFiles(City25Paths.Shops, "*.fbx").Select(p => p.Replace('\\', '/')).ToArray();
-            foreach (string path in shops) Configure(path, false);
+            foreach (string path in shops)
+            {
+                string id = Path.GetFileNameWithoutExtension(path);
+                bool service = id.StartsWith("Atencion_", StringComparison.Ordinal) || id == "Local_Reducidor"
+                    || id == "Local_Taller" || id == "Local_Comisaria" || id == City25Office.ModelId;
+                Configure(path, false, useSourceMaterialNames: service);
+            }
+            string[] extensions = City25UpperShops.Load().Select(plan => City25UpperShops.ModelPath(plan.kind))
+                .Concat(City25RetailStock.Load().Select(City25RetailStock.ModelPath)).ToArray();
+            foreach (string path in extensions) Configure(path, false, useSourceMaterialNames: true);
             // Armas y herramientas que se ven en la mano del jugador (build_weapons.py): mismos colores planos que la ciudad.
             string[] weapons = Directory.GetFiles(City25Paths.Weapons, "*.fbx").Select(p => p.Replace('\\', '/')).ToArray();
             foreach (string path in weapons) Configure(path, false);
-            var models = pieces.Concat(ground).Concat(cars).Concat(shops).Concat(weapons).ToArray();
+            var models = pieces.Concat(ground).Concat(cars).Concat(shops).Concat(extensions).Concat(weapons).ToArray();
             var names = FlatMaterialLibrary.UsedNames(models);
-            var materials = FlatMaterialLibrary.Create(City25Paths.Kit, City25Paths.ColorManifests, names);
+            var materials = FlatMaterialLibrary.Create(City25Paths.Kit, City25Paths.ColorManifests
+                .Append(City25UpperShops.PalettePath).Append(City25RetailStock.PalettePath), names);
             var missing = names.Where(n => !materials.ContainsKey(n)).ToArray();
-            if (missing.Length > 0) Debug.LogWarning("Ciudad 2 km: materiales sin color en los manifiestos (se usa el color del FBX): " + string.Join(", ", missing));
-            FlatMaterialLibrary.Remap(models, materials, "Ciudad 2 km");
+            if (missing.Length > 0) Debug.LogWarning(City25Paths.DisplayName + ": materiales sin color en los manifiestos (se usa el color del FBX): " + string.Join(", ", missing));
+            FlatMaterialLibrary.Remap(models, materials, City25Paths.DisplayName);
             var lamps = LampMaterials();
             var prefabs = new Dictionary<string, GameObject>(StringComparer.Ordinal);
             foreach (var piece in kit.pieces)
@@ -59,7 +72,11 @@ namespace Alarma.City.Editor
             }
             var palette = CarColors();
             foreach (string id in Cars) prefabs[id] = MakeParked(id, palette, output);
-            foreach (string path in shops) prefabs[Path.GetFileNameWithoutExtension(path)] = MakeShop(path, output);
+            foreach (string path in shops)
+            {
+                string id = Path.GetFileNameWithoutExtension(path);
+                if (id != City25Office.ModelId) prefabs[id] = MakeShop(path, output);
+            }
             return prefabs;
         }
 
@@ -78,7 +95,10 @@ namespace Alarma.City.Editor
                 // Accesos adicionales de la guarida.
                 Transform gate = Optional(root, "GateLeaf_L"), garage = Optional(root, "GarageDoor");
                 Transform slide = garage != null ? garage : Optional(root, "SlideGate");
-                var moving = new[] { left, right, gate, slide }.Where(t => t != null).ToArray();
+                var cells = id == "Local_Comisaria"
+                    ? new[] { Part(root, "CellDoor_01"), Part(root, "CellDoor_02") }
+                    : Array.Empty<Transform>();
+                var moving = new[] { left, right, gate, slide }.Where(t => t != null).Concat(cells).ToArray();
                 foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
                 {
                     string name = filter.name;
@@ -95,6 +115,8 @@ namespace Alarma.City.Editor
                         box.size = bounds.size;
                     }
                     else filter.gameObject.AddComponent<MeshCollider>();
+                    if (name.StartsWith("Collision_", StringComparison.Ordinal))
+                        filter.GetComponent<MeshRenderer>().enabled = false;
                 }
                 foreach (var leaf in moving) LeafCollider(leaf);
                 var gateway = new GameObject("Umbral").transform; gateway.SetParent(root.transform, false);
@@ -107,10 +129,49 @@ namespace Alarma.City.Editor
                     root.AddComponent<ReviewSlidingDoor>().Configure(slide, Part(root, "Umbral_Auto"),
                         slide.parent.InverseTransformVector(open.position - slide.position), garage != null);
                 }
+                for (int i = 0; i < cells.Length; i++)
+                {
+                    string number = (i + 1).ToString("00");
+                    Transform open = Part(root, "CellOpen_" + number);
+                    root.AddComponent<ReviewSlidingDoor>().Configure(cells[i], Part(root, "CellThreshold_" + number),
+                        cells[i].parent.InverseTransformVector(open.position - cells[i].position));
+                }
                 if (id == "Local_Supermercado") City25MarketFinishes.Apply(root, output);
+                if (id == "Local_Banco") OpenTellerServiceGaps(root.transform);
                 return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/" + id + ".prefab");
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        private static void OpenTellerServiceGaps(Transform bank)
+        {
+            float openingTop = bank.TransformPoint(Vector3.up * 1.38f).y;
+            foreach (var renderer in bank.GetComponentsInChildren<MeshRenderer>())
+            {
+                bool glass = renderer.name.StartsWith("TellerGlass", StringComparison.Ordinal);
+                bool tray = renderer.name.StartsWith("TellerSlot", StringComparison.Ordinal);
+                if (!glass && !tray) continue;
+
+                // La copia conserva el colisionador y permite ajustar el hueco sin mover un hijo del FBX.
+                Bounds bounds = renderer.bounds;
+                var pivot = new GameObject("Paso_Ventanilla_" + renderer.name).transform;
+                pivot.SetParent(bank, false);
+                Vector3 center = bounds.center;
+                if (glass) center.y = bounds.max.y;
+                pivot.position = center;
+                var copy = UnityEngine.Object.Instantiate(renderer.gameObject, pivot, true);
+                copy.name = renderer.name;
+                renderer.gameObject.SetActive(false);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(renderer.gameObject);
+
+                if (glass)
+                    pivot.localScale = new Vector3(1f, (bounds.max.y - openingTop) / bounds.size.y, 1f);
+                else
+                {
+                    pivot.localScale = new Vector3(1f, 1f, .65f / .3f);
+                    pivot.position -= bank.forward * .27f;
+                }
+            }
         }
 
         // Caja de colisión de una hoja de puerta, en el espacio de su bisagra para que gire con ella.
@@ -250,15 +311,24 @@ namespace Alarma.City.Editor
             return bounds;
         }
 
-        internal static void Configure(string path, bool collider)
+        internal static void Configure(string path, bool collider, bool useSourceMaterialNames = false)
         {
             var importer = (ModelImporter)AssetImporter.GetAtPath(path) ?? throw new InvalidOperationException("No se importó " + path);
             // Colores planos sin mapas de normales ni animaciones; el suelo genera su propia colisión de malla.
             bool ready = !importer.importAnimation && importer.importTangents == ModelImporterTangents.None && importer.addCollider == collider
                 && !importer.importCameras && !importer.importLights && Mathf.Approximately(importer.globalScale, 1f);
-            if (ready) return;
+            bool materialsReady = importer.materialName == ModelImporterMaterialName.BasedOnMaterialName
+                && importer.materialLocation == ModelImporterMaterialLocation.InPrefab
+                && importer.materialImportMode == ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+            if (ready && (!useSourceMaterialNames || materialsReady)) return;
             importer.importAnimation = false; importer.importTangents = ModelImporterTangents.None; importer.addCollider = collider;
             importer.importCameras = false; importer.importLights = false; importer.globalScale = 1f;
+            if (useSourceMaterialNames && !materialsReady)
+            {
+                importer.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+                importer.materialLocation = ModelImporterMaterialLocation.InPrefab;
+                importer.materialName = ModelImporterMaterialName.BasedOnMaterialName;
+            }
             importer.SaveAndReimport();
         }
 
@@ -281,23 +351,18 @@ namespace Alarma.City.Editor
             finally { UnityEngine.Object.DestroyImmediate(root); }
         }
 
-        // Luces encendibles sobre las lentes del modelo (rojo arriba, verde abajo), mirando a los autos que llegan (+Z).
+        // Ópticas circulares y viseras sobre el frente del cabezal.
         private static void AddLamps(GameObject root, Material[] lamps)
         {
-            var renderers = new Renderer[3];
-            float[] heights = { 5.02f, 4.72f, 4.42f };
-            for (int i = 0; i < 3; i++)
-            {
-                var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                UnityEngine.Object.DestroyImmediate(quad.GetComponent<Collider>());
-                quad.name = new[] { "Luz roja", "Luz amarilla", "Luz verde" }[i];
-                quad.transform.SetParent(root.transform, false);
-                quad.transform.SetLocalPositionAndRotation(new Vector3(0f, heights[i], 1.17f), Quaternion.Euler(0f, 180f, 0f));
-                quad.transform.localScale = Vector3.one * .24f;
-                renderers[i] = quad.GetComponent<Renderer>(); renderers[i].sharedMaterial = lamps[0];
-                renderers[i].shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            }
-            root.AddComponent<TrafficLightHead>().ConfigureLamps(renderers[0], renderers[1], renderers[2], lamps[0], lamps[1], lamps[2], lamps[3]);
+            var details = AssetDatabase.LoadAssetAtPath<GameObject>(City25Paths.Details + "/SignalFaces.fbx");
+            var assembly = (GameObject)PrefabUtility.InstantiatePrefab(details, root.transform);
+            foreach (var renderer in assembly.GetComponentsInChildren<Renderer>())
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+            var red = Part(assembly, "Lens_Red").GetComponent<Renderer>();
+            var yellow = Part(assembly, "Lens_Yellow").GetComponent<Renderer>();
+            var green = Part(assembly, "Lens_Green").GetComponent<Renderer>();
+            red.sharedMaterial = yellow.sharedMaterial = green.sharedMaterial = lamps[0];
+            root.AddComponent<TrafficLightHead>().ConfigureLamps(red, yellow, green, lamps[0], lamps[1], lamps[2], lamps[3]);
         }
 
         // Apagada, roja, amarilla y verde; sin iluminación para que brillen de día.

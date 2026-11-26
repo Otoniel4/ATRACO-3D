@@ -237,7 +237,8 @@ namespace Alarma.City.Editor
             var facing = Quaternion.LookRotation(look.position - stand.position);
             person.transform.SetPositionAndRotation(stand.position, facing);
             person.GetComponent<PedestrianPresentation>().WalkOnly(0f);
-            return City25Staff.AddWork(person.gameObject, "recepcion", stand.position, facing, false);
+            person.ConfigureReach();
+            return City25Staff.AddWork(person, root.GetComponent<ShopActivity>(), look);
         }
 
         private static Transform Part(Transform root, string name)

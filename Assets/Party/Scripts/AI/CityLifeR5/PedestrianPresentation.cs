@@ -44,7 +44,8 @@ namespace Alarma.AI.CityLife
             // Los clips de zancada (Browse, Pay) no se usan mientras el alcance mueve el cuerpo: al tomar el producto y en
             // todo el mostrador la persona queda parada (Idle) y PedestrianReach inclina el tronco y lleva la mano. Sumar
             // las dos cosas dejaba las piernas abiertas dentro del mueble y el torso doblado dos veces.
-            animator.SetBool(Browse, routine.State == PedestrianState.Browsing && speed < .1f);
+            // Mirar una vitrina no usa el clip de manipular. La rutina orienta al cliente hacia lo que mira.
+            animator.SetBool(Browse, false);
             // Con la bolsa colgando usa el estado de llevar; con un producto en la mano camina con el clip normal y la mano
             // la sostiene el alcance (el clip viejo de llevar daba zancadas de un metro).
             animator.SetBool(Carry, routine.Carrying && routine.HoldingBag && showBag);

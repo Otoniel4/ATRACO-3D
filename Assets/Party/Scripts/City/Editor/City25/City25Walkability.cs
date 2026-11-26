@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using Alarma.AI.Street;
+using Alarma.AI.CityLife.Editor;
 
 namespace Alarma.City.Editor
 {
@@ -70,6 +72,15 @@ namespace Alarma.City.Editor
         private static Vector3 Bottom(Vector3 feet) => feet + Vector3.up * CorridorRadius;
         private static Vector3 Top(Vector3 feet) => feet + Vector3.up * (SidewalkClearance.BodyHeight - CorridorRadius);
 
+        internal static string GroundMaterialName(string name)
+        {
+            // Los sectores importados con el ajuste antiguo pueden llevar el nombre del FBX delante.
+            int separator = name.IndexOf('-');
+            if (separator >= 0 && name.StartsWith("Ground_", StringComparison.Ordinal))
+                name = name.Substring(separator + 1);
+            return BlenderAssetNames.BaseName(name);
+        }
+
         private sealed class GroundTriangles
         {
             private readonly int[] ends;
@@ -87,7 +98,7 @@ namespace Alarma.City.Editor
                 {
                     triangles += (int)(mesh.GetIndexCount(i) / 3);
                     ends[i] = triangles;
-                    string name = i < materials.Length && materials[i] != null ? materials[i].name : string.Empty;
+                    string name = i < materials.Length && materials[i] != null ? GroundMaterialName(materials[i].name) : string.Empty;
                     sidewalk[i] = name == "City25_Acera" || name == "City25_Bordillo";
                     road[i] = name == "City25_Asfalto" || name == "City25_LineaBlanca" || name == "City25_LineaAmarilla";
                     frontage[i] = name == "City25_Cesped" || name == "City25_Lote" || name == "City25_Concreto"

@@ -6,33 +6,50 @@ using UnityEngine;
 #pragma warning disable CS0649
 namespace Alarma.City.Editor
 {
-    // Rutas de entrada (plano, kit, suelo, mapa) y de salida regenerable de la ciudad de 2 × 2 km.
+    // La variante compacta comparte el kit y conserva su plano, suelo, mapa y escenas por separado.
     internal static class City25Paths
     {
-        public const string Plan = "Assets/Party/Art/BlenderScripts/City25~";
+        public const string DisplayName = "Ciudad 1 km";
+        public const string Plan = "Assets/Party/Art/BlenderScripts/City25~/Compact10";
         public const string Kit = "Assets/Party/Art/City/Kit25";
-        public const string Ground = "Assets/Party/Art/City/Ground25";
+        public const string Ground = "Assets/Party/Art/City/Ground10";
         public const string Map = "Assets/Party/Art/UI/Map";
+        public const string MapData = Map + "/Compact10";
+        public const string Navigation = MapData + "/Navigation";
         public const string Cast = "Assets/Party/Art/Characters/Cast";
+        public const string Details = "Assets/Party/Art/City/CompactDetails";
         public const string Vehicles = "Assets/Party/Art/Vehicles";
         public const string Shops = "Assets/Party/Art/City/Shops";
         public const string Weapons = "Assets/Party/Art/Weapons";
-        public const string Output = "Assets/Party/Generated/Ciudad2km";
-        public const string SceneSuffix = "/Scenes/Ciudad_2km.unity";
+        public const string Output = "Assets/Party/Generated/Ciudad1km";
+        public const string SceneSuffix = "/Scenes/Ciudad_1km.unity";
         public const string Scene = Output + SceneSuffix;
         public const string Revisions = Output + "/Revisiones";
         public const string Report = Output + "/BuildReport.json";
 
-        public static bool IsCityScene(string path)
+        public const string PreviousOutput = "Assets/Party/Generated/Ciudad15km";
+        public const string LegacyOutput = "Assets/Party/Generated/Ciudad2km";
+
+        public static bool IsCityScene(string path) => OutputForScene(path) != null;
+
+        public static string OutputForScene(string path)
         {
-            if (path == Scene) return true;
-            const string prefix = Revisions + "/R_";
-            return path != null && path.Length == prefix.Length + 32 + SceneSuffix.Length
-                && path.StartsWith(prefix, StringComparison.Ordinal) && path.EndsWith(SceneSuffix, StringComparison.Ordinal)
+            if (IsRevisionScene(path, Output, SceneSuffix)) return Output;
+            if (IsRevisionScene(path, PreviousOutput, "/Scenes/Ciudad_1_5km.unity")) return PreviousOutput;
+            if (IsRevisionScene(path, LegacyOutput, "/Scenes/Ciudad_2km.unity")) return LegacyOutput;
+            return null;
+        }
+
+        private static bool IsRevisionScene(string path, string output, string sceneSuffix)
+        {
+            if (path == output + sceneSuffix) return true;
+            string prefix = output + "/Revisiones/R_";
+            return path != null && path.Length == prefix.Length + 32 + sceneSuffix.Length
+                && path.StartsWith(prefix, StringComparison.Ordinal) && path.EndsWith(sceneSuffix, StringComparison.Ordinal)
                 && Guid.TryParseExact(path.Substring(prefix.Length, 32), "N", out _);
         }
         // Colores planos del kit y del elenco, y los del suelo nuevo.
-        public static readonly string[] ColorManifests = { "Assets/Party/Art/Materials/FlatColors.json", Ground + "/ground_materials.json", Vehicles + "/vehicle_materials.json", Shops + "/shop_materials.json", Kit + "/street_materials.json", Kit + "/district_materials.json", Shops + "/hideout_materials.json", Shops + "/service_materials.json", Weapons + "/weapon_materials.json" };
+        public static readonly string[] ColorManifests = { "Assets/Party/Art/Materials/FlatColors.json", Ground + "/ground_materials.json", Vehicles + "/vehicle_materials.json", Shops + "/shop_materials.json", Kit + "/street_materials.json", Kit + "/district_materials.json", Shops + "/hideout_materials.json", Shops + "/service_materials.json", Shops + "/station_materials.json", Weapons + "/weapon_materials.json" };
 
         public static T Read<T>(string path) => JsonUtility.FromJson<T>(File.ReadAllText(path)) ?? throw new InvalidDataException("No se pudo leer " + path);
         // Plano: X este, Y norte. Unity: X este, Z norte.
@@ -52,6 +69,7 @@ namespace Alarma.City.Editor
         public int signal = -1, axis = -1; // solo en semáforos: cruce y eje al que miran
         public int[] sector = Array.Empty<int>();
         public float[] size = Array.Empty<float>();
+        public float[] front = Array.Empty<float>();
         public PlaceTag place;
         public bool HasPlace => place != null && !string.IsNullOrEmpty(place.kind);
     }

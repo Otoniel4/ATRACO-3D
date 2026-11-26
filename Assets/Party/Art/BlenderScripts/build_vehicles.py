@@ -52,7 +52,7 @@ def material(name, hex_color, emission=0.0, alpha=1.0):
     color = tuple(a.linear(int(hex_color[i:i + 2], 16) / 255) for i in (0, 2, 4))
     m.diffuse_color = (*color, alpha)
     m.use_nodes = True
-    bsdf = m.node_tree.nodes.get("Principled BSDF")
+    bsdf = next(node for node in m.node_tree.nodes if node.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Base Color"].default_value = (*color, 1)
     bsdf.inputs["Roughness"].default_value = .35 if name.startswith("Paint") else .7
     if emission:
@@ -492,41 +492,46 @@ def review(names):
         bpy.ops.render.render(write_still=True)
 
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-a.new_scene("Vehicles")
-if "--output-art" in sys.argv:
-    a.ART = Path(sys.argv[sys.argv.index("--output-art") + 1]).resolve()
-    (a.ART / "Vehicles" / "Fuel").mkdir(parents=True, exist_ok=True)
-if "--nozzle-only" in sys.argv:
-    export_fuel_nozzle()
-    sys.exit(0)
-names = []
-traffic_doors = "--traffic-doors" in sys.argv
-fuel_only = "--fuel-only" in sys.argv or traffic_doors
-for car in CARS:
-    if fuel_only and car[1] == "police":
-        continue
-    build(*car, with_fuel_inlet=fuel_only)
-    names.append(car[0])
-    meshes = [o for o in a.descendants(a.CATALOG[car[0]]["root"]) if o.type == "MESH"]
-    triangles = sum(len(p.vertices) - 2 for o in meshes for p in o.data.polygons)
-    if fuel_only:
-        a.CATALOG[car[0]]["category"] = "Vehicles/Fuel"
-    path = a.export_asset(car[0]) if "--export" in sys.argv or fuel_only else "sin exportar"
-    print("AUTO", car[0], len(meshes), "piezas", triangles, "triángulos", path)
-if fuel_only:
-    if not traffic_doors:
+def main():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    a.new_scene("Vehicles")
+    if "--output-art" in sys.argv:
+        a.ART = Path(sys.argv[sys.argv.index("--output-art") + 1]).resolve()
+        (a.ART / "Vehicles" / "Fuel").mkdir(parents=True, exist_ok=True)
+    if "--nozzle-only" in sys.argv:
         export_fuel_nozzle()
-    print("BOCAS_DE_CARGA", names)
-    sys.exit(0)
-if "--export" in sys.argv:
-    material("FuelHandle", *OWN["FuelHandle"])
-    # Colores propios para Unity (sRGB); el brillo se reduce porque Unity no usa el mismo motor de luz.
-    entries = [dict(name=n, r=int(h[0:2], 16) / 255, g=int(h[2:4], 16) / 255, b=int(h[4:6], 16) / 255, a=al, metallic=0,
-                    roughness=.4 if "Paint" in n else .75, emission=round(e * .5, 2)) for n, (h, e, al) in sorted(REGISTRY.items()) if n != "Alarma_Asfalto"]
-    (a.ART / "Vehicles" / "vehicle_materials.json").write_text(__import__("json").dumps(dict(materials=entries), indent=1), encoding="utf-8")
-    print("COLORES", len(entries))
-a.arrange(names, len(names), (2.4 * 2, 0))
-bpy.ops.wm.save_as_mainfile(filepath=str(a.ART / "BlenderSources~" / "Alarma_Vehicles.blend"))
-review(names)
-print("AUTOS_V3", names)
+        return
+    names = []
+    traffic_doors = "--traffic-doors" in sys.argv
+    fuel_only = "--fuel-only" in sys.argv or traffic_doors
+    for car in CARS:
+        if fuel_only and car[1] == "police":
+            continue
+        build(*car, with_fuel_inlet=fuel_only)
+        names.append(car[0])
+        meshes = [o for o in a.descendants(a.CATALOG[car[0]]["root"]) if o.type == "MESH"]
+        triangles = sum(len(p.vertices) - 2 for o in meshes for p in o.data.polygons)
+        if fuel_only:
+            a.CATALOG[car[0]]["category"] = "Vehicles/Fuel"
+        path = a.export_asset(car[0]) if "--export" in sys.argv or fuel_only else "sin exportar"
+        print("AUTO", car[0], len(meshes), "piezas", triangles, "triángulos", path)
+    if fuel_only:
+        if not traffic_doors:
+            export_fuel_nozzle()
+        print("BOCAS_DE_CARGA", names)
+        return
+    if "--export" in sys.argv:
+        material("FuelHandle", *OWN["FuelHandle"])
+        # Colores propios para Unity (sRGB); el brillo se reduce porque Unity no usa el mismo motor de luz.
+        entries = [dict(name=n, r=int(h[0:2], 16) / 255, g=int(h[2:4], 16) / 255, b=int(h[4:6], 16) / 255, a=al, metallic=0,
+                        roughness=.4 if "Paint" in n else .75, emission=round(e * .5, 2)) for n, (h, e, al) in sorted(REGISTRY.items()) if n != "Alarma_Asfalto"]
+        (a.ART / "Vehicles" / "vehicle_materials.json").write_text(__import__("json").dumps(dict(materials=entries), indent=1), encoding="utf-8")
+        print("COLORES", len(entries))
+    a.arrange(names, len(names), (2.4 * 2, 0))
+    bpy.ops.wm.save_as_mainfile(filepath=str(a.ART / "BlenderSources~" / "Alarma_Vehicles.blend"))
+    review(names)
+    print("AUTOS_V3", names)
+
+
+if __name__ == "__main__":
+    main()

@@ -12,6 +12,8 @@ namespace Alarma.AI.CityLife
         private Vector3 target, direction, normal, velocity, smoothed;
         private Quaternion upperPose, lowerPose, wristPose;
         private float until, weight, curl, doorUntil;
+        private float surfaceError = float.PositiveInfinity;
+        private int surfaceFrame;
         private bool adjusted, tracking;
         private float[] angles;
         private string package;
@@ -21,12 +23,14 @@ namespace Alarma.AI.CityLife
         private Vector3? packageOffset;
         private Transform packageGrip;
         private Transform movingGrip;
+        private Transform movingSurface;
         private Vector3 movingGripOffset;
         public bool Touches(Vector3 point, float tolerance = .025f)
             => palm != null && weight > .9f && Vector3.Distance(palm.Position, point) <= tolerance;
         // Cuánto le falta al brazo izquierdo para llegar (0 si llega) y con qué peso está actuando; datos de diagnóstico.
         public float Shortfall { get; private set; }
         public float Weight => weight;
+        public bool HasSurfaceContact => movingSurface != null && Time.frameCount - surfaceFrame <= 1 && surfaceError <= .008f;
 
         internal void SetPackageFrame(string id, Vector3 origin, Quaternion orientation, Bounds[] parts,
             Vector3? offset, Transform grip)
@@ -44,27 +48,55 @@ namespace Alarma.AI.CityLife
         {
             angles = fingerAngles;
             if (Time.time < doorUntil) return;
-            if (palm == null)
-            {
-                upper = RigBones.Find(transform, HumanBodyBones.LeftUpperArm);
-                lower = RigBones.Find(transform, HumanBodyBones.LeftLowerArm);
-                wrist = RigBones.Find(transform, HumanBodyBones.LeftHand);
-                if (upper == null || lower == null || wrist == null) return;
-                palm = new SurfaceHandPose(wrist, wrist, true);
-                fingers = new CommerceFingerPose(wrist, true);
-            }
+            if (!EnsureRig()) return;
             if (!tracking) { smoothed = palm.Position; velocity = Vector3.zero; tracking = true; }
             movingGrip = accompanyingGrip;
             movingGripOffset = gripOffset;
             target = point; direction = forward; normal = outward; curl = fingerCurl; until = Time.time + .08f;
         }
 
-        public void ReachSurface(Transform point)
+        private bool EnsureRig()
+        {
+            if (palm != null) return true;
+            upper = RigBones.Find(transform, HumanBodyBones.LeftUpperArm);
+            lower = RigBones.Find(transform, HumanBodyBones.LeftLowerArm);
+            wrist = RigBones.Find(transform, HumanBodyBones.LeftHand);
+            if (upper == null || lower == null || wrist == null) return false;
+            palm = new SurfaceHandPose(wrist, wrist, true);
+            fingers = new CommerceFingerPose(wrist, true);
+            return true;
+        }
+
+        public bool TryGetShoulder(out Vector3 position)
+        {
+            bool ready = EnsureRig();
+            position = ready ? upper.position : transform.position;
+            return ready;
+        }
+
+        public bool CanReachSurface(Transform point)
+        {
+            if (!EnsureRig()) return false;
+            var rotation = palm.Rotation(point.forward);
+            float armLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, wrist.position);
+            return Vector3.Distance(upper.position, palm.WristTarget(point.position, rotation)) <= armLength + .015f;
+        }
+
+        public void ReachSurface(Transform point, bool quickContact = false)
         {
             doorUntil = 0f;
             SetPackageFrame(null, default, default, null, null, null);
             Follow(point.position, Vector3.up, -point.forward, 0f);
+            movingSurface = quickContact ? point : null;
             doorUntil = Time.time + .08f;
+        }
+
+        public void ReleaseSurface(Transform point)
+        {
+            if (movingSurface != point) return;
+            movingSurface = null;
+            surfaceError = float.PositiveInfinity;
+            doorUntil = until = 0f;
         }
 
         internal void FollowAttached(Vector3 point, Vector3 forward, Vector3 outward, float fingerCurl, float[] fingerAngles)
@@ -73,33 +105,38 @@ namespace Alarma.AI.CityLife
             Follow(point, forward, outward, fingerCurl, fingerAngles);
             if (palm == null) return;
             // El producto ya se movió con la mano derecha en este cuadro.
-            Restore();
+            RestorePose();
             smoothed = point;
             velocity = Vector3.zero;
             weight = 1f;
             Solve(true);
         }
 
-        private void Update() => Restore();
-        private void Restore()
+        private void Awake() => GetComponent<PedestrianReach>()?.RegisterSupportHand(this);
+        private void Update() => RestorePose();
+        internal void RestorePose()
         {
             fingers?.Restore();
             if (!adjusted) return;
             upper.localRotation = upperPose; lower.localRotation = lowerPose; wrist.localRotation = wristPose;
             adjusted = false;
         }
-        private void OnDisable() { Restore(); weight = 0f; until = 0f; tracking = false; }
+        private void OnDisable() { RestorePose(); weight = 0f; until = 0f; tracking = false; }
 
         private void LateUpdate()
         {
             if (palm == null || Time.deltaTime <= 0f) return;
             bool active = Time.time < until;
-            weight = Mathf.MoveTowards(weight, active ? 1f : 0f, Time.deltaTime / .18f);
+            bool onSurface = active && movingSurface != null;
+            weight = Mathf.MoveTowards(weight, active ? 1f : 0f, Time.deltaTime / (onSurface ? .065f : .18f));
             if (weight <= 0f) { tracking = false; return; }
             // Con la caja asegurada, la mano izquierda sigue la derecha del mismo cuadro.
-            smoothed = active && movingGrip != null ? movingGrip.position + movingGripOffset
+            smoothed = onSurface ? movingSurface.position : active && movingGrip != null ? movingGrip.position + movingGripOffset
                 : Vector3.SmoothDamp(smoothed, target, ref velocity, .10f, 1.2f, Time.deltaTime);
             Solve(active);
+            if (!onSurface) return;
+            surfaceFrame = Time.frameCount;
+            surfaceError = weight > .9f ? Vector3.Distance(palm.Position, smoothed) : float.PositiveInfinity;
         }
 
         private void Solve(bool active)

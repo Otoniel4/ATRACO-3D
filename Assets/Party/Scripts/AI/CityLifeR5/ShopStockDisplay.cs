@@ -44,7 +44,7 @@ namespace Alarma.AI.CityLife
             var container = shop.Tasks.ProductContainer;
             if (definition != null && container != null && container.Model != null)
             {
-                var caseObject = new GameObject("Estuche de venta");
+                var caseObject = new GameObject("Estuche de venta · " + definition.Id);
                 caseObject.transform.SetParent(anchor, false);
                 var tray = Instantiate(container.Model, caseObject.transform, false);
                 tray.transform.localPosition = -container.Support;
@@ -54,7 +54,11 @@ namespace Alarma.AI.CityLife
                 return caseObject;
             }
             var item=Instantiate(model,anchor);
-            if(definition!=null)item.AddComponent<ShopProductInstance>().Definition=definition;
+            if(definition!=null)
+            {
+                item.name = definition.Id;
+                item.AddComponent<ShopProductInstance>().Definition=definition;
+            }
             var parts=definition==null && shop.Tasks.Animation!=null?shop.Tasks.Animation.ProductParts:null;
             Bounds bounds=default;bool found=false;
             foreach(var renderer in item.GetComponentsInChildren<Renderer>(true))
@@ -72,7 +76,9 @@ namespace Alarma.AI.CityLife
             if (definition != null)
             {
                 Quaternion facing = anchor.rotation;
-                if (definition.UsesAuthoredGrip)
+                if (shop.HasProtectedPickup(station))
+                    item.transform.rotation = facing * definition.Model.transform.localRotation;
+                else if (definition.UsesAuthoredGrip)
                 {
                     Vector3 fromAisle = Vector3.ProjectOnPlane(anchor.position - shop.BrowsePoint(station).position, Vector3.up);
                     if (fromAisle.sqrMagnitude > .001f)
@@ -82,6 +88,8 @@ namespace Alarma.AI.CityLife
                 item.transform.position = anchor.position - facing * definition.Support;
             }
             else if(found)item.transform.position+=anchor.position-new Vector3(bounds.center.x,bounds.min.y,bounds.center.z);
+            if (shop.HasProtectedPickup(station) && item.TryGetComponent<ShopProductInstance>(out var instance))
+                instance.PickupBody = new DiningOrderBody(item, shop.transform);
             return item;
         }
         private void LateUpdate()=>Refill();

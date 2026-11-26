@@ -3,7 +3,7 @@ using UnityEngine;
 namespace Alarma.Player.Items
 {
     // Tipo de objeto según el GDD (8.2): la barra rápida reserva espacios por tipo.
-    public enum ItemCategory { Weapon, Tool, Consumable }
+    public enum ItemCategory { Weapon, Tool, Consumable, Equipment }
 
     // Nivel de la tienda en que se desbloquea (GDD 7.1).
     public enum ItemTier { Starter, Mid, Advanced }

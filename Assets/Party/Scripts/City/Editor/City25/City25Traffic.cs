@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Alarma.Police;
 using Alarma.AI.CityLife;
 using UnityEditor;
 using UnityEngine;
@@ -17,7 +18,7 @@ namespace Alarma.City.Editor
         private const int DriversPerModel = 3; // cada modelo sale con varios conductores distintos
 
         public static TrafficPopulation Build(string folder, TrafficSignalNetwork signals, Transform observer, GameObject[] civilians,
-            PedestrianActor[] shoppers, City25World.Result world)
+            PedestrianActor[] shoppers, City25World.Result world, GameObject police)
         {
             var data = City25Paths.Read<CityTraffic>(City25Paths.Plan + "/city_traffic.json");
             var links = new List<(Vector2[], int[], int, int, int, float)>(data.links.Length);
@@ -39,16 +40,27 @@ namespace Alarma.City.Editor
             var serviceBays = City25VehicleBays.Build(world, network, shoppers);
             City25FuelPavement.Build(folder, world, serviceBays);
             population.Configure(network, signals, cars, observer, serviceBays);
+            if (police != null)
+            {
+                var station = world.Places.Single(p => p.data.place.kind == "comisaria").instance;
+                var officer = AssetDatabase.LoadAssetAtPath<GameObject>(folder + "/Art/Characters/Police_Male.fbx");
+                var patrol = Car(folder, "Car_Police", 0, officer, officer, null, police: true);
+                var transport = police.AddComponent<PolicePatrolTransport>();
+                transport.Configure(network, signals, patrol, observer, City25Kit.Part(station, "PatrolOrigin").position);
+                police.GetComponent<PoliceDispatcher>().UseTransport(transport);
+            }
             return population;
         }
 
         // Auto de tráfico: modelo, cuerpo cinemático en la capa de vehículos (28), conductor de tráfico y un civil al volante.
-        private static TrafficCar Car(string folder, string id, int variant, GameObject driverModel, GameObject riderModel, PedestrianActor pedestrian)
+        private static TrafficCar Car(string folder, string id, int variant, GameObject driverModel, GameObject riderModel,
+            PedestrianActor pedestrian, bool police = false)
         {
             var root = new GameObject("Trafico_" + id + "_" + variant);
             try
             {
-                var model = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(City25Kit.TrafficCarPath(id)));
+                string path = police ? City25Paths.Vehicles + "/Car_Police.fbx" : City25Kit.TrafficCarPath(id);
+                var model = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
                 model.transform.SetParent(root.transform, false);
                 ValidateFrontDoors(model);
                 var bounds = City25Kit.Bounds(root);
@@ -64,7 +76,7 @@ namespace Alarma.City.Editor
                 float radius = wheels[0].GetComponentsInChildren<Renderer>(true).Where(t => t.name.StartsWith("Tire_", StringComparison.Ordinal)).Select(t => t.bounds.extents.y).DefaultIfEmpty(.34f).Max();
                 var driver = root.AddComponent<TrafficCar>(); driver.Configure(wheels, bounds.extents, radius);
                 var seated = Seat(root, driverModel, "Seat_Driver", true);
-                if (bounds.extents.x + Mathf.Abs(bounds.center.x) <= VehicleServiceBay.MaxHalfWidth
+                if (pedestrian != null && bounds.extents.x + Mathf.Abs(bounds.center.x) <= VehicleServiceBay.MaxHalfWidth
                     && bounds.extents.z + Mathf.Abs(bounds.center.z) <= VehicleServiceBay.MaxHalfLength)
                 {
                     var walk = UnityEngine.Object.Instantiate(pedestrian, root.transform);
@@ -81,7 +93,12 @@ namespace Alarma.City.Editor
                     driver.ConfigureServiceDriver(service);
                 }
                 var rider = Seat(root, riderModel, "Seat_Passenger", false);
-                root.AddComponent<CarAppearance>().Configure(AssetDatabase.LoadAssetAtPath<CarPalette>("Assets/Party/Data/CarPalette.asset"), true, City25Kit.PaintRenderers(root, id), rider);
+                if (police)
+                    root.AddComponent<PolicePatrolCrew>().Configure(City25Kit.Part(model, "Door_FR"),
+                        City25Kit.Part(model, "DoorAccess_FR"), seated, rider,
+                        City25Kit.Part(model, "LightBarRed").GetComponent<Renderer>(), City25Kit.Part(model, "LightBarBlue").GetComponent<Renderer>());
+                else
+                    root.AddComponent<CarAppearance>().Configure(AssetDatabase.LoadAssetAtPath<CarPalette>("Assets/Party/Data/CarPalette.asset"), true, City25Kit.PaintRenderers(root, id), rider);
                 var amber = City25Kit.WithMaterial(root.transform, "Alarma_Indicator");
                 // El auto mira a +Z: la izquierda es -X en su espacio local.
                 root.AddComponent<CarLights>().Configure(driver, City25Kit.WithMaterial(root.transform, "Alarma_TailLight"),
@@ -109,6 +126,7 @@ namespace Alarma.City.Editor
         private static GameObject Seat(GameObject car, GameObject model, string seatName, bool driving)
         {
             var person = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            City25Characters.ApplySkin(model.name, person);
             person.name = (driving ? "Conductor_" : "Acompanante_") + model.name;
             person.transform.SetParent(car.transform, false);
             person.GetComponentInChildren<Animator>().enabled = false; // pose fija: nada la sobrescribe

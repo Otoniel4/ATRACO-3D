@@ -8,11 +8,13 @@ namespace Alarma.AI.CityLife
         private CityTrafficController traffic;private int id;private bool registered;private Vector3 start,end,last;
         private Vector3 doorOffset;
         private CapsuleCollider capsule;
+        private float stepProgress;
         private readonly RaycastHit[] approachHits = new RaycastHit[12];
         private readonly Collider[] approachOverlaps = new Collider[12];
         public float Speed{get;private set;}
         public bool AtStepEnd => (transform.position - end - doorOffset).sqrMagnitude < .0001f;
         public bool HasDoorOffset => doorOffset.sqrMagnitude > .000001f;
+        internal Vector3 StepEnd => end + doorOffset;
         internal bool UsesTraffic(CityTrafficController controller) => registered && traffic == controller;
         public bool HasArrived=>registered && traffic.Arrived(id);
         public bool Place(int actorId,Vector3 position,CityTrafficController controller)
@@ -21,7 +23,7 @@ namespace Alarma.AI.CityLife
             capsule = GetComponent<CapsuleCollider>();
             registered=traffic!=null && traffic.Register(id,this,position);return registered;
         }
-        public void Snap(Vector3 point){transform.position=point;start=end=last=point;doorOffset=Vector3.zero;Speed=0;}
+        public void Snap(Vector3 point){transform.position=point;start=end=last=point;doorOffset=Vector3.zero;stepProgress=1f;Speed=0;}
         public void SetStep(Vector3 point)
         {
             // La reserva de la misma celda no devuelve los pies al centro mientras la mano empuja.
@@ -29,15 +31,23 @@ namespace Alarma.AI.CityLife
             start = transform.position;
             end = point;
             doorOffset = Vector3.zero;
+            stepProgress = 0f;
         }
-        public bool WouldOverlap(Vector3 point,float fraction)
+        internal bool WouldOverlap(Vector3 point,float fraction,float radius)
         {
             Vector3 next=Vector3.Lerp(start,end,Mathf.Clamp01(fraction))+doorOffset;if(Mathf.Abs(point.y-next.y)>1.8f)return false;point.y=next.y;
-            return (next-point).sqrMagnitude<.56f*.56f && (next-point).sqrMagnitude<(transform.position-point).sqrMagnitude;
+            float currentDistance = (transform.position-point).sqrMagnitude;
+            float nextDistance = (next-point).sqrMagnitude;
+            return nextDistance < radius * radius && nextDistance < currentDistance;
         }
-        public void Interpolate(float fraction,float deltaTime)
+        internal float NextProgress(float seconds, float deltaTime) => Mathf.Min(1f, stepProgress + deltaTime / seconds);
+
+        internal void AdvanceStep(float progress, float deltaTime, bool blocked)
         {
-            transform.position=Vector3.Lerp(start,end,Mathf.Clamp01(fraction))+doorOffset;Vector3 movement=transform.position-last;
+            if (!blocked) stepProgress = progress;
+            if (!AtStepEnd) transform.position = Vector3.Lerp(start, end, stepProgress) + doorOffset;
+            else if (stepProgress >= 1f) transform.position = StepEnd;
+            Vector3 movement=transform.position-last;
             movement.y = 0f;
             Speed=deltaTime>.00001f?movement.magnitude/deltaTime:0;last=transform.position;
             if(movement.sqrMagnitude>.000001f)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.LookRotation(movement),360f*deltaTime);

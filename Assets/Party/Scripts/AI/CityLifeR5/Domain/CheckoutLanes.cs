@@ -26,10 +26,12 @@ namespace Alarma.AI.CityLife
         public ShopQueue this[int lane] => lanes[lane];
 
         // La caja con menos gente que todavía tiene lugar en su fila; -1 si todas están llenas.
-        public int Choose()
+        public int Choose() => Choose(0, lanes.Length);
+
+        internal int Choose(int first, int end)
         {
             int best = -1;
-            for (int i = 0; i < lanes.Length; i++)
+            for (int i = first; i < end; i++)
                 if (lanes[i].Count < lanes[i].Capacity && (best < 0 || lanes[i].Count < lanes[best].Count)) best = i;
             return best;
         }

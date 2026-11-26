@@ -21,16 +21,21 @@ namespace Alarma.City.Editor
             var staff = City25Staff.Load(layouts.shops);
             var (menus, dishes) = City25Products.LoadRestaurantMenus();
             var restaurantInteriors = City25RestaurantMenu.Prepare();
+            var extensions = City25UpperShops.Load().ToDictionary(plan => plan.kind);
+            var merchandise = City25RetailStock.Load().ToDictionary(plan => plan.kind);
             int index = 0, employees = 0;
             foreach (var (data, instance) in world.Places)
             {
                 var layout = layouts.shops.FirstOrDefault(l => l.kind == data.place.kind);
                 var door = instance.GetComponent<ShopDoor>();
                 if (layout == null || door == null) continue;
-                if (layout.kind == "banco") OpenServiceGap(instance.transform);
                 if (layout.kind == "comida") restaurantInteriors.Install(instance.transform, data.place.name);
+                extensions.TryGetValue(layout.kind, out var upper);
+                if (upper != null) City25UpperShops.Install(instance.transform, upper);
+                merchandise.TryGetValue(layout.kind, out var stock);
+                if (stock != null) City25RetailStock.Install(instance.transform, stock);
                 var menu = menus.FirstOrDefault(item => item.name == data.place.name);
-                var activity = Activity(folder, data, instance.transform, layout, door, civilians, index, staff, menu, dishes);
+                var activity = Activity(folder, data, instance.transform, layout, door, civilians, index, staff, menu, dishes, upper, stock);
                 employees += staff.Place(instance.transform, activity.transform, layout, civilians, index++);
                 shops.Add(activity);
                 doors.Add(door);
@@ -40,22 +45,33 @@ namespace Alarma.City.Editor
         }
 
         private static ShopActivity Activity(string folder, CityObject data, Transform shop, ShopLayout layout, ShopDoor door,
-            PedestrianActor[] civilians, int index, City25Staff team, City25Products.RestaurantMenu menu, ShopProductDefinition[] dishes)
+            PedestrianActor[] civilians, int index, City25Staff team, City25Products.RestaurantMenu menu, ShopProductDefinition[] dishes,
+            City25UpperShops.LevelPlan upper, City25RetailStock.Plan stock)
         {
             string id = data.place.name;
             bool fitting = layout.fitting_rooms is { Length: > 0 };
             bool food = layout.kind == "comida";
             var root = new GameObject("Rutina de compra").transform; root.SetParent(shop, false);
             var graph = ScriptableObject.CreateInstance<TrafficGraph>();
-            graph.Cells = Cells(shop, layout);
+            graph.Cells = Cells(shop, layout, upper?.footprint.Bounds);
+            if (upper != null) City25UpperShops.Connect(shop, graph, upper);
+            if (food)
+            {
+                ConnectWaiter(shop, graph);
+                ConnectCleaner(shop, graph);
+            }
             AssetDatabase.CreateAsset(graph, folder + "/Data/Traffic_" + index + ".asset");
             var traffic = root.gameObject.AddComponent<CityTrafficController>(); traffic.Configure(graph, .42f); // un paso de 0,5 m cada 0,42 s: unos 1,2 m/s, paso normal
             var activity = root.gameObject.AddComponent<ShopActivity>(); activity.ConfigureTraffic(traffic);
             Transform[] Snap(string name, float[] p) => Points(p, 2).Select((v, i) => Marker(root, shop, $"{name}_{i}", v, graph)).ToArray();
             Transform Free(string name, float[] p, int stride) => Marker(root, shop, name, Points(p, stride)[0], null);
             var walk = Snap("Walk", layout.sidewalk); var entry = Snap("Entry", layout.entry); var exit = Snap("Exit", layout.exit);
-            var queue = Snap("Queue", layout.queue); var browse = Snap("Browse", layout.stations);
-            var products = Points(layout.products, 3).Select((v, i) => Marker(root, shop, "Product_" + i, v, null)).ToArray();
+            var queue = Snap("Queue", layout.queue);
+            var browse = Snap("Browse", food ? new[] { -3f, -3f, 0f, -3f, 2.5f, -3.5f } : layout.stations);
+            var destinations = food ? new[] { new Vector3(-3f, 2.95f, -6.45f), new Vector3(0f, 2.95f, -6.45f),
+                new Vector3(2.5f, 2.95f, -6.45f) } : Points(layout.products, 3);
+            if (stock != null) City25RetailStock.PositionGroundSlots(stock, destinations);
+            var products = destinations.Select((v, i) => Marker(root, shop, "Product_" + i, v, null)).ToArray();
             if (layout.kind == "supermercado")
                 for (int i = 0; i < products.Length; i++)
                 {
@@ -77,6 +93,14 @@ namespace Alarma.City.Editor
                     point.y = 1.344f; // La pieza manipulable está sobre el cristal, no dentro de la vitrina cerrada.
                     product.position = shop.TransformPoint(point);
                 }
+            if (upper != null)
+            {
+                browse = browse.Concat(upper.stations.Select((display, i) =>
+                    Marker(root, shop, "Galeria_" + i, display.stand, graph))).ToArray();
+                products = products.Concat(upper.stations.Select((display, i) =>
+                    Marker(root, shop, "Producto_Galeria_" + i, display.item, null))).ToArray();
+                activity.ConfigureUpperStations(upper.stations.Length);
+            }
             var tasks = ScriptableObject.CreateInstance<ShopTaskSettings>();
             tasks.ShopId = id; tasks.ProductName = layout.product_name; tasks.PriceCents = layout.price_cents; tasks.CustomerWalletCents = Math.Max(200000, layout.price_cents * 3); tasks.InitialStock = 500;
             tasks.IsWithdrawal = layout.kind == "banco";
@@ -109,6 +133,7 @@ namespace Alarma.City.Editor
             }
             AssetDatabase.CreateAsset(tasks, folder + "/Data/Shop_" + index + ".asset");
             activity.Configure(walk, entry, browse, queue, exit, products, Marker(root, shop, "Counter", Stand(tasks.Animation, true), graph), Free("Scan", layout.scan, 3), Free("Receipt", layout.receipt, 3), Free("Till", layout.till, 3), tasks);
+            if (stock != null) City25RetailStock.ConfigureSlots(stock, activity, upper?.stations.Length ?? 0);
             if (fitting) ConfigureFitting(activity, root, shop, layout, graph, team.ShirtSlots());
             if (!tasks.IsWithdrawal && !food) root.gameObject.AddComponent<ShopStockDisplay>();
             // Cajero de la caja principal: un civil del elenco detrás del mostrador mirando hacia el escáner.
@@ -117,6 +142,7 @@ namespace Alarma.City.Editor
             var cashier = Cashier(root, shop, civilians[variant], shop.TransformPoint(Stand(tasks.Animation, false)), shop.TransformPoint(tasks.Animation.CounterCenter));
             activity.ConfigureStaff(variant, door, Grip(cashier));
             team.DressCashier(cashier.gameObject, civilians[variant].name, layout);
+            if (tasks.IsWithdrawal) EquipBankTeller(shop, root, activity, cashier, 0, tasks.Animation.CounterCenter);
             // Cajas extra (supermercado, banco): una por cada puesto «cajero», con la caja principal trasladada hasta ese
             // puesto. Cada una tiene su fila, su mostrador y su cajero, y los clientes van a la que tiene menos gente.
             var extra = new List<CheckoutStation>();
@@ -148,14 +174,43 @@ namespace Alarma.City.Editor
                     Debug.LogWarning($"{shop.name}: la caja del puesto {k} no se habilitó ({problem.Message}).");
                     for (int c = root.childCount - 1; c >= before; c--) UnityEngine.Object.DestroyImmediate(root.GetChild(c).gameObject);
                     var idle = Cashier(root, shop, person, shop.TransformPoint(new Vector3(post.x, .1f, post.z)), shop.TransformPoint(Points(layout.scan, 3)[0] + offset));
+                    idle.name = "Apoyo de atención · " + person.name;
                     team.DressPost(idle.gameObject, person.name, post, food);
+                    City25Staff.AddWork(idle, activity);
                     continue;
                 }
                 var lanePerson = Cashier(root, shop, person, shop.TransformPoint(Stand(tasks.Animation, false) + offset), shop.TransformPoint(tasks.Animation.CounterCenter + offset));
                 station.cashierGrip = Grip(lanePerson);
                 team.DressPost(lanePerson.gameObject, person.name, post, food);
+                if (tasks.IsWithdrawal) EquipBankTeller(shop, root, activity, lanePerson, lane, tasks.Animation.CounterCenter + offset);
                 extra.Add(station);
                 extraCashiers.Add(lanePerson);
+            }
+            if (upper != null && upper.checkouts.Length > 0)
+            {
+                activity.ConfigureUpperCheckouts(extra.Count + 1);
+                Vector3 scanPoint = Points(layout.scan, 3)[0];
+                foreach (var upstairs in upper.checkouts)
+                {
+                    int lane = extra.Count + 1;
+                    Vector3 offset = upstairs.surface - tasks.Animation.CounterCenter;
+                    var prefab = civilians[(variant + lane * 3) % civilians.Length];
+                    var clerk = Cashier(root, shop, prefab, shop.TransformPoint(Stand(tasks.Animation, false) + offset),
+                        shop.TransformPoint(upstairs.surface));
+                    clerk.name = "Cajero planta alta";
+                    team.DressCashier(clerk.gameObject, prefab.name, layout);
+                    City25Office.Install(clerk.gameObject, root,
+                        shop.TransformPoint(upstairs.surface + new Vector3(.05f, .001f, -.335f)), activity, lane);
+                    var stops = upstairs.queue.Select((p, i) => Marker(root, shop, $"Queue{lane}_{i}", p, graph)).ToArray();
+                    extra.Add(new CheckoutStation
+                    {
+                        queue = stops, counter = stops[0], cashierGrip = Grip(clerk),
+                        scan = Marker(root, shop, $"Scan{lane}", scanPoint + offset, null),
+                        receipt = Marker(root, shop, $"Receipt{lane}", Points(layout.receipt, 3)[0] + offset, null),
+                        till = Marker(root, shop, $"Till{lane}", Points(layout.till, 3)[0] + offset, null),
+                    });
+                    extraCashiers.Add(clerk);
+                }
             }
             activity.ConfigureCheckouts(extra.ToArray());
             for (int lane = 0; lane < activity.CheckoutCount; lane++)
@@ -176,10 +231,32 @@ namespace Alarma.City.Editor
 
             // Cada cajero se mueve solo mientras atiende a un cliente de su caja; sin cliente espera quieto.
             cashier.gameObject.AddComponent<CashierPresentation>().Configure(activity, 0);
+            City25Staff.AddWork(cashier, activity);
             for (int lane = 0; lane < extraCashiers.Count; lane++)
+            {
                 extraCashiers[lane].gameObject.AddComponent<CashierPresentation>().Configure(activity, lane + 1);
+                City25Staff.AddWork(extraCashiers[lane], activity);
+            }
+            if (upper != null)
+                foreach (var desk in upper.work)
+                {
+                    var prefab = civilians[(variant + 7) % civilians.Length];
+                    Vector3 feet = desk - Vector3.up * 1.035f - Vector3.forward * .69f;
+                    var clerk = Cashier(root, shop, prefab, shop.TransformPoint(feet), shop.TransformPoint(desk));
+                    clerk.name = "Empleado de tesorería";
+                    team.DressCashier(clerk.gameObject, prefab.name, layout);
+                    City25Office.Install(clerk.gameObject, root,
+                        shop.TransformPoint(desk + new Vector3(.15f, .001f, -.245f)));
+                }
             if (food) ConfigureDining(activity, root, shop, graph);
             return activity;
+        }
+
+        private static void EquipBankTeller(Transform shop, Transform root, ShopActivity activity, PedestrianActor teller,
+            int lane, Vector3 counter)
+        {
+            var surface = new Vector3(counter.x + .05f, 1.101f, counter.z - .345f);
+            City25Office.Install(teller.gameObject, root, shop.TransformPoint(surface), activity, lane);
         }
 
         private static void ConfigureRestaurantRegister(Transform shop, Transform contact, Vector3 offset)
@@ -202,7 +279,9 @@ namespace Alarma.City.Editor
         {
             var seats = new List<ShopDiningSeat>();
             var usedApproaches = new HashSet<Vector3>();
-            void Add(int table, Vector3 approach, Vector3 cushion, Vector3 meal, Vector3 facing)
+            var cleaningApproaches = new Dictionary<Vector3, Transform>();
+            void Add(int table, Vector3 approach, Vector3 cushion, Vector3 meal, Vector3 facing,
+                Vector3 cleaningAccess, Vector3 cleaningStand, bool served = false)
             {
                 string name = $"Mesa_{table}_Plaza_{seats.Count + 1}";
                 var stand = Marker(root, shop, name + "_Acceso", approach, graph);
@@ -212,7 +291,16 @@ namespace Alarma.City.Editor
                 seat.rotation = Quaternion.LookRotation(shop.TransformDirection(facing));
                 var plate = Marker(root, shop, name + "_Pedido", meal, null);
                 plate.rotation = seat.rotation;
-                seats.Add(new ShopDiningSeat(stand, seat, plate, table));
+                var service = served ? Marker(root, shop, name + "_Entrega", new Vector3(meal.x - .16f, .1f, .51f), graph) : null;
+                Transform access;
+                if (served) access = service;
+                else if (!cleaningApproaches.TryGetValue(cleaningAccess, out access))
+                {
+                    access = ConnectCleaningAccess(root, shop, graph, cleaningAccess, name + "_Limpieza");
+                    cleaningApproaches.Add(cleaningAccess, access);
+                }
+                var work = Marker(root, shop, name + "_DePie", cleaningStand, null);
+                seats.Add(new ShopDiningSeat(stand, seat, plate, table, service, access, work));
             }
 
             void Booth(int table, float z)
@@ -220,15 +308,23 @@ namespace Alarma.City.Editor
                 foreach (int side in new[] { -1, 1 })
                     Add(table, new Vector3(7.25f, .1f, z + side * .75f),
                         new Vector3(8.18f, .46f, z + side * .75f),
-                        new Vector3(8.24f, .77f, z + side * .17f), Vector3.back * side);
+                        new Vector3(8.03f, .77f, z + side * .17f), Vector3.back * side,
+                        new Vector3(7.40f, .10f, z), new Vector3(7.68f, .10f, z));
             }
 
             void Communal(int table, int stool, int side)
             {
                 float z = 4.9f - stool * .75f;
+                float mealX = -3.6f + .30f * side;
+                float endX = side == 1 ? -3.5f : -4f;
                 Add(table, new Vector3(-3.6f + 1.5f * side, .1f, z),
                     new Vector3(-3.6f + .80f * side, .65f, z),
-                    new Vector3(-3.6f + .30f * side, .935f, z), Vector3.left * side);
+                    new Vector3(mealX, 1.049f, stool == 5 ? .90f : z), Vector3.left * side,
+                    stool == 5 ? new Vector3(endX, .10f, .51f)
+                        : new Vector3(-3.6f + 1.22f * side, .10f, z + .375f),
+                    stool == 5 ? new Vector3(endX, .10f, .65f)
+                        : new Vector3(-3.6f + .76f * side, .10f, z + .375f),
+                    served: stool == 5);
             }
 
             Booth(1, 6.6f);
@@ -240,6 +336,7 @@ namespace Alarma.City.Editor
             Communal(3, 3, -1);
             Communal(3, 3, 1);
             Communal(3, 5, 1);
+            Communal(3, 5, -1);
             Booth(4, 3.6f);
             Booth(5, .6f);
 
@@ -253,6 +350,66 @@ namespace Alarma.City.Editor
                 counterExits[lane] = Marker(root, shop, $"Salida_Caja_{lane + 1}", stand, graph);
             }
             activity.ConfigureDining(seats.ToArray(), counterExits);
+            EditorUtility.SetDirty(graph);
+            AssetDatabase.SaveAssetIfDirty(graph);
+        }
+
+        private static Transform ConnectCleaningAccess(Transform root, Transform shop, TrafficGraph graph, Vector3 local, string name)
+        {
+            Vector3 world = shop.TransformPoint(local);
+            int approach = graph.Nearest(world, .81f);
+            if (approach < 0) throw new InvalidOperationException($"{shop.name}: falta el paso hacia {name}.");
+            if ((graph.Cells[approach].Position - world).sqrMagnitude > .025f * .025f)
+            {
+                graph.Cells[approach].Links = graph.Cells[approach].Links.Append(graph.Count).ToArray();
+                graph.Cells = graph.Cells.Append(new TrafficCell { Position = world, Links = new[] { approach } }).ToArray();
+            }
+            return Marker(root, shop, name, local, graph);
+        }
+
+        private static void ConnectWaiter(Transform shop, TrafficGraph graph)
+        {
+            int aisle = graph.Nearest(shop.TransformPoint(new Vector3(-6.5f, .10f, -6f)), .12f);
+            if (aisle < 0) throw new InvalidOperationException($"{shop.name}: falta el pasillo al lado de Retiro.");
+            int corner = graph.Cells.Length;
+            graph.Cells[aisle].Links = graph.Cells[aisle].Links.Append(corner).ToArray();
+            graph.Cells = graph.Cells.Concat(new[]
+            {
+                new TrafficCell { Position = shop.TransformPoint(new Vector3(-6.29f, .10f, -6.51f)), Links = new[] { aisle, corner + 1 } },
+                new TrafficCell { Position = shop.TransformPoint(City25RestaurantWork.DispatchPosition), Links = new[] { corner } }
+            }).ToArray();
+            foreach (float x in new[] { -4f, -3.5f })
+            {
+                int end = graph.Nearest(shop.TransformPoint(new Vector3(x, .10f, 0f)), .12f);
+                if (end < 0) throw new InvalidOperationException($"{shop.name}: falta el acceso del encargado a la mesa.");
+                graph.Cells[end].Links = graph.Cells[end].Links.Append(graph.Count).ToArray();
+                graph.Cells = graph.Cells.Append(new TrafficCell
+                {
+                    Position = shop.TransformPoint(new Vector3(x, .10f, .51f)), Links = new[] { end }
+                }).ToArray();
+            }
+        }
+
+        private static void ConnectCleaner(Transform shop, TrafficGraph graph)
+        {
+            int aisle = graph.Nearest(shop.TransformPoint(new Vector3(-7.5f, .10f, -6f)), .12f);
+            if (aisle < 0) throw new InvalidOperationException($"{shop.name}: falta el pasillo de acceso a Lavado.");
+            Vector3[] route =
+            {
+                new(-7.50f, .10f, -6.45f), new(-7.55f, .10f, -6.91f), new(-7.55f, .10f, -7.37f),
+                new(-7.55f, .10f, -7.82f), new(-7.93f, .10f, -7.82f), City25RestaurantWork.CleanerPosition
+            };
+            int first = graph.Count;
+            graph.Cells[aisle].Links = graph.Cells[aisle].Links.Append(first).ToArray();
+            graph.Cells = graph.Cells.Concat(route.Select((point, i) =>
+            {
+                int previous = i == 0 ? aisle : first + i - 1;
+                return new TrafficCell
+                {
+                    Position = shop.TransformPoint(point),
+                    Links = i + 1 == route.Length ? new[] { previous } : new[] { previous, first + i + 1 }
+                };
+            })).ToArray();
         }
 
         private static int CivilianIndex(PedestrianActor[] civilians, string model, int fallback)
@@ -304,7 +461,7 @@ namespace Alarma.City.Editor
             if (facing.sqrMagnitude < .001f) facing = product.forward;
             Vector3 along = Vector3.Cross(Vector3.up, facing);
             Quaternion rotation = Quaternion.LookRotation(facing);
-            var selected = tasks.Products.Where(item => item.Id == "Anillo" || item.Id == "Collar").ToArray();
+            var selected = tasks.Products.Where(item => item.Id is "PendientesLuna" or "BrocheAurora").ToArray();
             for (int i = 0; i < selected.Length; i++)
             {
                 var display = new GameObject("Vitrina de muestra " + selected[i].Id).transform;
@@ -396,39 +553,16 @@ namespace Alarma.City.Editor
             return stand;
         }
 
-        // La ventanilla necesita espacio para el antebrazo; la bandeja atraviesa ese hueco.
-        private static void OpenServiceGap(Transform shop)
-        {
-            foreach (var renderer in shop.GetComponentsInChildren<MeshRenderer>())
-            {
-                bool glass = renderer.name.StartsWith("TellerGlass", StringComparison.Ordinal);
-                bool tray = renderer.name.StartsWith("TellerSlot", StringComparison.Ordinal);
-                if (!glass && !tray) continue;
-                var bounds = renderer.bounds;
-                var pivot = new GameObject("Paso_Ventanilla_" + renderer.name).transform;
-                pivot.SetParent(shop, false);
-                pivot.position = glass ? new Vector3(bounds.center.x, bounds.max.y, bounds.center.z) : bounds.center;
-                renderer.transform.SetParent(pivot, true);
-                if (glass)
-                    pivot.localScale = new Vector3(1f, (bounds.max.y - shop.TransformPoint(Vector3.up * 1.38f).y) / bounds.size.y, 1f);
-                else
-                {
-                    pivot.localScale = new Vector3(1f, 1f, .65f / .3f);
-                    pivot.position -= shop.forward * .27f;
-                }
-            }
-            Physics.SyncTransforms();
-        }
-
         private static Transform Grip(PedestrianActor person)
             => person.GetComponentsInChildren<Transform>(true).First(t => t.name.StartsWith("Grip_R6_", StringComparison.Ordinal));
 
         // Cuadrícula caminable: interior sin obstáculos, el paso de la puerta y una franja de acera enfrente.
-        private static TrafficCell[] Cells(Transform shop, ShopLayout layout)
+        private static TrafficCell[] Cells(Transform shop, ShopLayout layout, float[] stairFootprint = null)
         {
             var points = new HashSet<Vector2Int>();
             float[] w = layout.walkable;
             var blocks = Enumerable.Range(0, layout.obstacles.Length / 4).Select(i => layout.obstacles.Skip(i * 4).Take(4).ToArray()).ToArray();
+            if (stairFootprint != null) blocks = blocks.Append(stairFootprint).ToArray();
             void Area(float x0, float z0, float x1, float z1, bool interior)
             {
                 for (float x = x0; x <= x1 + .01f; x += Step)
@@ -489,9 +623,12 @@ namespace Alarma.City.Editor
 
         private static IEnumerable<Vector3> ExtraQueue(ShopLayout layout, Vector2 offset)
         {
-            // La ventanilla en x = -1,8 recibe la fila a la izquierda de la mesa y gira hacia el mostrador al final.
-            if (layout.kind == "banco" && Mathf.Abs(layout.cashier[0] + offset.x + 1.8f) < .01f)
-                return new[] { -4.5f, -3.5f, -2.5f, -1.5f }.Select(z => new Vector3(-4.5f, .1f, z));
+            if (layout.kind == "banco" && offset.x < 0f)
+            {
+                // Dos filas separadas en los pasillos que quedan libres entre los muebles del banco.
+                float aisle = layout.cashier[0] + offset.x < -3.6f ? -5f : -1.5f;
+                return Points(layout.queue, 2).Select(v => new Vector3(aisle, v.y, v.z + offset.y));
+            }
             return Points(layout.queue, 2).Select(v => v + new Vector3(offset.x, 0f, offset.y));
         }
 

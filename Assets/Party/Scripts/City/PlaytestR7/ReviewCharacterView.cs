@@ -25,7 +25,7 @@ namespace Alarma.City.Playtest
         public Transform LeftUpperArm{get;private set;}
         public Transform LeftLowerArm{get;private set;}
         public Transform LeftPalm{get;private set;}
-        public bool HandsBusy => motor != null && motor.DoorInteractionActive;
+        public bool HandsBusy => motor != null && motor.DoorHandBusy;
         public event Action RigChanged;
         public int Role{get;private set;}
         public void Configure(ReviewInput controls,ReviewPlayerMotor movement,GameObject[] variants){input=controls;motor=movement;models=variants;}

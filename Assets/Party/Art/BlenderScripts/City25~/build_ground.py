@@ -4,8 +4,9 @@ río con muros y barandas, puentes, plaza con fuente, parque con senderos y esta
 Lee city_plan.json y city_objects.json. Exporta un FBX por sector de 250 m con el origen en el centro del sector
 (Art/City/Ground25/Ground_<i>_<j>.fbx) y ground_materials.json con los colores (sRGB) para Unity.
 Con --preview coloca además el kit sobre el suelo y renderiza vistas de revisión en renders/ciudad_*.png.
-Uso: blender -b --factory-startup -P build_ground.py [-- --preview]
+Uso: blender -b --factory-startup -P build_ground.py [-- --size 1500 --preview]
 """
+import argparse
 import json
 import math
 import sys
@@ -19,15 +20,7 @@ sys.path.insert(0, str(HERE))
 from kit_fbx import export  # noqa: E402
 
 KIT = HERE.parent.parent / 'City' / 'Kit25'
-OUT = HERE.parent.parent / 'City' / 'Ground25'
-PLAN = json.loads((HERE / 'city_plan.json').read_text(encoding='utf-8'))
-OBJECTS = json.loads((HERE / 'city_objects.json').read_text(encoding='utf-8'))['objects']
-HALF = PLAN['size_m'] / 2
 SECTOR = 250.0
-COUNT = int(round(2 * HALF / SECTOR))
-KINDS = PLAN['kinds']
-RIVER = PLAN['river']
-WATER = RIVER['width'] / 2
 
 # Alturas de cada capa: separadas lo justo para que no parpadeen a distancia.
 Z = dict(ground=0.0, corner=0.025, asphalt=0.045, marking=0.075, slab=0.08, lot=0.11, sidewalk=0.14, water=-0.9, bed=-1.6)
@@ -467,11 +460,15 @@ def lots(sink):
 def materials():
     out = {}
     for key, (r, g, b) in COLORS.items():
+        existing = bpy.data.materials.get(material_name(key))
+        if existing is not None:
+            out[key] = existing
+            continue
         m = bpy.data.materials.new(material_name(key))
         linear = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in (r, g, b)]
         m.diffuse_color = (*linear, 1)
         m.use_nodes = True
-        bsdf = m.node_tree.nodes.get('Principled BSDF')
+        bsdf = next(node for node in m.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
         bsdf.inputs['Base Color'].default_value = (*linear, 1)
         bsdf.inputs['Roughness'].default_value = .9
         out[key] = m
@@ -505,9 +502,10 @@ def save(objects):
         location = obj.location.copy()
         obj.location = (0, 0, 0)  # el FBX lleva la malla relativa al centro del sector
         bpy.context.view_layer.update()
-        export([obj], OUT / f'{obj.name}.fbx')
+        sector_id = f'Ground_{i}_{j}'
+        export([obj], OUT / f'{sector_id}.fbx')
         obj.location = location
-        report.append(dict(id=obj.name, sector=[i, j], center=[location.x, location.y], faces=len(obj.data.polygons)))
+        report.append(dict(id=sector_id, sector=[i, j], center=[location.x, location.y], faces=len(obj.data.polygons)))
     manifest = dict(materials=[dict(name=material_name(k), r=c[0], g=c[1], b=c[2], a=1, metallic=0, roughness=.9) for k, c in COLORS.items()])
     (OUT / 'ground_materials.json').write_text(json.dumps(manifest, indent=1), encoding='utf-8')
     (OUT / 'ground.json').write_text(json.dumps(dict(sector_m=SECTOR, count=COUNT, half=HALF, heights=Z, sectors=report), indent=1), encoding='utf-8')
@@ -546,7 +544,8 @@ def place_kit():
     return placed
 
 
-def render_views():
+def render_views(output):
+    output.mkdir(parents=True, exist_ok=True)
     scene = bpy.context.scene
     for engine in ('BLENDER_EEVEE', 'BLENDER_EEVEE_NEXT', 'BLENDER_WORKBENCH'):
         try:
@@ -585,25 +584,50 @@ def render_views():
         cam.rotation_euler = (Vector(target) - Vector(eye)).to_track_quat('-Z', 'Y').to_euler()
         cam.data.lens_unit = 'FOV'
         cam.data.angle = math.radians(lens)
-        scene.render.filepath = str(HERE / 'renders' / f'ciudad_{name}.png')
+        scene.render.filepath = str(output / f'ciudad_{name}.png')
         bpy.ops.render.render(write_still=True)
 
+def main(size=2000, *, output=None, preview=False):
+    global OUT, PLAN, OBJECTS, HALF, COUNT, KINDS, RIVER, WATER
+    plan_folder = HERE / {1000: 'Compact10', 1500: 'Compact15', 2000: ''}[size]
+    OUT = output or HERE.parent.parent / 'City' / {1000: 'Ground10', 1500: 'Ground15', 2000: 'Ground25'}[size]
+    PLAN = json.loads((plan_folder / 'city_plan.json').read_text(encoding='utf-8'))
+    OBJECTS = json.loads((plan_folder / 'city_objects.json').read_text(encoding='utf-8'))['objects']
+    HALF = PLAN['size_m'] / 2
+    COUNT = int(round(2 * HALF / SECTOR))
+    KINDS, RIVER = PLAN['kinds'], PLAN['river']
+    WATER = RIVER['width'] / 2
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
-sink = Sink()
-build_land(sink)
-surfaces(sink)
-build_roads(sink)
-corners(sink)
-crosswalks(sink)
-railings(sink)
-bridges(sink)
-plaza(sink)
-park(sink)
-lots(sink)
-objects = build_objects(sink, materials())
-report = save(objects)
-print('SUELO', len(report), 'sectores', sum(r['faces'] for r in report), 'caras')
-if '--preview' in sys.argv:
-    print('KIT', place_kit(), 'objetos')
-    render_views()
+    window = bpy.context.window
+    previous = window.scene
+    scene = bpy.data.scenes.new(f'Villa Alarma | Suelo de {size} m')
+    window.scene = scene
+    try:
+        sink = Sink()
+        build_land(sink)
+        surfaces(sink)
+        build_roads(sink)
+        corners(sink)
+        crosswalks(sink)
+        railings(sink)
+        bridges(sink)
+        plaza(sink)
+        park(sink)
+        lots(sink)
+        objects = build_objects(sink, materials())
+        report = save(objects)
+        print('SUELO', len(report), 'sectores', sum(r['faces'] for r in report), 'caras')
+        if preview:
+            print('KIT', place_kit(), 'objetos')
+            render_views(plan_folder / 'renders')
+    finally:
+        window.scene = previous
+    return scene
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--size', type=int, choices=(1000, 1500, 2000), default=2000)
+    parser.add_argument('--preview', action='store_true')
+    options = parser.parse_args(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [])
+    main(options.size, preview=options.preview)

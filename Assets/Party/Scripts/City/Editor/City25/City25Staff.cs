@@ -18,6 +18,7 @@ namespace Alarma.City.Editor
         private readonly Dictionary<string, UniformModel> slots;
         private readonly Dictionary<string, Material> uniforms;
         private readonly Dictionary<string, float[]> kitchenGrips;
+        private readonly Dictionary<string, City25RestaurantWork.MotionTrack> kitchenMotion;
 
         private City25Staff(Dictionary<string, UniformModel> wardrobe, Dictionary<string, Material> materials,
             Dictionary<string, float[]> grips)
@@ -25,6 +26,7 @@ namespace Alarma.City.Editor
             slots = wardrobe;
             uniforms = materials;
             kitchenGrips = grips;
+            kitchenMotion = City25RestaurantWork.LoadMotion();
         }
 
         public static City25Staff Load(IEnumerable<ShopLayout> layouts)
@@ -43,6 +45,8 @@ namespace Alarma.City.Editor
         public int Place(Transform shop, Transform root, ShopLayout layout, PedestrianActor[] civilians, int index)
         {
             int placed = 0;
+            var activity = root.GetComponent<ShopActivity>();
+            Physics.SyncTransforms();
             for (int k = 0; k < layout.staff.Length; k++)
             {
                 var post = layout.staff[k];
@@ -62,52 +66,23 @@ namespace Alarma.City.Editor
                 Dress(person.gameObject, prefab.name, post);
                 if (layout.kind == "comida")
                 {
+                    var work = City25RestaurantWork.Place(shop, root, person, post.role, kitchenGrips, kitchenMotion);
                     City25RestaurantWork.Dress(person.gameObject, post.role);
-                    var work = City25RestaurantWork.Place(shop, root, person, post.role, kitchenGrips);
-                    root.GetComponent<ShopActivity>().ConfigureFoodPost(post.role, work);
+                    activity.ConfigureFoodPost(post.role, work);
                 }
-                else AddWork(person.gameObject, post.role, shop.TransformPoint(new Vector3(post.x, .1f, post.z)), facing, post.pose == "seat");
+                else City25RetailWork.Install(shop, root, activity, person, post.role);
                 placed++;
             }
             return placed;
         }
 
-        // Cómo trabaja cada rol entre clientes: puntos de la mano respecto de sus pies (lado, altura, frente),
-        // duración del gesto, pausa mínima y máxima y si usa el gesto de manipular del Animator.
-        private sealed class WorkProfile
+        public static StaffWork AddWork(PedestrianActor person, ShopActivity shop, Transform focus = null, float radius = 3.2f)
         {
-            public Vector3[] Points; public float Reach, RestMin, RestMax; public bool Gesture;
-        }
-        private static readonly WorkProfile Typing = new WorkProfile { Points = new[] { new Vector3(-.12f, 1.02f, .45f), new Vector3(.12f, 1.02f, .45f) }, Reach = 1.4f, RestMin = .5f, RestMax = 2.5f };
-        private static readonly WorkProfile Cooking = new WorkProfile { Points = new[] { new Vector3(-.35f, .97f, .55f), new Vector3(.05f, .97f, .6f), new Vector3(.35f, 1.1f, .5f) }, Reach = 1.6f, RestMin = .8f, RestMax = 2.5f, Gesture = true };
-        private static readonly WorkProfile Restocking = new WorkProfile { Points = new[] { new Vector3(-.2f, 1.35f, .55f), new Vector3(.2f, .8f, .55f), new Vector3(0f, 1.6f, .5f) }, Reach = 1.4f, RestMin = .5f, RestMax = 1.8f, Gesture = true };
-        private static readonly WorkProfile Attending = new WorkProfile { Points = new[] { new Vector3(.05f, 1.05f, .45f) }, Reach = 1.2f, RestMin = 4f, RestMax = 9f, Gesture = true };
-        private static readonly Dictionary<string, WorkProfile> Profiles = new Dictionary<string, WorkProfile>
-        {
-            ["caja"] = Typing, ["cajero"] = Typing, ["recepcion"] = Typing, ["asesor"] = Typing, ["gerente"] = Typing,
-            ["cocinero"] = Cooking, ["cocinera"] = Cooking, ["carnicero"] = Cooking, ["panadera"] = Cooking,
-            ["reponedor"] = Restocking,
-            ["vendedor"] = Attending, ["vendedora"] = Attending, ["asesora"] = Attending, ["probadores"] = Attending, ["mesero"] = Attending,
-        };
-
-        // Agrega el brazo con alcance y la rutina de trabajo del rol. Sentado, las manos quedan a la altura del escritorio.
-        public static StaffWork AddWork(GameObject person, string role, Vector3 feet, Quaternion facing, bool seated)
-        {
-            if (!Profiles.TryGetValue(role, out var profile)) throw new InvalidOperationException("Rol de empleado sin rutina de trabajo: " + role);
-            var grip = person.GetComponentsInChildren<Transform>(true).First(t => t.name.StartsWith("Grip_R6_", StringComparison.Ordinal));
-            var reach = person.GetComponent<PedestrianReach>() ?? person.AddComponent<PedestrianReach>();
-            reach.Configure(grip);
-            var points = new Transform[profile.Points.Length];
-            for (int i = 0; i < points.Length; i++)
-            {
-                Vector3 local = profile.Points[i];
-                if (seated) local.y -= .24f;
-                points[i] = new GameObject("Trabajo_" + i).transform;
-                points[i].SetParent(person.transform, false);
-                points[i].position = feet + facing * local;
-            }
-            var work = person.AddComponent<StaffWork>();
-            work.Configure(points, reach, person.GetComponentInChildren<Animator>(), profile.Gesture && !seated, profile.Reach, profile.RestMin, profile.RestMax);
+            var animator = person.GetComponentInChildren<Animator>();
+            var head = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.Head)
+                : person.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Head");
+            var work = person.gameObject.AddComponent<StaffWork>();
+            work.Configure(shop, head, focus, radius);
             return work;
         }
 

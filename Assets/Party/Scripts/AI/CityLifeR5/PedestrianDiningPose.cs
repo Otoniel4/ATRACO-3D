@@ -6,11 +6,13 @@ namespace Alarma.AI.CityLife
     [DefaultExecutionOrder(80)]
     internal sealed class PedestrianDiningPose : MonoBehaviour
     {
-        private Transform visual, hips, head;
+        private Transform visual, hips, head, spine;
+        private PedestrianReach reach;
         private Leg left, right;
         private ShopDiningSeat seat;
-        private float weight;
+        private float weight, crouch;
         private Vector3 originalVisual;
+        private Quaternion originalSpine;
         private bool posed;
         private CapsuleCollider capsule;
         private Vector3 capsuleCenter;
@@ -28,6 +30,14 @@ namespace Alarma.AI.CityLife
             }
         }
 
+        internal void Crouch(float amount)
+        {
+            crouch = amount;
+            if (amount > 0f || weight > 0f) return;
+            Restore();
+            RestoreCapsule();
+        }
+
         internal Vector3 Mouth(Transform cushion)
         {
             Vector3 headPoint = head != null ? head.position : cushion.position + cushion.up * .80f;
@@ -38,10 +48,12 @@ namespace Alarma.AI.CityLife
         {
             var bones = GetComponentsInChildren<Transform>(true);
             capsule = GetComponent<CapsuleCollider>();
+            reach = GetComponent<PedestrianReach>();
             Transform Bone(HumanBodyBones human, string name)
                 => RigBones.Find(transform, human) ?? bones.FirstOrDefault(bone => bone.name == name);
             hips = Bone(HumanBodyBones.Hips, "Hips");
             head = Bone(HumanBodyBones.Head, "Head");
+            spine = Bone(HumanBodyBones.Spine, "Abdomen");
             left = new Leg(Bone(HumanBodyBones.LeftUpperLeg, "UpperLeg.L"), Bone(HumanBodyBones.LeftLowerLeg, "LowerLeg.L"),
                 Bone(HumanBodyBones.LeftFoot, "Foot.L"));
             right = new Leg(Bone(HumanBodyBones.RightUpperLeg, "UpperLeg.R"), Bone(HumanBodyBones.RightLowerLeg, "LowerLeg.R"),
@@ -56,11 +68,22 @@ namespace Alarma.AI.CityLife
 
         private void LateUpdate()
         {
-            if (seat == null || weight <= 0f || visual == null || !left.Available || !right.Available) return;
+            if (visual == null || !left.Available || !right.Available || (crouch <= 0f && (seat == null || weight <= 0f))) return;
             posed = true;
             originalVisual = visual.localPosition;
+            if (spine != null) originalSpine = spine.localRotation;
             left.Capture();
             right.Capture();
+
+            if (crouch > 0f)
+            {
+                float bend = CounterChoreography.Blend(crouch);
+                visual.position -= (Vector3.up * .24f + transform.forward * .045f) * bend;
+                MoveCapsule(transform.position, bend * .65f);
+                left.Plant(transform.forward - transform.right * .16f);
+                right.Plant(transform.forward + transform.right * .16f);
+                return;
+            }
 
             Transform cushion = seat.Seat;
             Vector3 seatedHip = cushion.position + cushion.up * .10f;
@@ -68,6 +91,10 @@ namespace Alarma.AI.CityLife
             float across = CounterChoreography.Blend(Mathf.InverseLerp(0f, .76f, weight));
             float down = CounterChoreography.Blend(Mathf.InverseLerp(.34f, 1f, weight));
             visual.position += new Vector3(offset.x * across, offset.y * down, offset.z * across);
+            if (spine != null)
+            {
+                spine.rotation = Quaternion.AngleAxis(10f * Mathf.Sin(weight * Mathf.PI), cushion.right) * spine.rotation;
+            }
             MoveCapsule(hips.position, down);
             left.Sit(cushion, hips.position, seat.Approach.position.y, weight);
             right.Sit(cushion, hips.position, seat.Approach.position.y, weight);
@@ -76,7 +103,10 @@ namespace Alarma.AI.CityLife
         private void Restore()
         {
             if (!posed) return;
+            // Deshacer primero la pose de las manos. Su copia del torso ya incluye la pose de asiento.
+            reach?.RestorePose();
             visual.localPosition = originalVisual;
+            if (spine != null) spine.localRotation = originalSpine;
             left.Restore();
             right.Restore();
             posed = false;
@@ -107,6 +137,7 @@ namespace Alarma.AI.CityLife
 
         private void OnDisable()
         {
+            crouch = 0f;
             Restore();
             Blend(null, 0f);
         }
@@ -145,6 +176,13 @@ namespace Alarma.AI.CityLife
                 float step = side < 0f ? Mathf.InverseLerp(.04f, .65f, blend) : Mathf.InverseLerp(.30f, .98f, blend);
                 Vector3 target = Vector3.Lerp(ankle, underKnee, CounterChoreography.Blend(step));
                 target.y += Mathf.Sin(step * Mathf.PI) * .085f;
+                Bend(target, seat.forward);
+            }
+
+            internal void Plant(Vector3 kneeDirection) => Bend(ankle, kneeDirection);
+
+            private void Bend(Vector3 target, Vector3 kneeDirection)
+            {
                 float upper = Vector3.Distance(thigh.position, shin.position);
                 float lower = Vector3.Distance(shin.position, foot.position);
                 Vector3 shinDirection = shin.InverseTransformDirection(foot.position - shin.position);
@@ -153,7 +191,7 @@ namespace Alarma.AI.CityLife
                 Vector3 axis = delta.normalized;
                 float projection = (upper * upper - lower * lower + length * length) / (2f * length);
                 float bend = Mathf.Sqrt(Mathf.Max(0f, upper * upper - projection * projection));
-                Vector3 knee = thigh.position + axis * projection + Vector3.ProjectOnPlane(seat.forward, axis).normalized * bend;
+                Vector3 knee = thigh.position + axis * projection + Vector3.ProjectOnPlane(kneeDirection, axis).normalized * bend;
                 thigh.rotation = Quaternion.FromToRotation(shin.position - thigh.position, knee - thigh.position) * thigh.rotation;
                 Vector3 end = thigh.position + axis * length;
                 // Algunos tobillos del FBX cuelgan de Root. Cada articulación conserva su destino de forma explícita.

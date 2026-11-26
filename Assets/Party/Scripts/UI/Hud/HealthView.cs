@@ -9,7 +9,7 @@ namespace Alarma.UI.Hud
     // a PlayerHealth: no decide nada.
     public sealed class HealthView : MonoBehaviour
     {
-        private const float Width = 300f;
+        private const float Width = MapUi.RadarWidth - 4f;
         [SerializeField] private PlayerHealth health;
         private RectTransform fill;
         private Image fillImage;
@@ -20,11 +20,13 @@ namespace Alarma.UI.Hud
         private void Awake()
         {
             var canvas = MapUi.Canvas("Vida", transform, 34);
-            var back = MapUi.Panel("Fondo", canvas.transform, new Color(0f, 0f, 0f, .55f));
-            MapUi.Place(back.rectTransform, Vector2.zero, Vector2.zero, new Vector2(40, 40), new Vector2(40 + Width + 8, 72));
-            fillImage = MapUi.Panel("Vida", back.transform, new Color(.3f, .85f, .4f));
+            var back = MapUi.Panel("Fondo", canvas.transform, MapUi.Ink);
+            var origin = new Vector2(MapUi.RadarMargin, MapUi.RadarMargin);
+            MapUi.Place(back.rectTransform, Vector2.zero, Vector2.zero, origin,
+                origin + new Vector2(MapUi.RadarWidth, 9));
+            fillImage = MapUi.Panel("Vida", back.transform, new Color32(115, 209, 145, 255));
             fill = fillImage.rectTransform;
-            MapUi.Place(fill, Vector2.zero, new Vector2(0, 1), new Vector2(4, 4), new Vector2(4 + Width, -4));
+            MapUi.Place(fill, Vector2.zero, new Vector2(0, 1), new Vector2(2, 2), new Vector2(2 + Width, -2));
             status = MapUi.Label("Estado", canvas.transform, "", 40, new Color(1f, .35f, .3f), TextAnchor.MiddleCenter);
             MapUi.Place(status.rectTransform, new Vector2(0, .5f), new Vector2(1, .5f), new Vector2(0, 60), new Vector2(0, 130));
         }
@@ -35,8 +37,8 @@ namespace Alarma.UI.Hud
 
         private void Show(float normalized)
         {
-            fill.offsetMax = new Vector2(4 + Width * Mathf.Clamp01(normalized), -4);
-            fillImage.color = normalized > .35f ? new Color(.3f, .85f, .4f) : new Color(.9f, .3f, .25f);
+            fill.offsetMax = new Vector2(2 + Width * Mathf.Clamp01(normalized), -2);
+            fillImage.color = normalized > .35f ? new Color32(115, 209, 145, 255) : new Color32(230, 103, 88, 255);
         }
 
         private void Update()

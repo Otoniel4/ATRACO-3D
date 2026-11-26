@@ -19,6 +19,8 @@ namespace Alarma.AI.CityLife
         // Desfase de cada local: si todos planifican en el mismo cuadro, sus consultas se suman en un tirón.
         private static int created;
         private readonly Dictionary<int, Vector3> doorOrigins = new Dictionary<int, Vector3>();
+        private readonly HashSet<int> movingBetweenCells = new HashSet<int>();
+        private readonly List<(Vector3 start, Vector3 end)> occupiedPaths = new();
         private readonly Collider[] visitorsAtEnd = new Collider[16];
         private readonly RaycastHit[] visitorsInPath = new RaycastHit[16];
         public TrafficGraph Graph=>graph;
@@ -44,11 +46,23 @@ namespace Alarma.AI.CityLife
         private void Update()
         {
             if(traffic==null)return;
-            float proposed=elapsed+Time.deltaTime;bool blocked=false;
-            if(blocker!=null)foreach(var motor in motors.Values)if(motor.WouldOverlap(blocker.position,proposed/stepSeconds)){blocked=true;break;}
-            if(!blocked)elapsed=proposed;
+            float deltaTime = Mathf.Min(Time.deltaTime, stepSeconds);
+            elapsed += deltaTime;
             ready=elapsed>=stepSeconds;
-            foreach(var motor in motors.Values)motor.Interpolate(Mathf.Min(1,elapsed/stepSeconds),Time.deltaTime);
+            foreach (var motor in motors.Values)
+            {
+                float progress = motor.NextProgress(stepSeconds, deltaTime);
+                bool blocked = !motor.AtStepEnd && StepBlocked(motor, progress);
+                motor.AdvanceStep(progress, deltaTime, blocked);
+            }
+        }
+
+        private bool StepBlocked(PedestrianMovement motor, float progress)
+        {
+            if (blocker != null && motor.WouldOverlap(blocker.position, progress, .56f)) return true;
+            foreach (var neighbour in motors.Values)
+                if (neighbour != motor && motor.WouldOverlap(neighbour.transform.position, progress, .49f)) return true;
+            return false;
         }
         private bool CanTraverse(int from,int to,int mine)
         {
@@ -72,6 +86,9 @@ namespace Alarma.AI.CityLife
         private bool CheckPassage(int from,int to)
         {
             Vector3 a=Origin(from),b=graph.Cells[to].Position;
+            foreach (var path in occupiedPaths)
+                if (CloseToSegment(path.start, a, b, .49f) || CloseToSegment(path.end, a, b, .49f)
+                    || CloseToSegment(a, path.start, path.end, .49f) || CloseToSegment(b, path.start, path.end, .49f)) return false;
             if(blocker!=null && Mathf.Abs(blocker.position.y-a.y)<1.8f){Vector3 p=blocker.position;float t=Vector3.Dot(p-a,b-a)/Mathf.Max(.0001f,(b-a).sqrMagnitude);Vector3 closest=Vector3.Lerp(a,b,Mathf.Clamp01(t));p.y=closest.y;if((p-closest).sqrMagnitude<.58f*.58f)return false;}
             Vector3 direction=b-a;float distance=direction.magnitude;int mask=~((1<<29)|(1<<30)|(1<<31));
             return !Physics.CheckCapsule(b+Vector3.up*.5f,b+Vector3.up*1.45f,.23f,mask,QueryTriggerInteraction.Ignore) &&
@@ -121,11 +138,20 @@ namespace Alarma.AI.CityLife
             // Las rutinas observan primero la llegada y fijan las interacciones antes de reservar otro paso.
             if(!ready || traffic==null)return;
             elapsed%=stepSeconds;passageCache.Clear();doorOrigins.Clear();
+            movingBetweenCells.Clear(); occupiedPaths.Clear();
             foreach (var pair in motors)
-                if (pair.Value.HasDoorOffset && traffic.Get(pair.Key) is TrafficResident actor)
+            {
+                if (!pair.Value.AtStepEnd)
+                {
+                    movingBetweenCells.Add(pair.Key);
+                    occupiedPaths.Add((pair.Value.transform.position, pair.Value.StepEnd));
+                }
+                else if (pair.Value.HasDoorOffset && traffic.Get(pair.Key) is TrafficResident actor)
                     doorOrigins[actor.Cell] = pair.Value.transform.position;
-            Physics.SyncTransforms();var steps=traffic.StepAvoidingOthers(CanTraverse,PlannerKey);
-            foreach(var pair in steps)motors[pair.Key].SetStep(graph.Cells[pair.Value].Position);
+            }
+            Physics.SyncTransforms();var steps=traffic.StepAvoidingOthers(CanTraverse,PlannerKey,movingBetweenCells.Contains);
+            foreach(var pair in steps)
+                if (!movingBetweenCells.Contains(pair.Key)) motors[pair.Key].SetStep(graph.Cells[pair.Value].Position);
         }
     }
 }

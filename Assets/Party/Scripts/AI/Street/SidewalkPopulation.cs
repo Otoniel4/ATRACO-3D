@@ -13,14 +13,16 @@ namespace Alarma.AI.Street
     // En red lo decidirá el host para todos los jugadores; por ahora es local.
     public sealed class SidewalkPopulation : MonoBehaviour
     {
-        private const float ArrivalWindow = 3f, CheckSeconds = .5f;
+        private const float ArrivalWindow = 4f, CheckSeconds = .5f;
+        private const float NeighbourhoodRadius = 56f;
 
         [SerializeField] private SidewalkGraph graph;
         [SerializeField] private MonoBehaviour signalSource; // implementa ITrafficSignals
         [SerializeField] private SidewalkWalker[] variants;
         [SerializeField] private Transform observer;
-        [SerializeField, Min(0)] private int budget = 55;
-        [SerializeField, Min(0)] private int shopVisitorBudget = 44;
+        [SerializeField, Min(0)] private int budget = 64;
+        [SerializeField, Min(0)] private int shopVisitorBudget = 36;
+        [SerializeField, Min(0)] private int neighbourhoodWalkers = 28;
         [SerializeField, Min(0f)] private float spawnNear = 30f, spawnFar = 120f, releaseDistance = 150f;
         [SerializeField] private SidewalkVisit[] visits = Array.Empty<SidewalkVisit>();
         [SerializeField] private PedestrianSettings shopSettings;
@@ -28,7 +30,7 @@ namespace Alarma.AI.Street
         [Header("Clientes de los locales")]
         [SerializeField, Min(1), Tooltip("Tope de clientes por local; cada local lo baja según sus cajas (SidewalkVisit.HasRoom).")] private int customersPerShop = 11;
         [SerializeField, Min(0f)] private float shopFocusRadius = 130f;
-        [SerializeField, Min(10f)] private float customerSpawnRadius = 50f;
+        [SerializeField, Min(10f)] private float customerSpawnRadius = 65f;
         [Tooltip("Un salto mayor entre dos cuadros se trata como viaje con el mapa.")]
         [SerializeField, Min(10f)] private float travelJump = 40f;
 
@@ -128,28 +130,46 @@ namespace Alarma.AI.Street
 
         private void SpawnWalkers(Vector3 p)
         {
-            int onStreet = 0;
+            int onStreet = 0, inNeighbourhood = 0;
             foreach (var walker in active)
-                if (!walker.IsInsideVisit) onStreet++;
+            {
+                if (walker.Visiting) continue;
+                onStreet++;
+                if ((walker.transform.position - p).sqrMagnitude <= NeighbourhoodRadius * NeighbourhoodRadius)
+                    inNeighbourhood++;
+            }
             int slots = Mathf.Min(budget - onStreet, TotalBudget - active.Count);
             if (slots <= 0) return;
+            int localSlots = Mathf.Min(slots, neighbourhoodWalkers - inNeighbourhood);
+            if (localSlots > 0)
+                slots -= SpawnOnSidewalk(p, Mathf.Min(NeighbourhoodRadius, spawnFar), localSlots, filled ? 8 : localSlots * 5);
+            if (slots > 0) SpawnOnSidewalk(p, spawnFar, slots, filled ? 4 : budget * 3);
+        }
+
+        private int SpawnOnSidewalk(Vector3 p, float radius, int slots, int attempts)
+        {
             // Al llegar la zona ya está poblada; después aparecen pocos por vez y fuera de la vista inmediata.
             float near = filled ? spawnNear : 6f;
-            graph.NodesNear(p, spawnFar, candidates);
-            int attempts = filled ? 4 : budget * 3;
-            for (int i = 0; i < attempts && slots > 0 && candidates.Count > 0; i++)
+            graph.NodesNear(p, radius, candidates);
+            int placed = 0;
+            for (int i = 0; i < attempts && placed < slots && candidates.Count > 0; i++)
             {
                 int node = candidates[random.Next(candidates.Count)];
                 if (!graph.CanSpawn(node)) continue;
                 Vector3 spawn = graph.Position(node);
-                if ((spawn - p).sqrMagnitude < near * near || !CanPlace(spawn, 2.8f)) continue;
-                if (Launch(node, null, VisitStart.Sidewalk)) slots--;
+                if ((spawn - p).sqrMagnitude < near * near || (filled && !OutsideView(spawn)) || !CanPlace(spawn, 2.8f)) continue;
+                if (Launch(node, null, VisitStart.Sidewalk)) placed++;
             }
+            return placed;
         }
 
         private void SendCustomers(Vector3 p, bool arriving)
         {
             if (shopSettings == null) return;
+            int slots = shopVisitorBudget;
+            foreach (var walker in active)
+                if (walker.Visiting) slots--;
+
             float limit = shopFocusRadius * shopFocusRadius;
             nearbyShops.Clear();
             foreach (var visit in visits)
@@ -159,49 +179,89 @@ namespace Alarma.AI.Street
                 if (distance > releaseDistance * releaseDistance) populatedShops.Remove(visit);
                 if (distance <= limit && visit.Open) nearbyShops.Add((visit, distance));
             }
+            if (slots <= 0) return;
             nearbyShops.Sort((a, b) =>
             {
-                int demand = a.Visit.CompareDemand(b.Visit);
+                float localLimit = NeighbourhoodRadius * NeighbourhoodRadius;
+                int localFirst = (a.Distance > localLimit).CompareTo(b.Distance > localLimit);
+                if (localFirst != 0) return localFirst;
+                int demand = a.Visit.CompareDemand(b.Visit, planner.Capacity);
                 return demand != 0 ? demand : a.Distance.CompareTo(b.Distance);
             });
-            foreach (var (visit, _) in nearbyShops)
+            int neighbourhoodReserve = Mathf.Min(8, shopVisitorBudget / 3);
+            foreach (var (visit, distance) in nearbyShops)
             {
-                WarmShop(visit, arriving);
-                if (!visit.CanDispatch(planner.Capacity)) continue;
-                if (arriving && visit.HasRoom(planner.Capacity) && visit.Customers == visit.InsideCount && SpawnAtDoor(visit, p)) continue;
-                if (!RecruitWalker(visit)) SpawnTowards(visit, p, arriving);
+                if (slots <= 0) break;
+                if (distance > NeighbourhoodRadius * NeighbourhoodRadius && slots <= neighbourhoodReserve) break;
+                bool sent = visit.Priority && visit.IncomingCount == 0
+                    ? DispatchCustomer(visit, p, arriving) || WarmShop(visit, arriving)
+                    : WarmShop(visit, arriving) || DispatchCustomer(visit, p, arriving);
+                if (sent) slots--;
             }
         }
 
-        private void WarmShop(SidewalkVisit visit, bool arriving)
+        private bool DispatchCustomer(SidewalkVisit visit, Vector3 p, bool arriving)
         {
-            if (populatedShops.Contains(visit)) return;
-            int capacity = planner.Capacity;
-            int target = visit.Shop.IsService ? visit.DesiredInside(capacity) : Mathf.Min(visit.Shop.StationCount,
-                Mathf.Min(visit.DesiredInside(capacity), visit.Limit(capacity) - (arriving ? 2 : 1)));
-            if (target <= 0) return;
+            if (!visit.CanDispatch(planner.Capacity)) return false;
+            float nearby = Mathf.Min(24f, customerSpawnRadius);
+            if (visit.Priority && RecruitWalker(visit, nearby)) return true;
+            if (arriving && visit.HasRoom(planner.Capacity) && visit.IncomingCount == 0 && SpawnAtDoor(visit, p)) return true;
+            if (visit.Priority)
+                return SpawnTowards(visit, p, arriving) || RecruitWalker(visit, customerSpawnRadius, nearby);
+            return RecruitWalker(visit, nearby) || SpawnTowards(visit, p, arriving)
+                || (nearby < customerSpawnRadius && RecruitWalker(visit, customerSpawnRadius, nearby));
+        }
 
-            // Solo al poblar una zona. Después entran por su puerta y reponen las visitas que salen.
-            // Rellena de a uno para que los locales grandes no consuman todos los huecos al llegar a un barrio.
-            if (visit.InsideCount < target && visit.HasRoom(capacity) && active.Count < TotalBudget)
-                Launch(visit.Node, visit, VisitStart.Inside, arriving ? null : CanSeedUnseen);
+        private bool WarmShop(SidewalkVisit visit, bool arriving)
+        {
+            if (populatedShops.Contains(visit)) return false;
+            int capacity = planner.Capacity;
+            int target = visit.InitialInside(capacity);
+            if (target <= 0) return false;
+
+            // El aforo inicial incluye a quienes ya vienen de la calle y deja espacio para nuevas llegadas.
+            int inside = visit.InsideCount;
+            bool seeded = inside < target && inside + visit.IncomingCount < visit.Limit(capacity) - 1 && active.Count < TotalBudget
+                && Launch(visit.Node, visit, VisitStart.Inside, arriving ? CanSeedOnArrival : CanSeedUnseen);
             if (visit.InsideCount >= target) populatedShops.Add(visit);
+            return seeded;
         }
 
         private bool CanSeedUnseen(Vector3 position)
-            => (position - lastObserver).sqrMagnitude >= 16f * 16f && OutsideView(position);
+        {
+            if ((position - lastObserver).sqrMagnitude < 16f * 16f || Crowded(position, .85f)) return false;
+            if (OutsideView(position)) return true;
+            var camera = Camera.main;
+            if (camera == null) return false;
+            Vector3 eye = camera.transform.position;
+            return BehindOpaqueSurface(eye, position + Vector3.up * .25f)
+                && BehindOpaqueSurface(eye, position + Vector3.up * 1.55f);
+        }
+
+        private static bool BehindOpaqueSurface(Vector3 eye, Vector3 target)
+        {
+            const int scenery = ~((1 << 28) | (1 << 29) | (1 << 30) | (1 << 31));
+            if (!Physics.Linecast(eye, target, out var hit, scenery, QueryTriggerInteraction.Ignore)
+                || !hit.collider.TryGetComponent<Renderer>(out var surface) || !surface.enabled) return false;
+            var material = surface.sharedMaterial;
+            return material != null && material.renderQueue <= (int)UnityEngine.Rendering.RenderQueue.GeometryLast;
+        }
+
+        private bool CanSeedOnArrival(Vector3 position)
+            => (position - lastObserver).sqrMagnitude >= 2.5f * 2.5f && !Crowded(position, .85f);
 
         private bool VisitorSlot(Vector3 observerPosition)
             => active.Count < TotalBudget || MakeRoom(observerPosition);
 
-        private bool RecruitWalker(SidewalkVisit visit)
+        private bool RecruitWalker(SidewalkVisit visit, float maximum, float minimum = 0f)
         {
-            float radius = customerSpawnRadius * customerSpawnRadius;
             Vector3 entranceNode = graph.Position(visit.Node);
             visitCandidates.Clear();
             foreach (var walker in active)
             {
-                if (!walker.TryGetVisitOrigin(out int node) || (walker.transform.position - entranceNode).sqrMagnitude > radius) continue;
+                float distanceToDoor = (walker.transform.position - entranceNode).sqrMagnitude;
+                if (distanceToDoor > maximum * maximum || distanceToDoor < minimum * minimum
+                    || !walker.TryGetVisitOrigin(out int node)) continue;
                 Vector3 origin = graph.Position(node);
                 float distance = (origin - entranceNode).magnitude + (walker.transform.position - origin).magnitude;
                 visitCandidates.Add((walker, distance));
@@ -221,12 +281,11 @@ namespace Alarma.AI.Street
         }
 
         // Cliente que aparece en la misma acera, a unos metros, y camina hasta el local.
-        private void SpawnTowards(SidewalkVisit visit, Vector3 p, bool arriving)
+        private bool SpawnTowards(SidewalkVisit visit, Vector3 p, bool arriving)
         {
             Vector3 door = graph.Position(visit.Node);
             planner.IncomingNodes(graph, visit, candidates);
-            if (visit.QueuesAtEntrance)
-                candidates.Sort((a, b) => (graph.Position(a) - door).sqrMagnitude.CompareTo((graph.Position(b) - door).sqrMagnitude));
+            candidates.Sort((a, b) => (graph.Position(a) - door).sqrMagnitude.CompareTo((graph.Position(b) - door).sqrMagnitude));
             foreach (int node in candidates)
             {
                 Vector3 spawn = graph.Position(node);
@@ -236,8 +295,9 @@ namespace Alarma.AI.Street
                 float distance = (spawn - p).sqrMagnitude;
                 if (distance > releaseDistance * releaseDistance) continue;
                 if (arriving ? distance < 6f * 6f : distance < 8f * 8f || !OutsideView(spawn)) continue;
-                if (CanPlace(spawn, 2f) && VisitorSlot(p) && Launch(node, visit, VisitStart.Sidewalk)) return;
+                if (CanPlace(spawn, 2f) && VisitorSlot(p) && Launch(node, visit, VisitStart.Sidewalk)) return true;
             }
+            return false;
         }
 
         // Libera un paseante sin visita, fuera de cámara y lejos, para dar su lugar a un cliente.

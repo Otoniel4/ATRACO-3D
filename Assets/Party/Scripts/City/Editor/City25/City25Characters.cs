@@ -31,17 +31,45 @@ namespace Alarma.City.Editor
             CityLifeImport.ConfigureCharacters(folder, manifest);
             var models = manifest.characters.Select(c => Model(folder, c.id)).ToArray();
             var materials = FlatMaterialLibrary.Create(folder, City25Paths.ColorManifests, FlatMaterialLibrary.UsedNames(models));
-            FlatMaterialLibrary.Remap(models, materials, "Ciudad 2 km");
-            var roles = manifest.characters.Take(Roles.Length).Select(c => Visual(folder, c.id, PedestrianPrefabFactory.MakePrefab(folder, c))).ToArray();
+            FlatMaterialLibrary.Remap(models, materials, City25Paths.DisplayName);
+            foreach (string id in new[] { "Player01_Thief", "NPC08_Sport", Sentries[0] })
+                City25Kit.Configure(SkinPath(id), false, useSourceMaterialNames: true);
+            PedestrianActor Make(CharacterEntry entry) => PedestrianPrefabFactory.MakePrefab(folder, entry, model => ApplySkin(entry.id, model));
+            var roles = manifest.characters.Take(Roles.Length).Select(c => Visual(folder, c.id, Make(c))).ToArray();
             // Los modelos de civiles también se sientan en los autos que circulan.
             // Los mismos civiles compran en los locales (con su lógica de compra) y atienden la caja.
-            var shoppers = manifest.characters.Where(c => civilians.Contains(c.id)).Select(c => PedestrianPrefabFactory.MakePrefab(folder, c)).ToArray();
+            var shoppers = manifest.characters.Where(c => civilians.Contains(c.id)).Select(Make).ToArray();
             return (roles, shoppers.Select((actor, index) => Walker(folder, civilians[index], actor)).ToArray(), civilians.Select(id => AssetDatabase.LoadAssetAtPath<GameObject>(Model(folder, id))).ToArray(), shoppers,
-                    // El guardia defiende su local (Task 14); si faltan sus clips queda de adorno. El policía de la comisaría es de puesto fijo.
-                    GuardAssets.MakeGuard(folder, Sentries[0]) ?? Sentry(folder, Sentries[0]), Sentry(folder, Sentries[1]));
+                    // Todos los puestos de guardia usan la misma pose. El policía de la comisaría usa su propio prefab.
+                    GuardAssets.MakeGuard(folder, Sentries[0], visual => ApplySkin(Sentries[0], visual)), Sentry(folder, Sentries[1]));
         }
 
         private static string Model(string folder, string id) => folder + "/Art/Characters/" + id + ".fbx";
+        private static string SkinPath(string id) => City25Paths.Details + "/" + id + "_Skin.fbx";
+
+        internal static void ApplySkin(string id, GameObject model)
+        {
+            if (id != "Player01_Thief" && id != "NPC08_Sport" && id != Sentries[0]) return;
+            var source = AssetDatabase.LoadAssetAtPath<GameObject>(SkinPath(id));
+            var patch = source != null ? source.GetComponentInChildren<SkinnedMeshRenderer>(true) : null;
+            var body = model.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            if (patch == null || body == null)
+                throw new InvalidDataException($"No se pudo vincular la malla del personaje {id}.");
+
+            // La malla corregida usa los huesos del cuerpo original y conserva sus animaciones y anclas.
+            var bones = model.GetComponentsInChildren<Transform>(true).ToLookup(bone => bone.name, StringComparer.Ordinal);
+            var mapped = patch.bones.Select(bone => bones[bone.name].SingleOrDefault()
+                ?? throw new InvalidDataException($"{id}: no se encontró el hueso {bone.name}.")).ToArray();
+            var materials = body.sharedMaterials;
+            var root = patch.rootBone == null ? body.rootBone : bones[patch.rootBone.name].SingleOrDefault() ?? body.rootBone;
+            body.sharedMesh = patch.sharedMesh;
+            body.bones = mapped;
+            body.rootBone = root;
+            body.localBounds = patch.localBounds;
+            body.sharedMaterials = patch.sharedMaterials
+                .Select(material => materials.FirstOrDefault(m => m != null && material != null
+                    && BlenderAssetNames.BaseName(m.name) == BlenderAssetNames.BaseName(material.name)) ?? material).ToArray();
+        }
 
         // Solo el modelo animado: el jugador no necesita la lógica de peatón.
         private static GameObject Visual(string folder, string id, PedestrianActor actor)
@@ -53,11 +81,12 @@ namespace Alarma.City.Editor
             // Brazo con alcance (IK) para empujar puertas igual que los NPC.
             var grip = body.GetComponentsInChildren<Transform>(true).First(t => t.name.StartsWith("Grip_R6_", StringComparison.Ordinal));
             body.AddComponent<PedestrianReach>().Configure(grip);
+            if (body.GetComponent<CommerceSupportHand>() == null) body.AddComponent<CommerceSupportHand>();
             try { return PrefabUtility.SaveAsPrefabAsset(copy, folder + "/Prefabs/" + id + "_Visual.prefab"); }
             finally { UnityEngine.Object.DestroyImmediate(copy); }
         }
 
-        // Guardia o policía de puesto fijo: quieto en reposo, con cuerpo para que nadie lo atraviese, mirando alrededor.
+        // Policía de puesto fijo: quieto en reposo, con cuerpo para que nadie lo atraviese, mirando alrededor.
         private static GameObject Sentry(string folder, string id)
         {
             string path = Model(folder, id);
@@ -66,6 +95,7 @@ namespace Alarma.City.Editor
             {
                 var visual = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
                 visual.transform.SetParent(root.transform, false);
+                ApplySkin(id, visual);
                 var animator = visual.GetComponentInChildren<Animator>() ?? visual.AddComponent<Animator>();
                 animator.runtimeAnimatorController = CityLifeAnimatorFactory.Create(folder + "/Controllers/Puesto_" + id + ".controller", path,
                     LocomotionClips.For(animator, folder + "/Controllers/Locomocion/" + id));

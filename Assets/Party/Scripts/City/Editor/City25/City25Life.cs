@@ -39,7 +39,7 @@ namespace Alarma.City.Editor
         }
 
         public static SidewalkPopulation Pedestrians(string folder, CityLife life, TrafficSignalNetwork signals, SidewalkWalker[] walkers,
-            Transform observer, ShopActivity[] shops, PedestrianSettings settings)
+            Transform observer, ShopActivity[] shops, PedestrianSettings settings, City25World.Result world)
         {
             var nodes = new Vector2[life.nodes.Length / 2];
             for (int i = 0; i < nodes.Length; i++) nodes[i] = new Vector2(life.nodes[2 * i], life.nodes[2 * i + 1]);
@@ -54,7 +54,7 @@ namespace Alarma.City.Editor
             var safe = new List<(int, int, int, int)>(links.Count);
             for (int i = 0; i < links.Count; i++)
             {
-                if (i % 1500 == 0 && EditorUtility.DisplayCancelableProgressBar("Ciudad 2 km", $"Verificando aceras {i}/{links.Count}", .92f))
+                if (i % 1500 == 0 && EditorUtility.DisplayCancelableProgressBar(City25Paths.DisplayName, $"Verificando aceras {i}/{links.Count}", .92f))
                     throw new OperationCanceledException();
                 var (a,b,signal,_) = links[i];
                 if (a < 0 || b < 0 || a >= nodes.Length || b >= nodes.Length)
@@ -68,14 +68,17 @@ namespace Alarma.City.Editor
             AssetDatabase.CreateAsset(graph, folder + "/Data/SidewalkGraph.asset");
             var population = new GameObject("Peatones").AddComponent<SidewalkPopulation>();
             population.Configure(graph, signals, walkers, observer);
-            var approaches = ShopApproaches(shops, graph, walkability);
+            var majorStores = world.Places.Where(p => p.data.place.kind is "banco" or "joyeria" or "supermercado")
+                .Select(p => p.instance.transform).ToHashSet();
+            var approaches = ShopApproaches(shops, graph, walkability, majorStores);
             population.ConfigureVisits(approaches, settings, EventAssets.Alerts());
             Debug.Log($"Vida de calle: {approaches.Length}/{shops.Length} comercios conectados a la acera.");
             Debug.Log($"Aceras: {safe.Count} tramos verificados sobre el suelo y sus colliders; {links.Count - safe.Count} descartados.");
             return population;
         }
 
-        private static SidewalkVisit[] ShopApproaches(ShopActivity[] shops, SidewalkGraph graph, City25Walkability walkability)
+        private static SidewalkVisit[] ShopApproaches(ShopActivity[] shops, SidewalkGraph graph, City25Walkability walkability,
+            HashSet<Transform> majorStores)
         {
             var visits = new List<SidewalkVisit>();
             var nearby = new List<int>();
@@ -111,9 +114,11 @@ namespace Alarma.City.Editor
                     .Where(node => Vector3.Dot(graph.Position(node) - markerPoint, shop.transform.forward) >= -.7f
                         && walkability.ClearApproach(graph.Position(node), markerPoint, out _))
                     .Take(3).ToArray();
-                int initialVisitors = shop.DiningSeatCount > 0 ? shop.StationCount
+                bool majorStore = majorStores.Contains(shop.transform.parent);
+                int initialVisitors = majorStore ? 9 : shop.DiningSeatCount > 0 ? shop.StationCount
                     : shop.FittingRoomCount > 0 ? Mathf.Min(7, shop.StationCount) : 0;
-                visits.Add(new SidewalkVisit(shop, best.Node, best.WalkPoint, best.Approach, returnNodes, initialVisitors));
+                visits.Add(new SidewalkVisit(shop, best.Node, best.WalkPoint, best.Approach, returnNodes, initialVisitors,
+                    initialInside: majorStore ? 6 : 0, priority: majorStore));
             }
             return visits.ToArray();
         }

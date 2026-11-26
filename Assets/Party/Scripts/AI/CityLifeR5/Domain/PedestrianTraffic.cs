@@ -38,6 +38,7 @@ namespace Alarma.AI.CityLife
         // Clave con la que planifica cada celda: quien no tiene un cuerpo adelantado ve el mismo grafo que los demás y
         // comparte con ellos rutas y consultas (antes cada cliente repetía todas las consultas físicas del local).
         private Func<int,int> plannerKey;
+        private Func<int, bool> completingStep;
         public IEnumerable<TrafficResident> Residents => residents.Values;
         public PedestrianTraffic(ITrafficMap map) { this.map = map ?? throw new ArgumentNullException(nameof(map)); }
         public bool TryAdd(int id, int cell)
@@ -67,9 +68,10 @@ namespace Alarma.AI.CityLife
 
         // plannerKey: celda → clave de quien planifica (por defecto, la propia celda). Dos celdas con la misma clave deben
         // obtener el mismo resultado de passage.
-        public Dictionary<int,int> StepAvoidingOthers(Func<int,int,int,bool> passage, Func<int,int> plannerKey = null)
+        public Dictionary<int,int> StepAvoidingOthers(Func<int,int,int,bool> passage, Func<int,int> plannerKey = null,
+            Func<int,bool> completingStep = null)
         {
-            canTraverse=passage;this.plannerKey=plannerKey;passageDistances.Clear();occupied=new Dictionary<int,int>();next=new Dictionary<int,int>();
+            canTraverse=passage;this.plannerKey=plannerKey;this.completingStep=completingStep;passageDistances.Clear();occupied=new Dictionary<int,int>();next=new Dictionary<int,int>();
             var order=new List<TrafficResident>(residents.Values);
             foreach(var actor in order) occupied.Add(actor.Cell,actor.Id);
             order.Sort((a,b)=> {int c=b.WaitingSteps.CompareTo(a.WaitingSteps);return c!=0?c:a.Id.CompareTo(b.Id);});
@@ -88,7 +90,7 @@ namespace Alarma.AI.CityLife
         {
             if(--searchBudget<0)return false;
             var actor=residents[id];var candidates=new List<int>();
-            if(!actor.Pinned)candidates.AddRange(map.Neighbours(actor.Cell));candidates.Add(actor.Cell);
+            if(!actor.Pinned && completingStep?.Invoke(id) != true)candidates.AddRange(map.Neighbours(actor.Cell));candidates.Add(actor.Cell);
             int mine=plannerKey!=null?plannerKey(actor.Cell):actor.Cell;
             int[] distance=PassageDistance(actor.Goal, mine);
             // Una puerta cerrada desconecta temporalmente el destino. Acercarse por el grafo permite

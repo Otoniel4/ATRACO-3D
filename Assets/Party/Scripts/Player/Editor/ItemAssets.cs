@@ -57,6 +57,13 @@ namespace Alarma.Player.Editor
             var loadout = LoadOrCreate<StartingLoadout>(Folder + "/StartingLoadout.asset", created => created.Configure(
                 items.Select((item, i) => new ItemStack(item, Specs[i].Start)).ToArray(),
                 StartingHotbar.Select(id => items[System.Array.FindIndex(Specs, s => s.Id == id)]).ToArray()));
+            string bagIcon = Icons + "/Icon_Mochila.png";
+            ConfigureIcon(bagIcon);
+            var bag = LoadOrCreate<ItemDefinition>(Folder + "/Item_mochila.asset", created => created.Configure(
+                "mochila", "Mochila", "", ItemCategory.Equipment, ItemTier.Starter, 1,
+                AssetDatabase.LoadAssetAtPath<Texture2D>(bagIcon) ?? throw new FileNotFoundException("Falta el icono de la mochila", bagIcon),
+                null, HoldStyle.Unset));
+            if (loadout.IncludeEquipment(bag)) EditorUtility.SetDirty(loadout);
             AssetDatabase.SaveAssets();
             return (rules, loadout, poses);
         }
@@ -90,8 +97,10 @@ namespace Alarma.Player.Editor
         private static void ConfigureIcon(string path)
         {
             var importer = AssetImporter.GetAtPath(path) as TextureImporter ?? throw new FileNotFoundException("Falta el ícono (build_item_icons.py)", path);
-            if (importer.alphaIsTransparency && !importer.mipmapEnabled && importer.wrapMode == TextureWrapMode.Clamp) return;
+            if (importer.textureShape == TextureImporterShape.Texture2D && importer.alphaIsTransparency
+                && !importer.mipmapEnabled && importer.wrapMode == TextureWrapMode.Clamp) return;
             importer.textureType = TextureImporterType.Default;
+            importer.textureShape = TextureImporterShape.Texture2D;
             importer.alphaIsTransparency = true;
             importer.mipmapEnabled = false;
             importer.wrapMode = TextureWrapMode.Clamp;

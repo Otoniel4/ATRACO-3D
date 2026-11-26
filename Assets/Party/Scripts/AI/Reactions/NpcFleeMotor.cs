@@ -1,10 +1,14 @@
 using System.Collections.Generic;
 using UnityEngine;
-using Alarma.AI.CityLife;
 using Alarma.AI.Pathing;
 
 namespace Alarma.AI.Reactions
 {
+    public interface INpcMotionConstraint
+    {
+        bool AllowsMotion(Vector3 position, Quaternion rotation);
+    }
+
     // Mueve a un NPC sin NavMesh (doble de reacción, guardia, policía), caminando o corriendo. No va en línea recta:
     // pide un camino a GridPathfinder, que rodea muebles, paredes y autos, y lo sigue punto por punto pegado al suelo.
     // Tres formas de moverse: hacia un punto (MoveTowards), alejándose de una amenaza (MoveAwayFrom: elige un lugar
@@ -15,8 +19,6 @@ namespace Alarma.AI.Reactions
         private enum Mode { Idle, Seek, Flee, Exit }
 
         private const float TurnSpeed = 420f, ArriveDistance = .3f, FleeStep = 12f;
-        private const float DoorReach = 1.6f, DoorInterval = .2f;
-        private static readonly Collider[] Nearby = new Collider[12];
         private const float SeekRepath = .6f, FleeRepath = 2.5f, BlockedRetry = 1.5f, RetargetDistance = 1f;
         private static readonly float[] Fan = { 0f, 40f, -40f, 80f, -80f, 120f, -120f, 165f }; // hacia dónde probar al huir
         [SerializeField, Tooltip("El suelo que se pisa: todo menos personajes (29, 30) e interfaz (31).")]
@@ -26,13 +28,29 @@ namespace Alarma.AI.Reactions
         private Vector3 target, pathTarget, exit, avoid;
         private float speed, nextSearch, maxExitPath, avoidRadius;
         private int step;
-        private float nextDoors;
+        private NpcDoorPassage passage;
+        private float bodyRadius, bodyHeight;
+        private INpcMotionConstraint collision;
+        private bool contactBlocked;
 
         public bool Moving => speed > 0f && mode != Mode.Idle;
         // Todavía va hacia la salida del local que le dieron.
         public bool OnRoute => mode == Mode.Exit;
         // No encontró por dónde ir (encerrado, la salida tapada o demasiado lejos): está quieto.
-        public bool Blocked { get; private set; }
+        public bool Blocked => pathBlocked || contactBlocked;
+        private bool pathBlocked;
+
+        private void Awake()
+        {
+            collision = GetComponent<INpcMotionConstraint>();
+            var body = GetComponent<CapsuleCollider>();
+            bodyRadius = body != null ? body.radius : .28f;
+            bodyHeight = body != null ? body.center.y + body.height * .5f : 1.73f;
+            passage = new NpcDoorPassage(transform, bodyRadius);
+        }
+
+        internal bool AllowsPose(Vector3 position, Quaternion rotation)
+            => collision == null || collision.AllowsMotion(position, rotation);
 
         // Va hacia «point» rodeando lo que haya (quien lo llama decide cuándo llegó).
         public void MoveTowards(Vector3 point, float metersPerSecond)
@@ -57,42 +75,46 @@ namespace Alarma.AI.Reactions
             maxExitPath = maxPath; avoid = thenAwayFrom; avoidRadius = clearance;
         }
 
-        public void Stop() { mode = Mode.Idle; speed = 0f; path.Clear(); Blocked = false; }
+        public void Stop() { mode = Mode.Idle; speed = 0f; path.Clear(); passage?.Cancel(); pathBlocked = contactBlocked = false; }
 
-        private void Restart() { path.Clear(); step = 0; nextSearch = 0f; Blocked = false; }
+        private void Restart() { path.Clear(); step = 0; nextSearch = 0f; pathBlocked = contactBlocked = false; }
 
         private void Update()
         {
             if (!Moving) return;
             if (NeedsPath() && Time.time >= nextSearch && GridPathfinder.Ready) Search();
-            if (step >= path.Count) return;
+            if (step >= path.Count) { passage.Cancel(); return; }
             Vector3 to = path[step] - transform.position;
             to.y = 0f;
             if (to.sqrMagnitude <= ArriveDistance * ArriveDistance)
             {
+                contactBlocked = false;
                 if (++step >= path.Count && mode == Mode.Exit) { mode = Mode.Flee; Restart(); } // ya salió: ahora se aleja
                 return;
             }
             Vector3 heading = to.normalized;
-            transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(heading), TurnSpeed * Time.deltaTime);
+            passage.Prepare(heading * speed, to.magnitude + ArriveDistance);
+            Vector3 look = passage.Active ? passage.Direction : heading;
+            Quaternion facing = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(look), TurnSpeed * Time.deltaTime);
             Vector3 next = transform.position + heading * Mathf.Min(speed * Time.deltaTime, to.magnitude);
             if (Physics.Raycast(next + Vector3.up, Vector3.down, out var floor, 2.5f, ground, QueryTriggerInteraction.Ignore)) next.y = floor.point.y;
             // Algo se puso en el camino después de calcularlo (un auto, otro mueble): no lo atraviesa, busca de nuevo.
-            if (!GridPathfinder.Fits(next)) { path.Clear(); step = 0; nextSearch = Time.time + .2f; return; }
-            transform.position = next;
-            if (Time.time >= nextDoors) { nextDoors = Time.time + DoorInterval; PushDoors(); }
+            bool bodyFits = GridPathfinder.CanStep(transform.position, next, bodyRadius, bodyHeight);
+            if (!bodyFits || !AllowsPose(next, facing))
+            {
+                if (AllowsPose(transform.position, facing)) transform.rotation = facing;
+                // Conserva el camino durante la apertura. Si la hoja no cede, vuelve a buscar una salida.
+                contactBlocked = !passage.Active && (bodyFits || passage.TimedOut);
+                if (passage.Active) return;
+                path.Clear(); step = 0; nextSearch = Time.time + .2f;
+                return;
+            }
+            contactBlocked = false;
+            transform.SetPositionAndRotation(next, facing);
         }
 
-        // Empuja las puertas de los locales que tiene delante: el camino pasa por ellas como si estuvieran abiertas.
-        private void PushDoors()
-        {
-            int count = Physics.OverlapSphereNonAlloc(transform.position + Vector3.up, DoorReach, Nearby, ~0, QueryTriggerInteraction.Collide);
-            for (int i = 0; i < count; i++)
-            {
-                var door = Nearby[i].GetComponentInParent<ShopDoor>();
-                if (door != null) door.PushFrom(transform.position);
-            }
-        }
+        private void LateUpdate() { if (Moving && passage.Active) passage.Animate(); }
+        private void OnDisable() => passage?.Cancel();
 
         private bool NeedsPath()
         {
@@ -109,7 +131,7 @@ namespace Alarma.AI.Reactions
             step = found && path.Count > 1 ? 1 : 0; // el primer punto es donde ya está
             if (!found) path.Clear();
             pathTarget = target;
-            Blocked = !found;
+            pathBlocked = !found;
             nextSearch = Time.time + (found ? (mode == Mode.Seek ? SeekRepath : FleeRepath) : BlockedRetry) + Random.value * .2f;
         }
 

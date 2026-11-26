@@ -74,7 +74,7 @@ def samples(points, step=STEP):
 
 
 class Placer:
-    def __init__(self, plan, labels, kit, half, cell, river_distance):
+    def __init__(self, plan, labels, kit, half, cell, river_distance, traffic_links=()):
         self.plan, self.labels, self.half, self.cell = plan, labels, half, cell
         self.kinds = plan['kinds']
         self.occupied = np.zeros(labels.shape, bool)
@@ -84,6 +84,7 @@ class Placer:
                 self.by_kind.setdefault(p['kind'], []).append(p)
         self.river_distance = river_distance
         self.objects = []
+        self.vehicle_lanes = [list(zip(lane['points'][::2], lane['points'][1::2])) for lane in traffic_links if len(lane['points']) >= 10]
         self.kit_pieces = kit['pieces']
         self.centers = {p['id']: p['center'] for p in kit['pieces'] if 'center' in p}
         self.rng = random.Random(25)
@@ -191,9 +192,11 @@ class Placer:
                         label = self.label_at(cx, cy)
                         if label and self.fits(label, cx, cy, (ux, uy), n, w, d):
                             options.append((math.hypot(cx - px, cy - py), cx, cy, (ux, uy), n))
-            if not options:
+            options.sort(key=lambda candidate: candidate[0])
+            best = next((option for option in options if not self.vehicle_lanes or self.has_vehicle_frontage(place['kind'], option)), None)
+            if best is None:
                 raise RuntimeError(f"No hay espacio para {place['name']}")
-            _, cx, cy, u, n = min(options, key=lambda o: o[0])
+            _, cx, cy, u, n = best
             self.occupy(cx, cy, u, n, w, d, 2, 1)
             front = heading(-n[0], -n[1])
             self.add('Lot', cx, cy, front, size=[w, d], spot=place['kind'], name=place['name'])
@@ -213,6 +216,41 @@ class Placer:
                         continue
                     a = -w / 2 + 3 + k * 4.6
                     self.add(self.rng.choice(CARS), cx + u[0] * a + n[0] * (d / 4), cy + u[1] * a + n[1] * (d / 4), front, z=Z_LOT, parked=True)
+
+    def has_vehicle_frontage(self, kind, lot):
+        # El carril debe ofrecer puntos antes y después del acceso, igual que al crear las maniobras en Unity.
+        _, x, y, _, (nx, ny) = lot
+        yaw = math.radians(heading(-nx, -ny))
+        rx, ry = math.cos(yaw), -math.sin(yaw)
+        x, y = round(x, 2), round(y, 2)
+        fuel = kind == 'gasolinera'
+        radius = 14 if fuel else 9
+        inner, outer = (10, 32) if fuel else (13, 26)
+        offsets = (-2.6, 5.4, -5.4, 2.6, -3.2, 3.2, -6, 6) if fuel else (0, -2, 2, -4, 4)
+        cx, cy = x + math.sin(yaw) * 21, y + math.cos(yaw) * 21
+        roads = []
+        for lane in self.vehicle_lanes:
+            first, last = lane[0], lane[-1]
+            length = math.dist(first, last)
+            if abs(first[0] - cx) > length + radius or abs(first[1] - cy) > length + radius:
+                continue
+            if ((last[0] - first[0]) * rx + (last[1] - first[1]) * ry) < .86 * length:
+                continue
+            distance = min(math.hypot(px - cx, py - cy) for px, py in lane[1:-1])
+            if distance < radius:
+                roads.append((distance, lane))
+        required = 3 if self.half == 500 and not fuel else 1
+        available = set()
+        margin = .10  # Evita depender del redondeo al importar los puntos.
+        for _, lane in sorted(roads, key=lambda road: road[0])[:4]:
+            across = [(px - x) * rx + (py - y) * ry for px, py in lane[1:-1]]
+            for offset in offsets:
+                start = next((i for i, q in enumerate(across) if offset - outer + margin <= q <= offset - inner - margin), None)
+                if start is not None and any(offset + inner + margin <= q <= offset + outer - margin for q in across[start + 1:]):
+                    available.add(offset)
+                    if len(available) >= required:
+                        return True
+        return False
 
     # --- edificios a lo largo de las vías ---
     def buildings(self):
@@ -974,8 +1012,8 @@ def on_road(road, x, y, half_width):
     return False
 
 
-def place_all(plan, labels, kit, half, cell, river_distance, signals, life):
-    placer = Placer(plan, labels, kit, half, cell, river_distance)
+def place_all(plan, labels, kit, half, cell, river_distance, signals, life, *, traffic_links=()):
+    placer = Placer(plan, labels, kit, half, cell, river_distance, traffic_links)
     placer.index_walkways(life)
     placer.park(plan['park'])
     placer.lots()

@@ -42,6 +42,8 @@ namespace Alarma.Traffic
         private System.Random random;
         private Collider body;
         private int link, upcoming, index, turnSide;
+        private int[] patrolRoute;
+        private int patrolLinkIndex, patrolStop;
         private int reservedJunction = -1;
         private bool turning, mustStop, crossingGranted, clearingJunction;
         private float speed, waited, nextScan, followingLimit, remaining, spin, steer, tailClearance;
@@ -51,6 +53,7 @@ namespace Alarma.Traffic
 #endif
 
         public bool Braking { get; private set; }
+        public bool PatrolArrived { get; private set; }
         public bool CanVisitService => serviceDriver != null && FitsServiceBay();
         internal bool CanVisitFuelStation => CanVisitService && serviceDriver.CanPayForFuel;
         public bool HasServiceDestination => bay != null;
@@ -98,6 +101,8 @@ namespace Alarma.Traffic
         {
             ReleaseJunction();
             EndVisit();
+            patrolRoute = null;
+            PatrolArrived = false;
             if (serviceDriver != null) serviceDriver.ResetWallet();
             network = roads; signals = lights; random = new System.Random(seed);
             body = GetComponent<Collider>();
@@ -114,6 +119,23 @@ namespace Alarma.Traffic
             }
         }
 
+        public void BeginPatrol(RoadNetwork roads, ITrafficSignals lights, int[] route, int fromPoint, int stopPoint, int seed)
+        {
+            Begin(roads, lights, route[0], fromPoint, seed);
+            patrolRoute = route;
+            patrolLinkIndex = 0;
+            patrolStop = stopPoint;
+            Follow(route[0], fromPoint);
+        }
+
+        public void ResumeAfterPatrol()
+        {
+            if (!PatrolArrived || patrolRoute == null) return;
+            patrolRoute = null;
+            PatrolArrived = false;
+            Follow(link, patrolStop);
+        }
+
         private void Follow(int newLink, int fromPoint)
         {
             link = newLink; roadStart = fromPoint; turning = false; mustStop = crossingGranted = false; waited = 0f;
@@ -125,7 +147,8 @@ namespace Alarma.Traffic
             path.Clear();
             for (int i = fromPoint; i < network.PointCount(link); i++) path.Add(network.Point(link, i));
             index = 1;
-            upcoming = network.Next(link, random.Next(network.NextCount(link)));
+            upcoming = patrolRoute != null && patrolLinkIndex + 1 < patrolRoute.Length
+                ? patrolRoute[patrolLinkIndex + 1] : network.Next(link, random.Next(network.NextCount(link)));
             int last = network.PointCount(link) - 1;
             Vector3 dirIn = network.Point(link, last) - network.Point(link, last - 1), dirOut = network.Point(upcoming, 1) - network.Point(upcoming, 0);
             float side = (dirIn.z * dirOut.x - dirIn.x * dirOut.z) / Mathf.Max(.001f, dirIn.magnitude * dirOut.magnitude);
@@ -160,7 +183,7 @@ namespace Alarma.Traffic
 
         private void Update()
         {
-            if (network == null) return;
+            if (network == null || PatrolArrived) return;
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
             if (visit != Visit.Road)
@@ -176,6 +199,8 @@ namespace Alarma.Traffic
             remaining = turning ? 0f : Remaining();
             float cruise = network.Speed(link);
             float target = turning ? (turnSide != 0 ? TurnSpeed : cruise * .8f) : cruise;
+            bool stoppingForPatrol = patrolRoute != null && !turning && patrolLinkIndex == patrolRoute.Length - 1;
+            float patrolDistance = stoppingForPatrol ? DistanceToPatrolStop() : float.PositiveInfinity;
             // Reduce de a poco para llegar a la curva a velocidad de giro, como un conductor real.
             if (!turning && turnSide != 0) target = Mathf.Min(target, Mathf.Sqrt(TurnSpeed * TurnSpeed + 2f * ComfortBrake * remaining));
             if (!turning) target = Mathf.Min(target, LineSpeed(dt));
@@ -190,6 +215,7 @@ namespace Alarma.Traffic
                     target = Mathf.Min(target, Mathf.Sqrt(9f + 2f * ComfortBrake * toEntrance));
                 }
             }
+            if (stoppingForPatrol) target = Mathf.Min(target, Mathf.Sqrt(2f * ComfortBrake * patrolDistance));
             target = Mathf.Min(target, followingLimit);
             float rate = target > speed ? Acceleration : (followingLimit <= .1f || speed - target > 2.5f ? BrakeRate : ComfortBrake);
             speed = Mathf.MoveTowards(speed, target, rate * dt);
@@ -208,7 +234,13 @@ namespace Alarma.Traffic
 #if UNITY_EDITOR
             ReviewGreenStop(dt);
 #endif
-            Advance(travel, dt);
+            Advance(Mathf.Min(travel, patrolDistance), dt);
+            if (stoppingForPatrol && (Vector3.Distance(transform.position, network.Point(link, patrolStop)) < .065f))
+            {
+                speed = 0f;
+                Braking = PatrolArrived = true;
+                ReleaseJunction();
+            }
             AnimateWheels(dt);
         }
 
@@ -270,6 +302,15 @@ namespace Alarma.Traffic
             return total;
         }
 
+        private float DistanceToPatrolStop()
+        {
+            int end = patrolStop - roadStart;
+            if (index > end) return 0f;
+            float distance = Vector3.Distance(transform.position, path[index]);
+            for (int i = index; i < end; i++) distance += Vector3.Distance(path[i], path[i + 1]);
+            return distance;
+        }
+
         private void Advance(float distance, float dt)
         {
             while (distance > 0f)
@@ -308,6 +349,7 @@ namespace Alarma.Traffic
                     if (network.Control(link) == LinkControl.Signal && signals != null)
                         network.Review?.Cleared(this, link, reviewEntryLight);
 #endif
+                    if (patrolRoute != null && patrolLinkIndex + 1 < patrolRoute.Length) patrolLinkIndex++;
                     Follow(upcoming, 0);
                     clearingJunction = true;
                     tailClearance = halfSize.z - ((BoxCollider)body).center.z + .8f;

@@ -133,8 +133,13 @@ namespace Alarma.AI.Security
         {
             Vector3 to = point - transform.position;
             to.y = 0f;
-            if (to.sqrMagnitude > .01f) transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(to), 420f * dt);
+            if (to.sqrMagnitude > .01f)
+                SetFacing(Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(to), 420f * dt));
         }
 
+        internal void SetFacing(Quaternion facing)
+        {
+            if (motor.AllowsPose(transform.position, facing)) transform.rotation = facing;
+        }
     }
 }

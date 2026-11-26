@@ -40,6 +40,8 @@ namespace Alarma.City.Editor
                 var entrance = Save(bay.transform, "Entrada pavimentada", bay.Arrival, true, asphalt, paint, $"{folder}/Acceso_{i + 1}_Entrada.asset");
                 var exit = Save(bay.transform, "Salida pavimentada", bay.Departure, false, asphalt, paint, $"{folder}/Acceso_{i + 1}_Salida.asset");
                 bay.ConfigurePavedAccess(entrance, exit);
+                world.PavedAccesses.Add(entrance);
+                world.PavedAccesses.Add(exit);
             }
             Debug.Log($"Alarma: {fuelBays.Length} accesos de gasolinera con entrada, fila y salida pavimentadas.");
         }

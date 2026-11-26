@@ -87,6 +87,7 @@ namespace Alarma.AI.CityLife
         }
         private bool CanTransact(int wallet) => IsWithdrawal ? wallet <= int.MaxValue - price : wallet >= price;
         public bool Collect(int id)=>Change(id,ShoppingStage.Paid,ShoppingStage.Collected,ShopAction.Collected,true);
+        internal bool CollectPreparedMeal(int id) => Change(id, ShoppingStage.Paid, ShoppingStage.Collected, ShopAction.Collected);
         public bool CompleteService(int id)
             => CompleteService(id, 0);
 

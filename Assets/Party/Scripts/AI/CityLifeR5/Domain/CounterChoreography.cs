@@ -41,9 +41,16 @@ namespace Alarma.AI.CityLife
         internal static ExchangeFrame Order(PedestrianState state, float seconds, CounterTiming timing, bool givesChange)
         {
             if (state == PedestrianState.Placing)
+                return Frame(HandGoal.None, HandGoal.None, ItemPlace.Hidden);
+            if (state == PedestrianState.Scanning)
                 return Frame(HandGoal.None, HandGoal.Scanner, ItemPlace.Hidden);
-            if (state is PedestrianState.Scanning or PedestrianState.Paying
-                or PedestrianState.ReceivingReceipt or PedestrianState.Collecting)
+            if (state is PedestrianState.Paying or PedestrianState.ReceivingReceipt)
+            {
+                var payment = Purchase(state, CanonicalTime(state, seconds, timing), givesChange);
+                return new ExchangeFrame(payment.Customer, payment.Cashier, ItemPlace.Hidden, payment.Money,
+                    payment.Change, payment.Ticket, payment.CustomerApproach);
+            }
+            if (state == PedestrianState.Collecting)
                 return Purchase(state, CanonicalTime(state, seconds, timing), givesChange);
             return Frame(HandGoal.None, HandGoal.None, ItemPlace.Hidden);
         }
@@ -121,7 +128,7 @@ namespace Alarma.AI.CityLife
             switch (state)
             {
                 case PedestrianState.PickingUp: // saca número en la máquina de turnos
-                    return Frame(t < .7f ? HandGoal.Shelf : HandGoal.None, HandGoal.None, hidden, ticket: t < .6f ? hidden : ItemPlace.CustomerHand);
+                    return Frame(t < .7f ? HandGoal.Shelf : HandGoal.None, HandGoal.None, hidden, ticket: t < .6f ? ItemPlace.Shelf : ItemPlace.CustomerHand);
                 case PedestrianState.WaitingForSpace:
                 case PedestrianState.Queueing:
                 case PedestrianState.ApproachingCounter:

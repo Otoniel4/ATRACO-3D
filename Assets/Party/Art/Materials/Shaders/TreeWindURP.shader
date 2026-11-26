@@ -45,6 +45,10 @@ Shader "Alarma/Vegetation/Natural Wind R3"
         // COLOR.a guarda fase, nunca opacidad: las hojas son geometria opaca de doble cara.
         float3 WindPosition(float3 world, float4 mask)
         {
+            float2 cameraDelta=world.xz-_WorldSpaceCameraPos.xz;
+            float cameraDistanceSquared=dot(cameraDelta,cameraDelta);
+            if(cameraDistanceSquared>22500.0)return world;
+            float nearWind=1.0-smoothstep(6400.0,22500.0,cameraDistanceSquared);
             const float tau = 6.28318530718;
             float time = _Time.y * _WindSpeed * tau / max(_WindPeriod,0.01);
             float spatial = world.x*0.037 + world.z*0.025;
@@ -57,7 +61,7 @@ Shader "Alarma/Vegetation/Natural Wind R3"
             float2 dir = _WindDirection.xz / max(length(_WindDirection.xz),0.0001);
             float2 side = float2(dir.y,-dir.x);
             float2 lateral = dir*(main+branch)+side*flutter;
-            return world+float3(lateral.x,vertical,lateral.y)*_WindStrength;
+            return world+float3(lateral.x,vertical,lateral.y)*(_WindStrength*nearWind);
         }
         Varyings WindVertex(Attributes input)
         {

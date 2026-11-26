@@ -7,10 +7,10 @@ namespace Alarma.UI.Map
     // Minimapa en la esquina: muestra el entorno del jugador con el norte arriba y la flecha girando hacia donde va.
     public sealed class CityMinimap : MonoBehaviour
     {
-        private const float Size = 270, IconSize = 26, ArrowSize = 30;
+        private const float IconSize = 25, ArrowSize = 32;
         [SerializeField] private CityMapDefinition map;
         [SerializeField] private Transform tracked;
-        [SerializeField, Min(50), Tooltip("Metros visibles desde el jugador hasta el borde.")] private float radius = 220;
+        [SerializeField, Min(50), Tooltip("Metros visibles desde el jugador hasta el borde horizontal.")] private float radius = 145;
         private readonly List<(MapPlace place, RectTransform icon)> icons = new List<(MapPlace, RectTransform)>();
         private RectTransform view, arrow;
         private RawImage ground;
@@ -29,47 +29,53 @@ namespace Alarma.UI.Map
 
         private void Start()
         {
+            if (map == null) return;
             var canvas = MapUi.Canvas("Minimapa", transform, 40);
             root = canvas.gameObject;
-            var frame = MapUi.Panel("Marco", canvas.transform, new Color(.04f, .06f, .08f, .9f)).rectTransform;
+            var frame = MapUi.Panel("Marco", canvas.transform, MapUi.Border).rectTransform;
             frame.anchorMin = frame.anchorMax = frame.pivot = Vector2.zero;
-            frame.anchoredPosition = new Vector2(24, 24);
-            frame.sizeDelta = new Vector2(Size + 10, Size + 10);
-            view = MapUi.Place(MapUi.Rect("Vista", frame), Vector2.zero, Vector2.one, new Vector2(5, 5), new Vector2(-5, -5));
+            frame.anchoredPosition = new Vector2(MapUi.RadarMargin, MapUi.RadarMargin + 15);
+            frame.sizeDelta = new Vector2(MapUi.RadarWidth, MapUi.RadarHeight);
+            view = MapUi.Place(MapUi.Panel("Vista", frame, MapUi.Ink).rectTransform,
+                Vector2.zero, Vector2.one, new Vector2(2, 2), new Vector2(-2, -2));
             view.gameObject.AddComponent<RectMask2D>();
-            ground = MapUi.Raw("Plano", view, map.Background, Size);
-            MapUi.Place(ground.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            ground = MapUi.Raw("Plano", view, map.Background, 0);
+            Vector2 centerAnchor = Vector2.one * .5f;
+            ground.rectTransform.anchorMin = ground.rectTransform.anchorMax = centerAnchor;
             foreach (var place in map.Places)
             {
                 var category = map.Category(place.Category);
-                if (category == null) continue;
+                if (category?.Icon == null) continue;
                 var icon = MapUi.Raw(place.Name, view, category.Icon, IconSize).rectTransform;
-                icon.anchorMin = icon.anchorMax = Vector2.zero;
+                icon.anchorMin = icon.anchorMax = centerAnchor;
                 icons.Add((place, icon));
             }
             arrow = MapUi.Raw("Tú", view, map.PlayerIcon, ArrowSize).rectTransform;
-            arrow.anchorMin = arrow.anchorMax = new Vector2(.5f, .5f);
-            var north = MapUi.Label("Norte", frame, "N", 22, new Color(1, .82f, .25f), TextAnchor.MiddleCenter);
-            north.rectTransform.anchorMin = north.rectTransform.anchorMax = new Vector2(.5f, 1);
-            north.rectTransform.anchoredPosition = new Vector2(0, -18);
+            arrow.anchorMin = arrow.anchorMax = centerAnchor;
+            var corner = Vector2.one;
+            var compass = MapUi.Place(MapUi.Panel("Brújula", view, MapUi.Ink).rectTransform,
+                corner, corner, new Vector2(-33, -32), new Vector2(-7, -6));
+            MapUi.Place(MapUi.Label("Norte", compass, "N", 16, MapUi.Accent, TextAnchor.MiddleCenter).rectTransform,
+                Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
         }
 
         private void LateUpdate()
         {
             if (tracked == null || ground == null || !root.activeSelf) return;
             Vector2 center = map.Normalized(tracked.position);
-            float span = 2 * radius / map.WorldSize;
-            ground.uvRect = new Rect(center.x - span / 2, center.y - span / 2, span, span);
-            float side = view.rect.width;
+            float side = view.rect.width * map.WorldSize / (2 * radius);
+            Vector2 halfView = view.rect.size * .5f;
+            ground.rectTransform.sizeDelta = new Vector2(side, side);
+            ground.rectTransform.anchoredPosition = (Vector2.one * .5f - center) * side;
             foreach (var (place, icon) in icons)
             {
-                Vector2 local = (map.Normalized(place.Position) - center) / span;
-                bool inside = Mathf.Abs(local.x) < .48f && Mathf.Abs(local.y) < .48f;
-                icon.gameObject.SetActive(inside);
-                if (inside) icon.anchoredPosition = (local + new Vector2(.5f, .5f)) * side;
+                Vector2 local = (map.Normalized(place.Position) - center) * side;
+                bool inside = Mathf.Abs(local.x) <= halfView.x - IconSize * .5f
+                    && Mathf.Abs(local.y) <= halfView.y - IconSize * .5f;
+                if (icon.gameObject.activeSelf != inside) icon.gameObject.SetActive(inside);
+                if (inside) icon.anchoredPosition = local;
             }
             arrow.localEulerAngles = new Vector3(0, 0, -tracked.eulerAngles.y);
-            arrow.SetAsLastSibling();
         }
     }
 }

@@ -17,11 +17,11 @@ using Alarma.Police.Editor;
 
 namespace Alarma.City.Editor
 {
-    // «Crear y probar juego»: prepara la ciudad de 2 × 2 km (kit, suelo y protagonistas), arma la escena, la comprueba y entra en Play.
+    // «Crear y probar juego»: prepara el kit y el suelo, arma la escena, la comprueba y entra en Play.
     // Si nada cambió desde la última preparación, abre la escena guardada directamente.
     public static class City25Builder
     {
-        private const string Version = "ciudad25-97"; // Pavimento, muebles de retiro y puestos de cocina.
+        private const string Version = "ciudad25-134"; // Pasto separado del pavimento y agrupado por tramos.
         private const float ActiveRadius = 420f, FarClip = 450f;
         private static bool building;
 
@@ -46,21 +46,22 @@ namespace Alarma.City.Editor
                     return;
                 }
                 Debug.Log($"Alarma: generando {Version}.");
-                recovery = new City25BuildRecovery(ready?.scene);
+                var fallback = ready ?? ReadReport(output: City25Paths.PreviousOutput) ?? ReadReport(output: City25Paths.LegacyOutput);
+                recovery = new City25BuildRecovery(fallback?.scene);
                 string output = recovery.Output;
                 PrepareOutput(output);
                 var stage = recovery.OpenStage();
-                EditorUtility.DisplayProgressBar("Ciudad 2 km", "Kit y suelo", .05f);
+                var map = City25Map.Create(output);
+                EditorUtility.DisplayProgressBar(City25Paths.DisplayName, "Kit y suelo", .05f);
                 var prefabs = City25Kit.Prepare(City25Kit.Manifest(), output);
-                EditorUtility.DisplayProgressBar("Ciudad 2 km", "Protagonistas", .45f);
+                EditorUtility.DisplayProgressBar(City25Paths.DisplayName, "Protagonistas", .45f);
                 var (roles, walkers, civilians, shoppers, guard, police) = City25Characters.Prepare(output);
                 // Reacciones de los civiles (Task 13): doble de reacción y disparador en cada prefab de civil.
                 NpcReactionAssets.Prepare(output, shoppers.Select(s => s.gameObject));
                 var city = City25Paths.Read<CityObjects>(City25Paths.Plan + "/city_objects.json");
                 var ground = City25Paths.Read<GroundManifest>(City25Paths.Ground + "/ground.json");
                 var world = City25World.Build(prefabs, city, ground);
-                EditorUtility.DisplayProgressBar("Ciudad 2 km", "Jugador, mapa y luz", .9f);
-                var map = City25Map.Create(output);
+                EditorUtility.DisplayProgressBar(City25Paths.DisplayName, "Jugador, mapa y luz", .9f);
                 var hideout = map.Places.FirstOrDefault(p => p.Category == "escondite") ?? throw new InvalidOperationException("El plano no tiene escondite.");
                 var streamer = world.Root.AddComponent<CitySectorStreamer>();
                 var settings = Settings();
@@ -74,23 +75,32 @@ namespace Alarma.City.Editor
                 var (shops, shopDoors) = City25Shops.Build(output, world, City25Paths.Read<ShopLayouts>(City25Paths.Shops + "/shop_layouts.json"), shoppers);
                 shops = shops.Concat(City25ServiceSites.Build(output, world, prefabs, shoppers)).ToArray();
                 var doors = new GameObject("Puertas").AddComponent<ReviewDoorInteraction>();
-                // E interactúa con el acceso más cercano. Las hojas abatibles también admiten empuje al acercarse.
-                var hinged = world.Places.SelectMany(p => p.instance.GetComponentsInChildren<ShopDoor>()).Union(shopDoors).ToArray();
-                var sliding = world.Places.SelectMany(p => p.instance.GetComponentsInChildren<ReviewSlidingDoor>()).ToArray();
-                doors.Configure(rig.Input, rig.Player.transform, hinged, sliding);
                 foreach (var shop in shops) shop.Traffic.ConfigureBlocker(rig.Player.transform);
-                int sentries = City25Security.Place(world, guard, police);
+                int sentries = City25Security.Place(output, world, guard, police, shoppers);
                 // Policía a pie (Task 19): prefab del agente y central que responde a las denuncias.
-                PoliceAssets.Install(output);
+                var policeResponse = PoliceAssets.Install(output);
                 // Cámaras de seguridad en los locales (Task 15): ven a quien lleva un arma en la mano y avisan.
                 int cameras = City25Cameras.Place(world);
                 // Alerta de cada local con cámaras: sigilo, sospecha, alarma, policía en camino y asalto.
                 City25Alerts.Place(world);
                 var life = City25Paths.Read<CityLife>(City25Paths.Plan + "/city_life.json");
                 var signals = City25Life.Signals(life, world.Signals);
-                City25Life.Pedestrians(output, life, signals, walkers, rig.Player.transform, shops, ShopperSettings());
-                City25Traffic.Build(output, signals, rig.Player.transform, civilians, shoppers, world);
-                ReviewPlayerRig.Lighting(180, 430);
+                City25Life.Pedestrians(output, life, signals, walkers, rig.Player.transform, shops, ShopperSettings(), world);
+                City25Traffic.Build(output, signals, rig.Player.transform, civilians, shoppers, world, policeResponse);
+                City25Grass.Build(output, world);
+                // Incluye todos los accesos preparados, también los de anexos y sectores distantes.
+                var hinged = world.Root.GetComponentsInChildren<ShopDoor>(true).Union(shopDoors).ToArray();
+                var sliding = world.Root.GetComponentsInChildren<ReviewSlidingDoor>(true);
+                doors.Configure(rig.Input, rig.Player.transform, hinged, sliding);
+                Debug.Log($"Alarma: {hinged.Length} puertas abatibles y {sliding.Length} accesos corredizos conectados al jugador.");
+                var sun = ReviewPlayerRig.Lighting(180, 430);
+                sun.color = new Color(1f, .95f, .86f);
+                sun.intensity = 1.38f;
+                sun.shadowStrength = .84f;
+                RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+                RenderSettings.ambientSkyColor = new Color(.62f, .70f, .78f);
+                RenderSettings.ambientEquatorColor = new Color(.46f, .52f, .57f);
+                RenderSettings.ambientGroundColor = new Color(.27f, .30f, .32f);
                 ReviewPlayerRig.CreateInterface(rig, streamer, doors, map, settings);
                 // Ajustes de dibujo que no cambian la imagen (sondas de luz sin hornear): medidos con PerformanceProbe.
                 City25RenderBudget.Apply(stage, output);
@@ -106,7 +116,7 @@ namespace Alarma.City.Editor
                 // La escena nueva ya está abierta y elegida: las ciudades anteriores sobran.
                 int retired = recovery.RemoveOlderRevisions();
                 if (retired > 0) Debug.Log($"Alarma: se retiraron {retired} ciudades anteriores para liberar espacio.");
-                Debug.Log($"Alarma: ciudad 2 × 2 km lista con {world.Placed} objetos en {world.Sectors.Length} sectores, {signals.Count} semáforos con ciclo, peatones en las aceras, autos con conductor, {shops.Length} locales con interior, {sentries} guardias y policías, {cameras} cámaras y {map.Places.Length} lugares en el mapa. Inicio en el escondite; M: mapa, Esc: menú.");
+                Debug.Log($"Alarma: ciudad de 1 × 1 km lista con {world.Placed} objetos en {world.Sectors.Length} sectores, {signals.Count} semáforos con ciclo, peatones en las aceras, autos con conductor, {shops.Length} locales con interior, {sentries} guardias y policías, {cameras} cámaras y {map.Places.Length} lugares en el mapa. Inicio en el escondite; M: mapa, Esc: menú.");
                 StartPlay();
             }
             catch (Exception error)
@@ -121,7 +131,7 @@ namespace Alarma.City.Editor
                         recovered = "La ciudad anterior sigue guardada. Puedes abrir su escena desde Project.";
                     }
                 }
-                if (!(error is OperationCanceledException)) { Debug.LogException(error); EditorUtility.DisplayDialog("Ciudad 2 km interrumpida", error.Message + "\n\n" + recovered + "\nRevisa Console.", "Cerrar"); }
+                if (!(error is OperationCanceledException)) { Debug.LogException(error); EditorUtility.DisplayDialog(City25Paths.DisplayName + " interrumpida", error.Message + "\n\n" + recovered + "\nRevisa Console.", "Cerrar"); }
             }
             finally { building = false; EditorUtility.ClearProgressBar(); }
         }
@@ -153,11 +163,13 @@ namespace Alarma.City.Editor
             return settings;
         }
 
-        private static City25Record ReadReport(string scene = null)
+        private static City25Record ReadReport(string scene = null, string output = null)
         {
-            var reports = new[] { City25Paths.Report }.AsEnumerable();
-            if (Directory.Exists(City25Paths.Revisions))
-                reports = reports.Concat(Directory.EnumerateDirectories(City25Paths.Revisions, "R_*")
+            string root = output ?? City25Paths.OutputForScene(scene) ?? City25Paths.Output;
+            string revisions = root + "/Revisiones";
+            var reports = new[] { root + "/BuildReport.json" }.AsEnumerable();
+            if (Directory.Exists(revisions))
+                reports = reports.Concat(Directory.EnumerateDirectories(revisions, "R_*")
                     .Select(folder => Path.Combine(folder, "BuildReport.json")));
             foreach (string report in reports.Where(File.Exists).OrderByDescending(File.GetLastWriteTimeUtc))
             {
@@ -165,7 +177,7 @@ namespace Alarma.City.Editor
                 {
                     var ready = JsonUtility.FromJson<City25Record>(File.ReadAllText(report));
                     if (ready != null && ready.complete && (scene == null || ready.scene == scene)
-                        && City25Paths.IsCityScene(ready.scene) && File.Exists(ready.scene)) return ready;
+                        && City25Paths.OutputForScene(ready.scene) == root && File.Exists(ready.scene)) return ready;
                 }
                 catch (ArgumentException) { }
                 catch (IOException) { }
@@ -225,8 +237,11 @@ namespace Alarma.City.Editor
         // Cambia cuando se regenera el plano, el kit, el suelo o el mapa: entonces hay que preparar de nuevo.
         private static string Stamp() => string.Join(",", new[]
         {
-            City25Paths.Plan + "/city_objects.json", City25Paths.Plan + "/city_life.json", City25Paths.Plan + "/city_traffic.json", City25Paths.Kit + "/kit.json", City25Paths.Kit + "/street_kit.json", City25Paths.Kit + "/district_kit.json", City25Paths.Vehicles + "/vehicle_materials.json", City25Paths.Shops + "/shop_layouts.json", City25Paths.Shops + "/hideout_materials.json", City25Paths.Shops + "/service_materials.json", City25Paths.Ground + "/ground.json", City25Paths.Map + "/map_places.json",
+            City25Paths.Plan + "/city_objects.json", City25Paths.Plan + "/city_life.json", City25Paths.Plan + "/city_traffic.json", City25Paths.Kit + "/kit.json", City25Paths.Kit + "/street_kit.json", City25Paths.Kit + "/district_kit.json", City25Paths.Vehicles + "/vehicle_materials.json", City25Paths.Shops + "/shop_layouts.json", City25Paths.Shops + "/hideout_materials.json", City25Paths.Shops + "/service_materials.json", City25Paths.Ground + "/ground.json", City25Paths.MapData + "/map_places.json",
             "Assets/Party/Data/Items/item_actions.json", // animaciones y datos de uso de los objetos (ItemActionAssets)
+            City25Paths.Details + "/grass.json", City25Paths.Shops + "/station_materials.json",
+            City25UpperShops.PlanPath, City25UpperShops.PalettePath, City25RetailStock.PlanPath, City25RetailStock.PalettePath,
+            City25Products.RetailCatalogPath,
             "Assets/Party/Art/Props/ShopObjects/catalog.json",
             "Assets/Party/Scripts/City/Editor/City25/City25Products.cs",
             ActionClips + "/item_action_clips.json",      // clips de cuerpo para usar objetos (ItemActionAnimatorAssets)
@@ -234,6 +249,9 @@ namespace Alarma.City.Editor
         }.Select(ContentHash).Concat(Directory.GetFiles(City25Paths.Shops, "Local_*.fbx").Concat(Directory.GetFiles(City25Paths.Shops, "Atencion_*.fbx")).Concat(Directory.GetFiles(ActionClips, "*.fbx"))
             .Concat(Directory.GetFiles("Assets/Party/Art/Props/ShopObjects", "*.fbx"))
             .Concat(Directory.GetFiles(City25Paths.Vehicles + "/Fuel", "*.fbx"))
+            .Concat(Directory.GetFiles(City25Paths.Ground, "*.fbx")).Concat(Directory.GetFiles(City25Paths.Navigation, "*.png"))
+            .Concat(Directory.GetFiles(City25Paths.Details, "*.fbx")).Append("Assets/Party/Art/UI/Items/Icon_Mochila.png")
+            .Append(City25Paths.Shops + "/" + City25Office.ModelId + ".fbx")
             .OrderBy(path => path, StringComparer.Ordinal).Select(ModelHash)).Concat(RigScripts.SelectMany(folder => Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories))
             .OrderBy(path => path, StringComparer.Ordinal).Select(ContentHash))
             .Concat(Directory.GetFiles("Assets/Party/Data/ShopAnimations", "*.asset").OrderBy(path => path, StringComparer.Ordinal).Select(ContentHash)));
@@ -241,7 +259,7 @@ namespace Alarma.City.Editor
         // El código de los componentes que el constructor arma y guarda en la escena (jugador, inventario e interfaz):
         // si cambia, la escena guardada queda vieja y hay que prepararla otra vez.
         private static readonly string[] RigScripts = { "Assets/Party/Scripts/Player", "Assets/Party/Scripts/UI", "Assets/Party/Scripts/City/PlaytestR7", "Assets/Party/Scripts/City/Editor/PlaytestR7", "Assets/Party/Scripts/Animation",
-                                                            "Assets/Party/Scripts/AI/Reactions", "Assets/Party/Scripts/AI/Editor", "Assets/Party/Scripts/AI/CityLifeR5", "Assets/Party/Scripts/AI/Security", "Assets/Party/Scripts/AI/Pathing", "Assets/Party/Scripts/Police" };
+                                                            "Assets/Party/Scripts/AI/Reactions", "Assets/Party/Scripts/AI/Editor", "Assets/Party/Scripts/AI/CityLifeR5", "Assets/Party/Scripts/AI/Street", "Assets/Party/Scripts/AI/Security", "Assets/Party/Scripts/AI/Pathing", "Assets/Party/Scripts/Police" };
         private const string ActionClips = "Assets/Party/Art/Characters/Animations";
 
         private static string ModelHash(string path)

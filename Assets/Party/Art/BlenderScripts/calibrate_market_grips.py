@@ -1,5 +1,5 @@
 """Calibra los dedos contra la superficie de los FBX activos en una escena aparte."""
-import bpy, json
+import bpy, json, sys
 from pathlib import Path
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
@@ -10,19 +10,15 @@ source = here / 'build_hand_poses.py'
 ns = {'__file__': str(source)}
 exec(source.read_text(encoding='utf-8').split('\nPOSES = ')[0], ns)
 Hand, chain, fingers = ns['Hand'], ns['chain'], ns['FINGERS']
-scene = bpy.data.scenes.new('Mercado_Agarres_FBXR')
-bpy.context.window.scene = scene
 catalog = art / 'Characters/Animations/hand_poses.json'
-data = json.loads(catalog.read_text(encoding='utf-8'))
 rigs = sorted((art / 'Characters/Cast').glob('NPC*.fbx'))
-products = ('LataCola', 'Aceite', 'Cereal', 'Billetes')
 
-def fit(hand, path, product):
+def fit(hand, path, product, fresh=False):
     before = set(bpy.data.objects)
     bpy.ops.import_scene.fbx(filepath=str(path))
     objects = set(bpy.data.objects) - before
     root = bpy.data.objects.new('Revision_' + product, None)
-    scene.collection.objects.link(root)
+    bpy.context.scene.collection.objects.link(root)
     for obj in objects:
         if obj.parent not in objects:
             world = obj.matrix_world.copy()
@@ -31,7 +27,7 @@ def fit(hand, path, product):
     bpy.context.view_layer.update()
     vertices, faces = [], []
     for obj in objects:
-        if obj.type != 'MESH':
+        if obj.type != 'MESH' or (fresh and not obj.name.startswith('Envase')):
             continue
         start = len(vertices)
         vertices.extend(obj.matrix_world @ v.co for v in obj.data.vertices)
@@ -49,6 +45,9 @@ def fit(hand, path, product):
             grip.z = .058
         normal = Vector((-1 if grip.x > 0 else 1,0,0))
         direction = Vector((0,-1,0))
+        if fresh:
+            direction.negate()
+            grip -= normal * .008
     frame = ns['Matrix']
     def basis(f, n):
         n = (n - f * n.dot(f)).normalized()
@@ -76,7 +75,7 @@ def fit(hand, path, product):
                     if hit is not None:
                         distances.append(distance if (point-hit).dot(outward) >= 0 else -distance)
                 return min(distances, default=1.)
-            clearance = min(.006, gap())
+            clearance = min(.009 if fresh else .006, gap())
             safe = 0
             for angle in range(2, limits[i] + 1, 2):
                 hand.b[name].matrix_basis = before
@@ -90,18 +89,45 @@ def fit(hand, path, product):
             hand.bend(name, safe)
             values.append(safe)
         angles[finger.lower()] = values
-    return angles
+    return angles, root
 
-hands = []
-for i, product in enumerate(products):
-    hand = Hand(rigs[0], Vector((0, i * 2, 0)))
-    path = art / 'Props' / ('Prop_CashStack.fbx' if product == 'Billetes' else 'ShopObjects/' + product + '.fbx')
-    angles = fit(hand, path, product)
-    hands.append(hand)
-    name = 'Mercado_' + product
-    data['poses'] = [p for p in data['poses'] if p['id'] != name] + [dict(id=name, **angles)]
-    data['objects'] = [o for o in data['objects'] if o['id'] != product] + [dict(id=product, pose=name)]
-    print(product, angles)
-catalog.write_text(json.dumps(data, indent=1) + '\n', encoding='utf-8')
-ns['render']('mercado_fbx_costado.png', hands, 'costado')
-ns['render']('mercado_fbx_palma.png', hands, 'palma')
+
+def calibrate(products, fresh=False):
+    bpy.context.window.scene = bpy.data.scenes.new('Agarres de frescos' if fresh else 'Mercado_Agarres_FBXR')
+    data = json.loads(catalog.read_text(encoding='utf-8'))
+    hands = []
+    for i, product in enumerate(products):
+        hand = Hand(rigs[i % 2 if fresh else 0], Vector((0, i * 2, 0)))
+        path = art / 'Props' / ('Prop_CashStack.fbx' if product == 'Billetes' else 'ShopObjects/' + product + '.fbx')
+        angles, prop = fit(hand, path, product, fresh)
+        hands.append(hand)
+        name = 'Mercado_' + product
+        data['poses'] = [p for p in data['poses'] if p['id'] != name] + [dict(id=name, **angles)]
+        data['objects'] = [o for o in data['objects'] if o['id'] != product] + [dict(id=product, pose=name)]
+        if fresh:
+            # Ciclo de revisión del cierre sobre la malla. Unity aplica estos ángulos tras alcanzar el punto de contacto.
+            for finger in fingers:
+                for bone_name in chain(finger):
+                    bone = hand.b[bone_name]
+                    bone.keyframe_insert(data_path='rotation_quaternion', frame=18)
+                    bone.rotation_quaternion.identity()
+                    bone.keyframe_insert(data_path='rotation_quaternion', frame=9)
+            prop['Producto'] = product
+        print(product, angles)
+    catalog.write_text(json.dumps(data, indent=1) + '\n', encoding='utf-8')
+    if fresh:
+        bpy.context.scene.frame_end = 18
+        bpy.context.scene.frame_set(18)
+    else:
+        ns['render']('mercado_fbx_costado.png', hands, 'costado')
+        ns['render']('mercado_fbx_palma.png', hands, 'palma')
+    return hands
+
+
+if __name__ == '__main__':
+    if '--fresh' in sys.argv:
+        sys.path.insert(0, str(here))
+        from build_retail_stock import FRESH
+        calibrate([product[0] for product in FRESH], fresh=True)
+    else:
+        calibrate(('LataCola', 'Aceite', 'Cereal', 'Billetes'))

@@ -7,7 +7,7 @@ namespace Alarma.AI.CityLife
         public CityPoint(float x,float y,float z){X=x;Y=y;Z=z;}
     }
     public interface IPedestrianMotor {bool MoveTo(CityPoint destination);bool HasArrived{get;}void Stop();}
-    public enum PedestrianState {Inactive,Walking,WaitingForEntry,Entering,Browsing,PickingUp,WaitingForSpace,Queueing,Placing,Scanning,Paying,ReceivingReceipt,Collecting,ClearingCounter,Leaving,Resting,Failed,Completed,ApproachingCounter,UsingService,ApproachingBarter,Bartering,InspectingGarment,ApproachingFittingRoom,TryingOn,LeavingFittingRoom,WalkingToTable,ServingMeal,SittingDown,Eating,StandingUp}
+    public enum PedestrianState {Inactive,Walking,WaitingForEntry,Entering,Browsing,PickingUp,WaitingForSpace,Queueing,Placing,Scanning,Paying,ReceivingReceipt,Collecting,ClearingCounter,Leaving,Resting,Failed,Completed,ApproachingCounter,UsingService,ApproachingBarter,Bartering,InspectingGarment,ApproachingFittingRoom,TryingOn,LeavingFittingRoom,WalkingToTable,ServingMeal,SittingDown,Eating,StandingUp,WaitingForMeal,WalkingToPickup,WaitingAtTable}
     public sealed class PedestrianPlan
     {
         public CityPoint[] Walk=Array.Empty<CityPoint>(),Entry=Array.Empty<CityPoint>(),BrowseStations=Array.Empty<CityPoint>(),Exit=Array.Empty<CityPoint>();
@@ -25,9 +25,14 @@ namespace Alarma.AI.CityLife
         internal FittingRoomReservations FittingRooms;
         internal DiningReservations Dining;
         internal float MealSeconds;
+        internal bool KitchenRequired;
+        internal CityPoint? CoffeePickup, FoodPickup;
+        internal CityPoint[] MealWaiting = Array.Empty<CityPoint>();
+        internal int[] TableServiceSeats = Array.Empty<int>();
         internal int MenuItem;
         internal int GarmentStations;
         internal int PreferredStation = -1;
+        internal int FirstUpperStation = -1, FirstUpperCheckout;
         internal float InspectSeconds = 1.65f, FittingSeconds = 4.2f;
         internal bool TryGarment;
         public int WalletCents=10000;
@@ -39,12 +44,15 @@ namespace Alarma.AI.CityLife
         internal const float SitSeconds = 1.35f, StandSeconds = 1.25f;
         private readonly CityPoint[] approaches, counterExits;
         private readonly int?[] owners;
+        private readonly int[] tables;
+        private readonly System.Collections.Generic.HashSet<int> dirtyTables = new();
 
-        internal DiningReservations(CityPoint[] approaches, CityPoint[] counterExits)
+        internal DiningReservations(CityPoint[] approaches, CityPoint[] counterExits, int[] tableIds = null)
         {
             this.approaches = approaches;
             this.counterExits = counterExits;
             owners = new int?[approaches.Length];
+            tables = tableIds;
         }
 
         internal CityPoint Approach(int seat) => approaches[seat];
@@ -55,14 +63,42 @@ namespace Alarma.AI.CityLife
         {
             int seat = Array.IndexOf(owners, customer);
             if (seat >= 0) return seat;
-            seat = Array.IndexOf(owners, null);
-            if (seat >= 0) owners[seat] = customer;
-            return seat;
+            for (int i = 0; i < owners.Length; i++)
+            {
+                if (!Available(i)) continue;
+                owners[i] = customer;
+                return i;
+            }
+            return -1;
+        }
+
+        internal int Reserve(int customer, int[] suitable)
+        {
+            foreach (int seat in suitable)
+            {
+                if (!Available(seat)) continue;
+                owners[seat] = customer;
+                return seat;
+            }
+            return -1;
         }
 
         internal void Release(int seat, int customer)
         {
             if (seat >= 0 && owners[seat] == customer) owners[seat] = null;
+        }
+
+        private bool Available(int seat) => !owners[seat].HasValue && (tables == null || !dirtyTables.Contains(tables[seat]));
+
+        internal void MarkDirty(int table) => dirtyTables.Add(table);
+        internal void MarkClean(int table) => dirtyTables.Remove(table);
+
+        internal bool CanClean(int table)
+        {
+            if (tables == null || !dirtyTables.Contains(table)) return false;
+            for (int i = 0; i < tables.Length; i++)
+                if (tables[i] == table && owners[i].HasValue) return false;
+            return true;
         }
     }
 
@@ -118,13 +154,25 @@ namespace Alarma.AI.CityLife
         private int fittingRoom = -1;
         internal int DiningSeat { get; private set; } = -1;
         internal bool OrdersFood => plan.Dining != null;
+        private void RefundPendingMeal()
+        {
+            if (!OrdersFood || session?.Stage != ShoppingStage.Paid) return;
+            service.CancelUncollected(id);
+            plan.WalletCents = session.WalletCents;
+        }
+        internal bool CoffeeOrder => plan.CoffeePickup.HasValue;
+        internal bool HasMealPickup => plan.CoffeePickup.HasValue || plan.FoodPickup.HasValue;
+        internal bool MealReady { get; set; }
+        internal bool MealFailed { get; set; }
+        internal bool TableService { get; private set; }
         internal int MenuItem => plan.MenuItem;
-        internal bool AtTable => State is PedestrianState.ServingMeal or PedestrianState.SittingDown or PedestrianState.Eating or PedestrianState.StandingUp;
+        internal bool AtTable => State is PedestrianState.ServingMeal or PedestrianState.SittingDown or PedestrianState.WaitingAtTable
+            or PedestrianState.Eating or PedestrianState.StandingUp;
         internal float SeatProgress => State switch
         {
-            PedestrianState.SittingDown => CounterChoreography.Blend(time / DiningReservations.SitSeconds),
-            PedestrianState.ServingMeal or PedestrianState.Eating => 1f,
-            PedestrianState.StandingUp => 1f - CounterChoreography.Blend(time / DiningReservations.StandSeconds),
+            PedestrianState.SittingDown => Math.Min(1f, time / DiningReservations.SitSeconds),
+            PedestrianState.Eating or PedestrianState.WaitingAtTable => 1f,
+            PedestrianState.StandingUp => Math.Max(0f, 1f - time / DiningReservations.StandSeconds),
             _ => 0f
         };
         internal bool MealServed { get; set; }
@@ -239,7 +287,11 @@ namespace Alarma.AI.CityLife
                     Change(PedestrianState.WaitingForSpace);
                     break;
                 case PedestrianState.WaitingForSpace:
-                    int choice=lanes.Choose();if(choice>=0 && lanes[choice].TryJoin(id)){lane=choice;queueIndex=-1;Change(PedestrianState.Queueing);UpdateQueue();}
+                    int firstUpper = plan.FirstUpperCheckout;
+                    int choice = firstUpper <= 0 ? lanes.Choose()
+                        : session.Station >= plan.FirstUpperStation ? lanes.Choose(firstUpper, lanes.Count) : lanes.Choose(0, firstUpper);
+                    if (choice >= 0 && lanes[choice].TryJoin(id))
+                    { lane=choice;queueIndex=-1;Change(PedestrianState.Queueing);UpdateQueue(); }
                     else if(time>plan.QueueTimeout)BeginExit();break;
                 case PedestrianState.Queueing:
                     if(time>plan.QueueTimeout){BeginExit();break;}UpdateQueue();
@@ -256,15 +308,24 @@ namespace Alarma.AI.CityLife
                 case PedestrianState.Scanning:
                     if(time>=timing.Scan){if(service.Scan(id))Change(PedestrianState.Paying);else Fail();}break;
                 case PedestrianState.Paying:
-                    if(time>=timing.Pay){if(service.Pay(id)){if (!service.IsWithdrawal) Purchased?.Invoke();plan.WalletCents=session.WalletCents;Change(session.ChangeCents > 0 || service.IsWithdrawal ? PedestrianState.ReceivingReceipt : PedestrianState.Collecting);}else BeginExit();}break;
-                case PedestrianState.ReceivingReceipt:if(time>=timing.Change)Change(PedestrianState.Collecting);break;
+                    if(time>=timing.Pay){if(service.Pay(id)){if (!service.IsWithdrawal) Purchased?.Invoke();plan.WalletCents=session.WalletCents;if (session.ChangeCents > 0 || service.IsWithdrawal) Change(PedestrianState.ReceivingReceipt); else AfterPayment();}else BeginExit();}break;
+                case PedestrianState.ReceivingReceipt:if(time>=timing.Change)AfterPayment();break;
+                case PedestrianState.WaitingForMeal:
+                    if (MealReady) GoToPickup();
+                    else if (MealFailed || time >= 46f) CancelMeal();
+                    break;
+                case PedestrianState.WalkingToPickup:
+                    if (motor.HasArrived) { motor.Stop(); Change(PedestrianState.Collecting); }
+                    else if (time > 18f) CancelMeal();
+                    break;
                 case PedestrianState.Collecting:
                     if (time < timing.Bag) break;
-                    if (!service.Collect(id)) { Fail(); break; }
+                    bool collected = HasMealPickup ? MealReady && service.CollectPreparedMeal(id) : service.Collect(id);
+                    if (!collected) { Fail(); break; }
                     point = 0;
                     if (plan.MealSeconds > 0f) DiningSeat = plan.Dining.Reserve(id);
                     Change(PedestrianState.ClearingCounter);
-                    Move(DiningSeat >= 0 ? plan.Dining.CounterExit(lane) : plan.Exit[0]);
+                    Move(DiningSeat < 0 ? plan.Exit[0] : HasMealPickup ? plan.Dining.Approach(DiningSeat) : plan.Dining.CounterExit(lane));
                     break;
                 case PedestrianState.ClearingCounter:
                     if (Timeout() || !motor.HasArrived) break;
@@ -275,18 +336,30 @@ namespace Alarma.AI.CityLife
                     Move(plan.Dining.Approach(DiningSeat));
                     break;
                 case PedestrianState.WalkingToTable:
-                    if (time > plan.TravelTimeout) { LeaveWithMeal(); break; }
+                    if (time > plan.TravelTimeout) { if (TableService) CancelMeal(); else LeaveWithMeal(); break; }
                     if (!motor.HasArrived) break;
                     motor.Stop();
                     MealServed = false;
-                    Change(PedestrianState.SittingDown);
+                    Change(TableService ? PedestrianState.SittingDown : PedestrianState.ServingMeal);
                     break;
                 case PedestrianState.SittingDown:
-                    if (time >= DiningReservations.SitSeconds) Change(PedestrianState.ServingMeal);
+                    if (time >= DiningReservations.SitSeconds) Change(TableService ? PedestrianState.WaitingAtTable : PedestrianState.Eating);
+                    break;
+                case PedestrianState.WaitingAtTable:
+                    if (MealReady && service.CollectPreparedMeal(id))
+                    {
+                        MealServed = true;
+                        Change(PedestrianState.Eating);
+                    }
+                    else if (MealFailed || time >= 55f)
+                    {
+                        RefundPendingMeal();
+                        Change(PedestrianState.StandingUp);
+                    }
                     break;
                 case PedestrianState.ServingMeal:
-                    if (MealServed) Change(PedestrianState.Eating);
-                    else if (time >= 4f) Change(PedestrianState.StandingUp);
+                    if (MealServed) Change(PedestrianState.SittingDown);
+                    else if (time >= 4f) LeaveWithMeal();
                     break;
                 case PedestrianState.Eating:
                     if (time >= plan.MealSeconds && (!MealUseActive || time >= plan.MealSeconds + 5f))
@@ -294,7 +367,7 @@ namespace Alarma.AI.CityLife
                     break;
                 case PedestrianState.StandingUp:
                     if (time < DiningReservations.StandSeconds) break;
-                    if (MealServed) BeginExit();
+                    if (MealServed || TableService) BeginExit();
                     else LeaveWithMeal();
                     break;
                 case PedestrianState.Leaving:
@@ -302,6 +375,42 @@ namespace Alarma.AI.CityLife
                 case PedestrianState.Resting:
                     if(time>=plan.RestSeconds){session=null;point=0;Change(PedestrianState.Walking);Move(plan.Walk[0]);}break;
             }
+        }
+        private void AfterPayment()
+        {
+            if (plan.MealSeconds > 0f && plan.TableServiceSeats.Length > 0)
+            {
+                DiningSeat = plan.Dining.Reserve(id, plan.TableServiceSeats);
+                if (DiningSeat >= 0)
+                {
+                    TableService = true;
+                    lanes.Release(id);
+                    Change(PedestrianState.WalkingToTable);
+                    Move(plan.Dining.Approach(DiningSeat));
+                    return;
+                }
+            }
+            if (!plan.KitchenRequired || MealReady) { GoToPickup(); return; }
+            Change(PedestrianState.WaitingForMeal);
+            if (HasMealPickup && plan.MealWaiting.Length > 0)
+            {
+                Move(plan.MealWaiting[(id - 1) % plan.MealWaiting.Length]);
+                lanes.Release(id);
+            }
+        }
+
+        private void GoToPickup()
+        {
+            if ((plan.CoffeePickup ?? plan.FoodPickup) is not CityPoint pickup) { Change(PedestrianState.Collecting); return; }
+            lanes.Release(id);
+            Change(PedestrianState.WalkingToPickup);
+            Move(pickup);
+        }
+
+        private void CancelMeal()
+        {
+            RefundPendingMeal();
+            BeginExit();
         }
         // Mira los puestos ajenos un rato más corto; si uno está ocupado demasiado tiempo pasa al siguiente.
         // En su puesto decide: toma el producto o se va sin comprar.
@@ -399,6 +508,14 @@ namespace Alarma.AI.CityLife
             if (session != null) plan.WalletCents = session.WalletCents;
             BeginExit();
         }
+
+        internal void AbandonUnavailablePurchase()
+        {
+            if (session == null || session.BrowsingOnly || HoldingBag) return;
+            service.CancelUncollected(id);
+            plan.WalletCents = session.WalletCents;
+            BeginExit(direct: true);
+        }
         public void ReturnFromEntrance()
         {
             if (!plan.OneVisit || State != PedestrianState.Entering) return;
@@ -452,9 +569,10 @@ namespace Alarma.AI.CityLife
         {
             plan.Dining?.Release(DiningSeat, id);
             DiningSeat = -1;
+            TableService = false;
         }
 
-        private void Fail(){ReleaseFittingRoom();ReleaseSeat();lanes.Release(id);service.Release(id);motor.Stop();Change(PedestrianState.Failed);Failed?.Invoke();}
-        public void Reset(){ReleaseFittingRoom();ReleaseSeat();lanes.Release(id);service.Release(id);motor.Stop();session=null;queueIndex=-1;lane=-1;Change(PedestrianState.Inactive);}
+        private void Fail(){RefundPendingMeal();ReleaseFittingRoom();ReleaseSeat();lanes.Release(id);service.Release(id);motor.Stop();Change(PedestrianState.Failed);Failed?.Invoke();}
+        public void Reset(){RefundPendingMeal();ReleaseFittingRoom();ReleaseSeat();lanes.Release(id);service.Release(id);motor.Stop();session=null;queueIndex=-1;lane=-1;Change(PedestrianState.Inactive);}
     }
 }

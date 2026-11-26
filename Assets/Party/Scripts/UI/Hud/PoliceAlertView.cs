@@ -28,7 +28,8 @@ namespace Alarma.UI.Hud
 
         private void OnResponse(PoliceResponse state)
         {
-            label.text = state.Phase == PoliceResponsePhase.OnTheWay ? "Policía en camino: " + state.SecondsToArrive + " s"
+            label.text = state.Phase == PoliceResponsePhase.OnTheWay
+                ? (state.SecondsToArrive > 0 ? "Policía en camino · " + state.SecondsToArrive + " s" : "Policía en camino")
                        : state.Phase == PoliceResponsePhase.OnScene ? "¡Llegó la policía!" : "La policía se retiró";
             until = Time.unscaledTime + (state.Phase == PoliceResponsePhase.OnTheWay ? 1.6f : Seconds);
         }

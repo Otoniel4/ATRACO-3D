@@ -29,6 +29,7 @@ namespace Alarma.Player.Items
         public int HotbarSize => hotbar.Length;
         public int BackpackSize => backpackSize;
         public string Label(int slot) => hotbar[slot].label;
-        public bool Accepts(int slot, ItemCategory category) => hotbar[slot].any || hotbar[slot].category == category;
+        public bool Accepts(int slot, ItemCategory category)
+            => category != ItemCategory.Equipment && (hotbar[slot].any || hotbar[slot].category == category);
     }
 }

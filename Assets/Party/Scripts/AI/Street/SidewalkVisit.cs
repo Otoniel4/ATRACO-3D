@@ -10,6 +10,8 @@ namespace Alarma.AI.Street
     {
         [SerializeField] private ShopActivity shop;
         [SerializeField] private int node, walkPoint, preferredInside;
+        [SerializeField] private int initialInside;
+        [SerializeField] private bool priority;
         [SerializeField] private Vector3 approach;
         [SerializeField] private int[] returnNodes = Array.Empty<int>();
         // Reservas de la partida en curso; no se guardan en la escena.
@@ -20,7 +22,8 @@ namespace Alarma.AI.Street
         private float lastDispatchAt = float.NegativeInfinity;
         private float purchaseCredit = .5f;
 
-        public SidewalkVisit(ShopActivity activity, int streetNode, int marker, Vector3 feet, int[] alternatives = null, int preferredInside = 0)
+        public SidewalkVisit(ShopActivity activity, int streetNode, int marker, Vector3 feet, int[] alternatives = null,
+            int preferredInside = 0, int initialInside = 0, bool priority = false)
         {
             shop = activity;
             node = streetNode;
@@ -28,14 +31,27 @@ namespace Alarma.AI.Street
             approach = feet;
             returnNodes = alternatives ?? Array.Empty<int>();
             this.preferredInside = preferredInside;
+            this.initialInside = initialInside;
+            this.priority = priority;
         }
 
         public ShopActivity Shop => shop;
         public int Node => node;
         public int WalkPoint => walkPoint;
         public Vector3 Approach => approach;
+        internal bool Priority => priority;
         internal bool QueuesAtEntrance => preferredInside > 0;
-        internal int Customers => customers?.Count ?? 0;
+        internal int IncomingCount
+        {
+            get
+            {
+                int count = 0;
+                if (customers != null)
+                    foreach (var customer in customers)
+                        if (customer.IsApproachingVisit) count++;
+                return count;
+            }
+        }
         internal int InsideCount
         {
             get
@@ -49,7 +65,8 @@ namespace Alarma.AI.Street
         }
         internal int ReturnCount => 1 + returnNodes.Length;
         internal int ReturnNode(int choice) => choice == 0 ? node : returnNodes[choice - 1];
-        private float BuyChance(float chance) => shop.DiningSeatCount > 0 ? Mathf.Max(.90f, chance) : chance;
+        private float BuyChance(float chance) => shop.Tasks.IsWithdrawal ? 1f
+            : shop.DiningSeatCount > 0 ? Mathf.Max(.90f, chance) : chance;
         internal bool WantsToBuy(float chance) => purchaseCredit + BuyChance(chance) >= 1f;
         internal void RecordEntry(float chance)
         {
@@ -57,22 +74,16 @@ namespace Alarma.AI.Street
             if (purchaseCredit >= 1f) purchaseCredit -= 1f;
         }
 
-        internal int CompareDemand(SidewalkVisit other)
+        internal int CompareDemand(SidewalkVisit other, int capacity)
         {
-            int emptyFirst = (Customers != 0).CompareTo(other.Customers != 0);
-            return emptyFirst != 0 ? emptyFirst : lastDispatchAt.CompareTo(other.lastDispatchAt);
-        }
-
-        internal bool HasIncomingRoom
-        {
-            get
-            {
-                if (customers == null) return true;
-                int incoming = 0;
-                foreach (var customer in customers)
-                    if (customer.IsApproachingVisit && ++incoming >= 3) return false;
-                return true;
-            }
+            int total = InsideCount + IncomingCount;
+            int otherTotal = other.InsideCount + other.IncomingCount;
+            int emptyFirst = (total != 0).CompareTo(otherTotal != 0);
+            if (emptyFirst != 0) return emptyFirst;
+            bool needsVisitors = priority && total < DesiredInside(capacity);
+            bool otherNeedsVisitors = other.priority && otherTotal < other.DesiredInside(capacity);
+            int priorityFirst = otherNeedsVisitors.CompareTo(needsVisitors);
+            return priorityFirst != 0 ? priorityFirst : lastDispatchAt.CompareTo(other.lastDispatchAt);
         }
 
         internal bool HasExitAtDoor
@@ -119,9 +130,7 @@ namespace Alarma.AI.Street
         internal bool Open => !alarmActive && shop != null && shop.isActiveAndEnabled && shop.IsConfigured;
         internal void SetAlarm(bool active) => alarmActive = active;
 
-        internal bool Available(int capacity) => Open && HasRoom(capacity) && HasIncomingRoom && Time.time >= availableAt;
-
-        internal bool HasRoom(int capacity) => Customers < Limit(capacity);
+        internal bool HasRoom(int capacity) => InsideCount + IncomingCount < Limit(capacity);
         internal int Limit(int capacity)
             => Math.Min(capacity, shop.IsService || shop.StationCount == 1 ? shop.StationCount
                 : shop.StationCount + shop.CheckoutCount + Math.Min(5, shop.DiningSeatCount));
@@ -131,18 +140,23 @@ namespace Alarma.AI.Street
                 : Math.Min(Limit(capacity), preferredInside > 0 ? preferredInside
                     : Math.Min(5, Math.Max(2, shop.CheckoutCount + shop.StationCount / 5)));
 
+        internal int InitialInside(int capacity)
+            => Math.Min(DesiredInside(capacity), Math.Min(Limit(capacity) - 1,
+                initialInside > 0 ? initialInside : shop.DiningSeatCount > 0 ? 3 : 2));
+
         internal bool CanDispatch(int capacity)
         {
             if (!Open || Time.time < availableAt) return false;
-            if (HasRoom(capacity)) return HasIncomingRoom;
-            if (Customers != Limit(capacity)) return false;
+            int incoming = IncomingCount;
+            if (incoming >= 3) return false;
+            if (InsideCount + incoming < Limit(capacity)) return true;
+            if (incoming > 0 || customers == null) return false;
 
             // Adelanta un relevo si una visita ya termina y nadie más viene en camino.
             bool finishing = false;
             foreach (var customer in customers)
             {
-                if (customer.IsApproachingVisit) return false;
-                finishing |= customer.IsFinishingVisit;
+                finishing |= customer.IsInsideVisit && customer.IsFinishingVisit;
             }
             return finishing;
         }
@@ -172,9 +186,9 @@ namespace Alarma.AI.Street
     // Busca locales alcanzables por el mismo lado de la calle. Cada local admite pocos clientes a la vez.
     internal sealed class SidewalkVisitPlanner
     {
-        public const float ArrivalSpacing = 2.5f;
+        public const float ArrivalSpacing = 2.0f;
         private const int SearchLimit = 240;
-        private const float SearchRadius = 55f;
+        private const float SearchRadius = 70f;
         private readonly Queue<int> pending = new Queue<int>();
         private readonly Dictionary<int, int> cameFrom = new Dictionary<int, int>();
         private readonly List<int> order = new List<int>();
@@ -182,28 +196,6 @@ namespace Alarma.AI.Street
         public SidewalkVisitPlanner(int customersPerShop = 1) => Capacity = Math.Max(1, customersPerShop);
 
         public int Capacity { get; }
-
-        // Da turno a los locales que llevan más tiempo sin recibir a alguien. A igual turno, prima un trayecto corto.
-        public SidewalkVisit Find(SidewalkGraph graph, int from, SidewalkVisit[] visits, List<int> path)
-        {
-            path.Clear();
-            if (visits.Length == 0) return null;
-            Explore(graph, from);
-            SidewalkVisit best = null;
-            float bestDistance = float.PositiveInfinity;
-            Vector3 origin = graph.Position(from);
-            foreach (var visit in visits)
-            {
-                if (visit == null || !cameFrom.ContainsKey(visit.Node) || !visit.Available(Capacity)) continue;
-                float distance = (graph.Position(visit.Node) - origin).sqrMagnitude;
-                int demand = best == null ? -1 : visit.CompareDemand(best);
-                if (demand > 0 || demand == 0 && distance >= bestDistance) continue;
-                best = visit;
-                bestDistance = distance;
-            }
-            if (best != null) Trace(from, best.Node, path);
-            return best;
-        }
 
         // Ruta por la misma acera hacia un local concreto: la usan los clientes que envía la población.
         public bool Route(SidewalkGraph graph, int from, SidewalkVisit target, List<int> path)

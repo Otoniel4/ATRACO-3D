@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.Animations;
 using UnityEngine;
 using Alarma.AI.Reactions;
 using Alarma.AI.Security;
@@ -16,6 +17,7 @@ namespace Alarma.AI.Editor
     public static class GuardAssets
     {
         private const string Clips = "Assets/Party/Art/Characters/Animations/Alarma_NpcReactions_Men.fbx";
+        private const string CrossedArms = "Assets/Party/Art/Characters/Animations/Security_ArmsFolded.fbx";
         private const string Baton = "Assets/Party/Art/Weapons/Weapon_Baton.fbx";
         private const string SettingsPath = "Assets/Party/Data/NPC/Guardias.asset";
         private const int NpcLayer = 29;
@@ -25,16 +27,11 @@ namespace Alarma.AI.Editor
             [GuardPose.LevantarseEspalda] = "LevantarseEspalda", [GuardPose.LevantarseBoca] = "LevantarseBoca",
         };
 
-        // Devuelve el prefab del guardia, o null si faltan los clips (entonces queda el guardia de adorno).
-        public static GameObject MakeGuard(string output, string id)
+        public static GameObject MakeGuard(string output, string id, Action<GameObject> adaptVisual = null)
         {
-            if (!File.Exists(Clips))
-            {
-                Debug.LogWarning("Faltan los clips de build_npc_reaction_clips.py: los guardias no defenderán su local.");
-                return null;
-            }
-            ClipRemapper.ConfigureImport(Clips, name => false);
-            var settings = LoadOrCreateSettings();
+            bool canDefend = File.Exists(Clips);
+            if (!canDefend)
+                Debug.LogWarning("Faltan los clips de reacción: los guardias permanecerán en sus puestos.");
             string modelPath = output + "/Art/Characters/" + id + ".fbx";
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath) ?? throw new FileNotFoundException("Falta el modelo del guardia", modelPath);
             var root = new GameObject("Guardia_" + id) { layer = NpcLayer };
@@ -44,6 +41,7 @@ namespace Alarma.AI.Editor
                 capsule.height = 1.75f; capsule.radius = .28f; capsule.center = new Vector3(0f, .875f, 0f);
                 var visual = (GameObject)PrefabUtility.InstantiatePrefab(model);
                 visual.transform.SetParent(root.transform, false);
+                adaptVisual?.Invoke(visual);
                 foreach (var t in visual.GetComponentsInChildren<Transform>(true))
                 {
                     t.gameObject.layer = NpcLayer;
@@ -58,35 +56,74 @@ namespace Alarma.AI.Editor
                 string folder = output + "/Controllers/Guardias/" + id;
                 Directory.CreateDirectory(folder);
                 var rootBone = ClipRemapper.RootBone(animator.transform) ?? throw new InvalidOperationException(id + " no tiene el esqueleto del pack.");
-                var pack = AssetDatabase.LoadAllAssetsAtPath(Clips).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal)).ToDictionary(c => c.name);
-                // Reposo, caminar y correr: los de la Universal Animation Library si están; si no, los del modelo.
-                var better = LocomotionClips.For(animator, folder + "/Locomocion");
-                Motion Move(string mode, string fallback) => better?.Invoke(mode) ?? Own(fallback);
-                var motions = new Dictionary<GuardPose, Motion>
-                {
-                    [GuardPose.Quieto] = Move("Idle", "Idle"), [GuardPose.Caminar] = Move("Walk", "Walk"), [GuardPose.Correr] = Move("Sprint", "Run"),
-                    [GuardPose.Golpear] = Own("Punch_Right"), // del pack: el brazo derecho lanza el golpe; la porra la mueve GuardBody
-                };
-                foreach (var entry in Made)
-                {
-                    var clip = pack.TryGetValue(entry.Value, out var found) ? found : throw new InvalidOperationException("Falta el clip " + entry.Value + " en " + Clips);
-                    motions[entry.Key] = ClipRemapper.Remap(clip, animator.transform, rootBone, folder + "/" + entry.Value + ".anim", false);
-                }
-                animator.runtimeAnimatorController = PoseController.Create(folder + "/Guardia_" + id + ".controller", GuardBody.Parameter, motions,
-                    GuardPose.Quieto, pose => pose == GuardPose.LevantarseEspalda || pose == GuardPose.LevantarseBoca);
+                var watch = LoadPostPose(animator, rootBone, folder);
+                animator.runtimeAnimatorController = MakeController(animator, rootBone, folder, id, Own, watch, canDefend);
                 // Cuerpo con física armado sobre el reposo: las articulaciones nacen con el cuerpo de pie y los brazos abajo.
                 Own("Idle").SampleAnimation(animator.gameObject, 0f);
-                var ragdoll = root.AddComponent<NpcRagdoll>();
-                ragdoll.Build(animator, capsule);
-                var body = root.AddComponent<GuardBody>();
-                body.Configure(animator, MakeBaton(visual.transform, id));
-                var motor = root.AddComponent<NpcFleeMotor>();
-                var look = root.AddComponent<SentryLook>();
-                root.AddComponent<SecurityGuard>().Configure(settings, motor, body, ragdoll, look, EventAssets.Suspects(), EventAssets.Noise(), EventAssets.CrimeReports());
+                var physical = root.AddComponent<Rigidbody>();
+                physical.isKinematic = true;
+                physical.useGravity = false;
+                physical.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+                var contactShapes = root.AddComponent<GuardArmContacts>().Configure(animator, capsule);
+                if (canDefend)
+                {
+                    var ragdoll = root.AddComponent<NpcRagdoll>();
+                    ragdoll.Build(animator, capsule, contactShapes);
+                    var body = root.AddComponent<GuardBody>();
+                    body.Configure(animator, MakeBaton(visual.transform, id));
+                    var motor = root.AddComponent<NpcFleeMotor>();
+                    root.AddComponent<SecurityGuard>().Configure(LoadOrCreateSettings(), motor, body, ragdoll, null,
+                        EventAssets.Suspects(), EventAssets.Noise(), EventAssets.CrimeReports());
+                }
+                // Los colisionadores se calibran en reposo y el prefab se guarda con los brazos cruzados.
+                watch.SampleAnimation(animator.gameObject, 0f);
                 Directory.CreateDirectory(output + "/Prefabs");
                 return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/Guardia_" + id + ".prefab");
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        private static AnimatorController MakeController(Animator animator, Transform rootBone, string folder, string id,
+            Func<string, AnimationClip> own, AnimationClip watch, bool canDefend)
+        {
+            string path = folder + "/Guardia_" + id + ".controller";
+            if (!canDefend)
+            {
+                var controller = AnimatorController.CreateAnimatorControllerAtPathWithClip(path, watch);
+                controller.AddParameter(GuardBody.Parameter, AnimatorControllerParameterType.Int);
+                return controller;
+            }
+
+            ClipRemapper.ConfigureImport(Clips, name => false);
+            var pack = AssetDatabase.LoadAllAssetsAtPath(Clips).OfType<AnimationClip>()
+                .Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal)).ToDictionary(c => c.name);
+            var better = LocomotionClips.For(animator, folder + "/Locomocion");
+            Motion Move(string mode, string fallback) => better?.Invoke(mode) ?? own(fallback);
+            var motions = new Dictionary<GuardPose, Motion>
+            {
+                [GuardPose.Quieto] = watch,
+                [GuardPose.Caminar] = Move("Walk", "Walk"),
+                [GuardPose.Correr] = Move("Sprint", "Run"),
+                [GuardPose.Golpear] = own("Punch_Right"), // del pack: el brazo derecho lanza el golpe; la porra la mueve GuardBody
+            };
+            foreach (var entry in Made)
+            {
+                var clip = pack.TryGetValue(entry.Value, out var found) ? found : throw new InvalidOperationException("Falta el clip " + entry.Value + " en " + Clips);
+                motions[entry.Key] = ClipRemapper.Remap(clip, animator.transform, rootBone, folder + "/" + entry.Value + ".anim", false);
+            }
+            return PoseController.Create(path, GuardBody.Parameter, motions,
+                GuardPose.Quieto, pose => pose == GuardPose.LevantarseEspalda || pose == GuardPose.LevantarseBoca);
+        }
+
+        private static AnimationClip LoadPostPose(Animator animator, Transform rootBone, string folder)
+        {
+            ClipRemapper.ConfigureImport(CrossedArms, _ => true);
+            var source = AssetDatabase.LoadAllAssetsAtPath(CrossedArms).OfType<AnimationClip>()
+                .FirstOrDefault(clip => !clip.name.StartsWith("__preview__", StringComparison.Ordinal));
+            if (source != null && AnimationUtility.GetCurveBindings(source)
+                .Any(binding => binding.path == "Root" || binding.path.EndsWith("/Root", StringComparison.Ordinal)))
+                return ClipRemapper.Remap(source, animator.transform, rootBone, folder + "/BrazosCruzados.anim", true);
+            throw new InvalidOperationException("No se pudo importar la postura de brazos cruzados del guardia.");
         }
 
         private static GuardSettings LoadOrCreateSettings()

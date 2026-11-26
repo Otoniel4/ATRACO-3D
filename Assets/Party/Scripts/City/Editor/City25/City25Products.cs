@@ -12,6 +12,7 @@ namespace Alarma.City.Editor
     internal static class City25Products
     {
         private const string Root = "Assets/Party/Art/Props/ShopObjects";
+        internal const string RetailCatalogPath = Root + "/retail_catalog.json";
         [Serializable] private sealed class Catalog { public Entry[] items; public Finish[] materials; public RestaurantMenu[] menus; }
         [Serializable] internal sealed class RestaurantMenu
         {
@@ -20,7 +21,7 @@ namespace Alarma.City.Editor
         }
         [Serializable] private sealed class Entry
         {
-            public string id, shop, label;
+            public string id, shop, label, gripFrom;
             public Vector3 support, right, left, fingers, normal, leftFingers, leftNormal;
             public float curl;
             public bool twoHands, tryOn;
@@ -43,7 +44,12 @@ namespace Alarma.City.Editor
             var catalog = ReadCatalog("catalog");
             CreateFinishes(catalog);
             var hands = LoadHandPoses();
-            return catalog.items.Where(e => e.shop == business).Select(e => Prepare(e, catalog, hands)).ToArray();
+            var products = catalog.items.Where(e => e.shop == business).Select(e => Prepare(e, catalog, hands));
+            if (!(business is "supermercado" or "minimarket" or "joyeria")) return products.ToArray();
+            string family = business == "joyeria" ? "joyeria" : "mercaderia";
+            var retail = ReadCatalog("retail_catalog");
+            CreateFinishes(retail);
+            return products.Concat(retail.items.Where(e => e.shop == family).Select(e => Prepare(e, retail, hands))).ToArray();
         }
 
         public static (RestaurantMenu[] Menus, ShopProductDefinition[] Products) LoadRestaurantMenus()
@@ -154,7 +160,8 @@ namespace Alarma.City.Editor
             definition.Fingers = entry.fingers; definition.PalmNormal = entry.normal;
             definition.LeftFingers = entry.leftFingers; definition.LeftNormal = entry.leftNormal;
             definition.FingerCurl = entry.curl; definition.TwoHands = entry.twoHands; definition.CanTryOn = entry.tryOn;
-            definition.Hand = hands.TryGetValue(entry.id, out var hand) ? hand : null;
+            string grip = string.IsNullOrEmpty(entry.gripFrom) ? entry.id : entry.gripFrom;
+            definition.Hand = hands.TryGetValue(grip, out var hand) ? hand : null;
             CalibrateImportedAnchors(definition);
             EditorUtility.SetDirty(definition);
             return definition;

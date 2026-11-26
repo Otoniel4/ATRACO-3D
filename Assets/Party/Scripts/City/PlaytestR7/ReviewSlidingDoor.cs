@@ -1,9 +1,11 @@
+using Alarma.AI.CityLife;
 using UnityEngine;
 
 namespace Alarma.City.Playtest
 {
     // Hoja corrediza: una persiana que sube o un portón que se corre de lado.
-    public sealed class ReviewSlidingDoor : MonoBehaviour
+    [DefaultExecutionOrder(-120)]
+    public sealed class ReviewSlidingDoor : MonoBehaviour, IPassageDoor
     {
         private const float Lift = 3.2f, HoldSeconds = 3.5f, ReachDistance = 2.2f;
         [SerializeField] private Transform leaf, threshold;
@@ -11,12 +13,18 @@ namespace Alarma.City.Playtest
         [SerializeField] private bool rollsIntoHousing;
         private BoxCollider box;
         private Vector3 closed, closedBoxCenter, closedBoxSize;
+        private Vector3 passageTangent;
+        private float passageHalfWidth;
         private MeshRenderer[] slats;
         private float[] slatBottoms;
         private float until, amount, velocity;
         private readonly Collider[] overlaps = new Collider[24];
         public bool IsOpen => amount > .05f;
         public Transform Gateway => threshold;
+        public Vector3 PassageNormal => Vector3.Cross(Vector3.up, passageTangent);
+        public float PassageHalfWidth => passageHalfWidth;
+        public float ApproachSeconds => rollsIntoHousing ? 1.15f : 1.42f;
+        public bool NeedsOpening => !IsOpen || Time.time >= until;
 
         public void Configure(Transform panel, Transform gateway) => Configure(panel, gateway, Vector3.up * Lift);
         public void Configure(Transform panel, Transform gateway, Vector3 localTravel, bool rollUp = false)
@@ -35,6 +43,12 @@ namespace Alarma.City.Playtest
             closed = leaf.localPosition;
             box = leaf.GetComponent<BoxCollider>();
             if (box != null) { closedBoxCenter = box.center; closedBoxSize = box.size; }
+            passageTangent = Flat(WorldVector(travel)).normalized;
+            if (passageTangent.sqrMagnitude < .01f) passageTangent = Flat(leaf.right).normalized;
+            passageHalfWidth = box == null ? 1.8f : (
+                Mathf.Abs(Vector3.Dot(leaf.TransformVector(Vector3.right * closedBoxSize.x), passageTangent))
+                + Mathf.Abs(Vector3.Dot(leaf.TransformVector(Vector3.up * closedBoxSize.y), passageTangent))
+                + Mathf.Abs(Vector3.Dot(leaf.TransformVector(Vector3.forward * closedBoxSize.z), passageTangent))) * .5f;
             if (!rollsIntoHousing) return;
             slats = leaf.GetComponentsInChildren<MeshRenderer>(true);
             slatBottoms = new float[slats.Length];
@@ -44,17 +58,24 @@ namespace Alarma.City.Playtest
             && Mathf.Abs(position.y - threshold.position.y) < .65f
             && Flat(position - threshold.position).sqrMagnitude < ReachDistance * ReachDistance;
         public void Push() => until = Time.time + HoldSeconds;
+        public void RequestPassage(Vector3 position) => Push();
+        public bool OwnsLeaf(Collider collider) => collider != null && leaf != null && collider.transform.IsChildOf(leaf);
+
+        public bool TryGetPassageContact(Vector3 shoulder, out Vector3 point, out Vector3 normal)
+        {
+            point = normal = Vector3.zero;
+            if (box == null || !box.enabled) return false;
+            normal = Vector3.Dot(shoulder - box.bounds.center, PassageNormal) >= 0f ? PassageNormal : -PassageNormal;
+            point = box.ClosestPoint(shoulder - Vector3.up * .12f + normal * .12f);
+            return true;
+        }
 
         public void KeepClearFor(Vector3 position)
         {
-            if (threshold == null || leaf == null) return;
-            Vector3 tangent = Flat(WorldVector(travel)).normalized;
-            if (tangent.sqrMagnitude < .01f) tangent = Flat(leaf.right).normalized;
-            Vector3 normal = Vector3.Cross(Vector3.up, tangent);
+            if (!IsOpen || threshold == null || leaf == null) return;
             Vector3 relative = Flat(position - threshold.position);
-            float halfWidth = box != null && box.enabled ? Mathf.Max(box.bounds.extents.x, box.bounds.extents.z) : 1.8f;
-            if (Mathf.Abs(Vector3.Dot(relative, normal)) < .68f
-                && Mathf.Abs(Vector3.Dot(relative, tangent)) < halfWidth + .24f)
+            if (Mathf.Abs(Vector3.Dot(relative, PassageNormal)) < .68f
+                && Mathf.Abs(Vector3.Dot(relative, passageTangent)) < passageHalfWidth + .24f)
                 until = Mathf.Max(until, Time.time + .45f);
         }
 

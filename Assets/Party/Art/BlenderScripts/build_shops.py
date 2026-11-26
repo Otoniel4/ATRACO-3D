@@ -892,8 +892,7 @@ def furnish_comida(lay):
         use(a.cyl("Pendant", (3.6, y, 3.1), .25, .25, "Navy", 16), red)
         use(a.cyl("PendantBulb", (3.6, y, 2.96), .12, .05, "Navy", 12), light)
         a.beam("PendantWire", (3.6, y, 3.2), (3.6, y, H - .05), .008, "Rubber")
-    lay.post("mesero", "stand", 8.91, -2.03, 0, shirt, pants)
-    lay.block(8.43, -2.95, 9.32, -1.75)
+    lay.post("mesero", "stand", 8.14, 7.82, 90, shirt, pants)
     use(a.box("WallGraphic", (W / 2 - WALL - .03, 3.0, 2.3), (.03, 4.0, 1.0), "Navy", .01), red)
     a.text("WallGraphicText", "SABOR DE BARRIO", (W / 2 - WALL - .06, 3.0, 2.3), .26, "Ivory", rotation=(math.pi / 2, 0, -math.pi / 2))
     for x in (-2.6, 2.6):

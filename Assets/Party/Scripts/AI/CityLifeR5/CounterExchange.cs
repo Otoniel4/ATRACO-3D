@@ -142,7 +142,8 @@ namespace Alarma.AI.CityLife
             Vector3? customerContact = null, Vector3? cashierContact = null, float productHeight = 0f,
             Vector3? customerGrip = null, Vector3? cashierGrip = null, bool twoHands = false)
         {
-            var customerTarget = Target(frame.Customer, routine, pocket);
+            var customerTarget = frame.Customer == HandGoal.Bag && routine.HasMealPickup && routine.State == PedestrianState.Collecting
+                ? shop.MealCounter(routine) : Target(frame.Customer, routine, pocket);
             float speed = Profile != null ? Profile.HandSpeed : 1.2f;
             float smoothing = Profile != null ? Profile.HandSmoothing : .12f;
             Vector3? customerPoint = frame.Customer == HandGoal.Carry
@@ -157,6 +158,7 @@ namespace Alarma.AI.CityLife
             }
             if (customerPoint.HasValue && productAction && frame.Customer != HandGoal.Carry) customerPoint += customerGrip ?? Vector3.up * productHeight;
             customerMotion.Follow(customerHand, customerContact ?? customerPoint, speed, smoothing, productAction);
+            if (routine.HasMealPickup && routine.State == PedestrianState.Collecting) return;
             if (routine.State < PedestrianState.Placing || routine.State > PedestrianState.Collecting) return;
             cashierGoal = cashierContact.HasValue ? HandGoal.Handoff : frame.Cashier;
             cashierActiveUntil = Time.time + .2f;
@@ -164,9 +166,10 @@ namespace Alarma.AI.CityLife
             Vector3? cashierPoint = cashierTarget != null ? cashierTarget.position : (Vector3?)null;
             if (frame.Cashier == HandGoal.Till && !shop.Tasks.IsWithdrawal) cashierPoint = CashDepositPoint;
             scanProgress = routine.State == PedestrianState.Scanning ? routine.StateSeconds / Mathf.Max(.1f, routine.Timing.Scan) : 0f;
+            bool registeringOrder = routine.OrdersFood && routine.State == PedestrianState.Scanning;
             if (cashierPoint.HasValue && routine.State == PedestrianState.Scanning && !shop.Tasks.IsWithdrawal)
-                cashierPoint = routine.OrdersFood
-                    ? LiftAcross(drop.position, bag.position, Mathf.InverseLerp(CounterChoreography.ScanPickup, CounterChoreography.ScanLanding, scanProgress), .15f)
+                cashierPoint = registeringOrder
+                    ? station.scan.position + Vector3.up * (.022f * Mathf.Pow(Mathf.Cos(scanProgress * 3f * Mathf.PI), 2f))
                     : ScanPath(readerConfirmed ? scanProgress : Mathf.Min(scanProgress, CounterChoreography.ScanReader));
             // El banco cuenta sobre la caja antes de acercar el efectivo a la bandeja.
             if (cashierPoint.HasValue && shop.Tasks.IsWithdrawal && routine.State == PedestrianState.Paying && frame.Cashier == HandGoal.Till)
@@ -174,7 +177,7 @@ namespace Alarma.AI.CityLife
                 float count = Mathf.Clamp01(routine.StateSeconds / Mathf.Max(.1f, routine.Timing.Pay) / (.8f / 3f));
                 cashierPoint += Vector3.up * (Mathf.Sin(count * Mathf.PI * 6f) * Mathf.Sin(count * Mathf.PI) * .025f);
             }
-            if (cashierPoint.HasValue && productAction)
+            if (cashierPoint.HasValue && productAction && !registeringOrder)
             {
                 Vector3 offset = cashierGrip ?? Vector3.up * productHeight;
                 cashierPoint += routine.State == PedestrianState.Scanning ? ProductTilt * offset : offset;

@@ -6,6 +6,14 @@ namespace Alarma.UI.Map
     // Piezas de interfaz creadas por código: el mapa no necesita prefabs ni escenas preparadas a mano.
     internal static class MapUi
     {
+        public const float RadarWidth = 308, RadarHeight = 176, RadarMargin = 26;
+        public static readonly Color Ink = new Color32(18, 27, 35, 255);
+        public static readonly Color Surface = new Color32(27, 38, 47, 255);
+        public static readonly Color Border = new Color32(63, 83, 94, 255);
+        public static readonly Color Accent = new Color32(255, 225, 164, 255);
+        public static readonly Color Muted = new Color32(163, 183, 193, 255);
+        public static readonly Color Paper = new Color32(238, 243, 242, 255);
+
         private static Font font;
         public static Font Font => font != null ? font : font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
@@ -53,6 +61,7 @@ namespace Alarma.UI.Map
             r.sizeDelta = new Vector2(size, size);
             var image = r.gameObject.AddComponent<RawImage>();
             image.texture = texture;
+            image.enabled = texture != null;
             image.raycastTarget = false;
             return image;
         }

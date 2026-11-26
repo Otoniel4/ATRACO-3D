@@ -86,6 +86,7 @@ namespace Alarma.AI.CityLife
                 return false;
             }
             routine.ResumeInside();
+            if (!Failed) shop.OpenDiningRoom();
             return !Failed;
         }
 
@@ -99,7 +100,10 @@ namespace Alarma.AI.CityLife
 
         private void Prepare(ShopActivity targetShop, int routeStart)
         {
-            shop = targetShop; presentation.ResetView();
+            shop?.LeaveCustomer(this);
+            shop = targetShop;
+            shop.EnterCustomer(this);
+            presentation.ResetView();
             recordedMealContact = false;
             streetReturn = shop.WalkRoute.Length > 0 ? shop.WalkRoute[routeStart % shop.WalkRoute.Length] : null;
             reach = ConfigureReach();
@@ -141,6 +145,7 @@ namespace Alarma.AI.CityLife
                     ? "el comprador aún no aseguró el producto de la bandeja" : shopping.ContactDescription);
                 Debug.LogWarning($"Contacto bloqueado en {shop.Tasks.ShopId}, caja {routine.Lane}, estado {routine.State}: {detail}. Se cancela la visita sin dejar la fila bloqueada.", this);
                 routine.CancelInteraction();
+                if (routine.OrdersFood) shop.CancelMeal(customerId);
                 shopping.ResetView();
                 contactWait = 0f;
                 cashPhaseWait = 0f;
@@ -152,19 +157,63 @@ namespace Alarma.AI.CityLife
             if (routine.State == PedestrianState.ServingMeal && shopping.MealIsOnTable)
                 routine.MealServed = true;
             routine.MealUseActive = shopping.MealUseActive;
+            if (routine.TableService || routine.State == PedestrianState.WaitingForMeal) shop.ReadMeal(customerId, routine);
             var previous = routine.State;
+            int departingSeat = previous == PedestrianState.StandingUp ? routine.DiningSeat : -1;
             routine.Tick(step);
+#if UNITY_EDITOR
+            if (!routine.OrdersFood && !shop.Tasks.IsWithdrawal && shopping.PresentedProduct is string item)
+            {
+                if (previous == PedestrianState.PickingUp && routine.State != previous && shopping.HasPickedUp)
+                    shop.LogVisit(customerId, "tomó " + item);
+                if (previous == PedestrianState.Scanning && routine.State == PedestrianState.Paying)
+                    shop.LogVisit(customerId, $"escaneó {item} en caja {routine.Lane + 1}");
+            }
+#endif
+            if (departingSeat >= 0 && routine.DiningSeat < 0)
+                shop.ClearVacatedSeat(departingSeat, shopping);
+            if (previous == PedestrianState.Entering && routine.State == PedestrianState.Browsing)
+                shop.OpenDiningRoom();
             if (routine.OrdersFood && previous == PedestrianState.Placing && routine.State == PedestrianState.Scanning)
-                shop.PrepareDish(routine.MenuItem);
+            {
+#if UNITY_EDITOR
+                shop.LogVisit(customerId, "confirmó el pedido en caja");
+#endif
+            }
+            if (routine.OrdersFood && previous == PedestrianState.Paying && routine.State != PedestrianState.Paying
+                && routine.Session?.Stage == ShoppingStage.Paid)
+                shop.PrepareDish(customerId, routine.MenuItem);
+            if (routine.OrdersFood && previous != routine.State && routine.State is PedestrianState.Leaving or PedestrianState.Failed)
+                shop.CancelMeal(customerId);
             UpdateDiningPose(previous);
             bool inspecting = routine.State == PedestrianState.InspectingGarment || routine.State == PedestrianState.TryingOn;
             movement.Pin(routine.Interaction || inspecting || routine.AtTable);
             visibleState=routine.State;walletCents=routine.Session?.WalletCents??0;
             exchange = shop.ExchangeFor(routine.Lane);
             var frame = exchange.Frame(routine);
+            shopping.Refresh(routine, frame);
+            if ((routine.Interaction || routine.Carrying) && shopping.MissingProp(frame, routine) is string missing)
+            {
+                purchaseHand.Release();
+                shopping.ResetView();
+                routine.AbandonUnavailablePurchase();
+                if (routine.OrdersFood) shop.CancelMeal(customerId);
+#if UNITY_EDITOR
+                shop.LogVisit(customerId, $"dejó la compra y se dirige a la salida ({missing})");
+#endif
+                presentation.Refresh(routine, movement.Speed, false);
+                return;
+            }
             LookAtTask(exchange);
             // En el mostrador da medio paso adelante para alcanzar sin estirarse de más.
-            if (frame.CustomerApproach)
+            var pickup = shop.MealCounter(routine);
+            if (routine.HasMealPickup && routine.State == PedestrianState.Collecting && pickup != null)
+            {
+                Vector3 stand = pickup.position + pickup.forward * .48f;
+                stand.y = transform.position.y;
+                movement.ApproachDoor(stand);
+            }
+            else if (frame.CustomerApproach)
             {
                 bool cash = !shop.Tasks.IsWithdrawal && (routine.State == PedestrianState.Paying
                     || routine.State == PedestrianState.ReceivingReceipt);
@@ -175,15 +224,19 @@ namespace Alarma.AI.CityLife
             {
                 Vector3 product = shopping.PickupContact ?? shop.ProductPoint(routine.Session.Station).position;
                 Vector3 shelf = shop.ProductPoint(routine.Session.Station).position;
-                Vector3 toward = Vector3.ProjectOnPlane(shelf - shop.BrowsePoint(routine.Session.Station).position, Vector3.up).normalized;
+                Transform protectedProduct = shopping.ProtectedProduct;
+                if (protectedProduct != null) reach.ProtectShelfReach(protectedProduct);
+                Vector3 toward = protectedProduct != null ? -shop.ProductPoint(routine.Session.Station).forward
+                    : Vector3.ProjectOnPlane(shelf - shop.BrowsePoint(routine.Session.Station).position, Vector3.up).normalized;
                 if (toward.sqrMagnitude < .001f) toward = transform.forward;
-                Vector3 stand = product - toward * .29f;
+                float distance = protectedProduct == null ? .29f : product.y - transform.position.y > 1.15f ? .43f : .38f;
+                Vector3 stand = product - toward * distance;
                 stand.y = transform.position.y;
                 movement.ApproachDoor(shopping.TwoHands ? stand : reach.AlignSurfaceStand(product, stand, toward));
             }
             if (routine.Interaction) exchange.Drive(routine, frame, reach, Pocket, purchaseHand, shopping.CustomerContact, shopping.CashierContact, shopping.ProductGripHeight, shopping.ProductGripOffset, shopping.CashierGripOffset, shopping.TwoHands);
             else if (routine.AtTable) AnimateDiningHand();
-            else if (routine.OrdersFood && routine.HoldingBag) CarryOrder();
+            else if (routine.OrdersFood && routine.HoldingBag && shopping.HasProduct) CarryOrder();
             else if (routine.Carrying && shopping.CarriesClothingProduct)
             {
                 if (routine.State == PedestrianState.TryingOn) movement.Face(shop.FittingMirrorFace(routine.FittingRoom));
@@ -191,17 +244,16 @@ namespace Alarma.AI.CityLife
                 float side = shopping.TwoHands ? shopping.GarmentPalmSide : reach.GarmentNaturalSide;
                 purchaseHand.Follow(reach, reach.GarmentPalm(side, lift), 1.35f, .13f);
             }
-            else if (routine.Carrying && UsesCatalog && !shopping.TwoHands)
+            else if (routine.Carrying && UsesCatalog && shopping.HasProduct && !shopping.TwoHands)
             {
                 // Caminando con el producto en una mano: el brazo sigue el clip de caminar y la mano solo lo sujeta.
                 purchaseHand.Release();
                 reach.CarryRelaxed();
             }
-            else if (routine.Carrying && (!routine.HoldingBag || UsesCatalog))
+            else if (routine.Carrying && (shop.Tasks.IsWithdrawal || shopping.HasProduct) && (!routine.HoldingBag || UsesCatalog))
                 purchaseHand.Follow(reach, transform.TransformPoint(new Vector3(.24f, 1.22f, .28f)), 1.2f, .12f, !shop.Tasks.IsWithdrawal);
             else purchaseHand.Release();
             presentation.Refresh(routine, movement.Speed, !UsesCatalog, shop.FittingRoomCount > 0 || routine.OrdersFood);
-            shopping.Refresh(routine, frame);
         }
 
         private void CarryOrder()
@@ -222,16 +274,18 @@ namespace Alarma.AI.CityLife
             }
             var seat = shop.DiningSeatAt(routine.DiningSeat);
             movement.Face(transform.position + seat.Seat.forward);
-            diningPose.Blend(seat, routine.SeatProgress);
+            diningPose.Blend(seat, shop.SitAmount(routine.SeatProgress));
 #if UNITY_EDITOR
-            if (previous != routine.State && routine.State == PedestrianState.Eating)
-                shop.LogVisit(customerId, $"llevó su pedido y lo dejó en la mesa {seat.Table}");
+            if (previous == PedestrianState.SittingDown && routine.State == PedestrianState.WaitingAtTable)
+                shop.LogVisit(customerId, $"se sentó a esperar al encargado en la mesa {seat.Table}");
+            if (previous == PedestrianState.ServingMeal && routine.State == PedestrianState.SittingDown)
+                shop.LogVisit(customerId, $"apoyó el pedido antes de sentarse en la mesa {seat.Table}");
             if (!recordedMealContact && shopping.MealTasted)
             {
                 recordedMealContact = true;
                 shop.LogVisit(customerId, $"consumió del pedido tras alcanzar la boca en la mesa {seat.Table}");
             }
-            if (previous == PedestrianState.ServingMeal && routine.State == PedestrianState.StandingUp)
+            if (previous == PedestrianState.ServingMeal && routine.State == PedestrianState.Leaving)
                 shop.LogVisit(customerId, $"no pudo apoyar el pedido en la mesa {seat.Table} y se lo lleva ({shopping.ContactDescription})");
 #endif
         }
@@ -249,7 +303,7 @@ namespace Alarma.AI.CityLife
                 shopping.UseMeal(reach, purchaseHand, seat.Seat, diningPose.Mouth(seat.Seat), routine.FinishingMeal);
                 return;
             }
-            if (routine.State == PedestrianState.SittingDown)
+            if (routine.State == PedestrianState.SittingDown && !routine.MealServed && !routine.TableService)
             {
                 var seat = shop.DiningSeatAt(routine.DiningSeat).Seat;
                 var approach = shop.DiningSeatAt(routine.DiningSeat).Approach;
@@ -358,11 +412,18 @@ namespace Alarma.AI.CityLife
         // Mira el producto que está viendo o tomando, y en el mostrador mira la caja.
         private void LookAtTask(CounterExchange exchange)
         {
-            if (routine.State == PedestrianState.Browsing && movement.HasArrived && routine.BrowsingStation >= 0)
+            var pickup = shop.MealCounter(routine);
+            if (routine.HasMealPickup && routine.State == PedestrianState.Collecting && pickup != null)
+                movement.Face(pickup.position);
+            else if (routine.State == PedestrianState.WaitingForMeal && movement.HasArrived && pickup != null)
+                movement.Face(pickup.position);
+            else if (routine.State == PedestrianState.Browsing && movement.HasArrived && routine.BrowsingStation >= 0)
                 movement.Face(shop.ProductPoint(routine.BrowsingStation).position);
+            else if (routine.State == PedestrianState.Queueing && movement.HasArrived)
+                movement.Face(shop.Checkout(routine.Lane).counter.position);
             else if (routine.State == PedestrianState.PickingUp && routine.Session != null)
                 movement.Face(shop.ProductPoint(routine.Session.Station).position);
-            else if (routine.Interaction)
+            else if (routine.Interaction || routine.State == PedestrianState.WaitingForMeal && movement.HasArrived)
                 movement.Face(transform.position + exchange.CustomerForward);
         }
 
@@ -485,9 +546,11 @@ namespace Alarma.AI.CityLife
             contactWait = 0f;
             cashPhaseWait = 0f;
             streetReturn = null;
-            if (routine != null) { routine.Reset(); routine = null; }
+            if (routine != null) { shop?.CancelMeal(customerId); routine.Reset(); routine = null; }
             if(shopping!=null)shopping.ResetView();
             if (movement != null) movement.Suspend(); if (presentation != null) presentation.ResetView();
+            shop?.LeaveCustomer(this);
+            shop = null;
         }
         private void OnDisable() => Suspend();
     }

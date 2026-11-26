@@ -10,10 +10,11 @@ namespace Alarma.AI.CityLife.Editor
     // Prefab de peatón a partir de un modelo del elenco: Animator con Blend Tree de locomoción, colisión, bolsa y agarre.
     public static class PedestrianPrefabFactory
     {
-        public static PedestrianActor MakePrefab(string folder,CharacterEntry data)
+        public static PedestrianActor MakePrefab(string folder,CharacterEntry data, Action<GameObject> refineVisual = null)
         {
             string modelPath=folder+"/Art/Characters/"+data.id+".fbx";GameObject model=AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             var root=new GameObject("Pedestrian_"+data.id);var visual=(GameObject)PrefabUtility.InstantiatePrefab(model);visual.transform.SetParent(root.transform,false);
+            refineVisual?.Invoke(visual);
             Animator animator=visual.GetComponentInChildren<Animator>();if(animator==null)animator=visual.AddComponent<Animator>();
             animator.runtimeAnimatorController=CityLifeAnimatorFactory.Create(folder+"/Controllers/"+data.id+".controller",modelPath,LocomotionClips.For(animator,folder+"/Controllers/Locomocion/"+data.id));animator.applyRootMotion=false;animator.cullingMode=AnimatorCullingMode.AlwaysAnimate;
             foreach(var skin in visual.GetComponentsInChildren<SkinnedMeshRenderer>(true))skin.updateWhenOffscreen=true;

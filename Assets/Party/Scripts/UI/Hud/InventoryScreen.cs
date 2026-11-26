@@ -12,13 +12,13 @@ namespace Alarma.UI.Hud
     public sealed class InventoryScreen : MonoBehaviour
     {
         private const int Columns = 5;
-        private const float Cell = 104, Gap = 12;
-        private static readonly string[] Categories = { "Arma", "Herramienta", "Consumible" };
-        private static readonly string[] Tiers = { "Inicial", "Medio", "Avanzado" };
+        private const float Cell = 90, Gap = 10, Margin = 32;
+        private static readonly string[] Categories = { "Arma", "Herramienta", "Consumible", "Equipo" };
         [SerializeField] private PlayerInventory owner;
         private Inventory inventory;
         private ItemSlotWidget[] backpack, hotbar;
-        private Text title, details, message;
+        private Text itemName, details, message, capacity;
+        private RawImage preview;
         private RectTransform root;
         private int picked = -1;
 
@@ -57,38 +57,54 @@ namespace Alarma.UI.Hud
             MapUi.Place(dim.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             int rows = Mathf.CeilToInt(inventory.BackpackSize / (float)Columns);
             float gridWidth = Columns * Cell + (Columns - 1) * Gap, gridHeight = rows * Cell + (rows - 1) * Gap;
-            var card = MapUi.Panel("Tarjeta", root, new Color(.09f, .11f, .14f, .97f)).rectTransform;
+            var card = MapUi.Panel("Tarjeta", root, MapUi.Ink).rectTransform;
             card.anchorMin = card.anchorMax = new Vector2(.5f, .5f);
-            card.sizeDelta = new Vector2(gridWidth + 480, gridHeight + 330);
-            title = MapUi.Label("Título", card, "Inventario", 40, Color.white, TextAnchor.UpperLeft);
-            MapUi.Place(title.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(40, -70), new Vector2(-40, -24));
-            var help = MapUi.Label("Ayuda", card, "Clic en un objeto de la mochila y después en un espacio de la barra.  Clic en la barra: devolver a la mochila.  Tab: cerrar",
-                20, new Color(1, 1, 1, .6f), TextAnchor.UpperLeft);
-            MapUi.Place(help.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(40, -104), new Vector2(-40, -76));
+            card.sizeDelta = new Vector2(gridWidth + 350, gridHeight + 266);
+            MapUi.Place(MapUi.Panel("Acento", card, MapUi.Accent).rectTransform, Vector2.up, Vector2.up,
+                new Vector2(Margin, -65), new Vector2(Margin + 4, -28));
+            Label("Inventario", card, "Inventario", 34, MapUi.Paper, TextAnchor.MiddleLeft, new Vector2(49, -68), new Vector2(345, -23));
+            var tab = MapUi.Label("Cerrar", card, "Tab", 17, MapUi.Muted, TextAnchor.MiddleRight);
+            MapUi.Place(tab.rectTransform, Vector2.one, Vector2.one, new Vector2(-103, -65), new Vector2(-Margin, -23));
+            Label("Equipo", card, "Equipo", 18, MapUi.Muted, TextAnchor.MiddleLeft, new Vector2(Margin, -103), new Vector2(150, -83));
+            capacity = Label("Ocupación", card, "", 17, MapUi.Muted, TextAnchor.MiddleRight, new Vector2(gridWidth - 55, -103), new Vector2(gridWidth + Margin, -83));
             backpack = new ItemSlotWidget[inventory.BackpackSize];
             for (int i = 0; i < backpack.Length; i++)
             {
                 int index = i;
                 backpack[i] = CreateCell(card, "Mochila " + (i + 1), null, () => PickBackpack(index));
-                backpack[i].Rect.anchoredPosition = new Vector2(40 + Cell / 2 + (i % Columns) * (Cell + Gap), -130 - Cell / 2 - (i / Columns) * (Cell + Gap));
+                backpack[i].Rect.anchoredPosition = new Vector2(Margin + Cell / 2 + (i % Columns) * (Cell + Gap), -110 - Cell / 2 - (i / Columns) * (Cell + Gap));
             }
-            var bar = MapUi.Label("Barra", card, "Barra rápida", 24, ItemSlotWidget.Accent, TextAnchor.LowerLeft);
-            MapUi.Place(bar.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(40, Cell + 50), new Vector2(-40, Cell + 82));
+            var bar = MapUi.Label("Barra", card, "Barra rápida", 19, MapUi.Muted, TextAnchor.MiddleLeft);
+            MapUi.Place(bar.rectTransform, Vector2.zero, Vector2.right, new Vector2(Margin, Cell + 38), new Vector2(-Margin, Cell + 62));
             hotbar = new ItemSlotWidget[inventory.HotbarSize];
             for (int i = 0; i < hotbar.Length; i++)
             {
                 int slot = i;
                 hotbar[i] = CreateCell(card, "Barra " + (i + 1), (i + 1).ToString(), () => PickHotbar(slot));
                 hotbar[i].Rect.anchorMin = hotbar[i].Rect.anchorMax = Vector2.zero;
-                hotbar[i].Rect.anchoredPosition = new Vector2(40 + Cell / 2 + i * (Cell + Gap), 36 + Cell / 2);
+                hotbar[i].Rect.anchoredPosition = new Vector2(Margin + Cell / 2 + i * (Cell + Gap), 32 + Cell / 2);
             }
-            details = MapUi.Label("Ficha", card, "", 24, Color.white, TextAnchor.UpperLeft);
-            details.horizontalOverflow = HorizontalWrapMode.Wrap;
-            MapUi.Place(details.rectTransform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(-400, -130 - gridHeight), new Vector2(-40, -130));
-            message = MapUi.Label("Aviso", card, "", 22, new Color(1f, .55f, .45f), TextAnchor.LowerRight);
-            MapUi.Place(message.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(40, 40), new Vector2(-40, 80));
+            float right = gridWidth + 55;
+            var itemCard = MapUi.Place(MapUi.Panel("Ficha", card, MapUi.Surface).rectTransform, Vector2.up, Vector2.up,
+                new Vector2(right, -110 - gridHeight), new Vector2(right + 263, -110));
+            preview = MapUi.Raw("Vista del equipo", itemCard, null, 204);
+            preview.rectTransform.anchorMin = preview.rectTransform.anchorMax = new Vector2(.5f, .62f);
+            itemName = Label("Nombre", itemCard, "", 24, MapUi.Paper, TextAnchor.MiddleLeft,
+                new Vector2(22, 56 - gridHeight), new Vector2(245, 92 - gridHeight));
+            itemName.horizontalOverflow = HorizontalWrapMode.Wrap;
+            details = Label("Tipo", itemCard, "", 17, MapUi.Muted, TextAnchor.MiddleLeft,
+                new Vector2(22, 28 - gridHeight), new Vector2(245, 55 - gridHeight));
+            message = MapUi.Label("Aviso", card, "", 17, new Color32(255, 160, 131, 255), TextAnchor.MiddleRight);
+            MapUi.Place(message.rectTransform, Vector2.zero, Vector2.right, new Vector2(right, 37), new Vector2(-Margin, 70));
             root.gameObject.SetActive(false);
             inventory.Changed += Refresh;
+        }
+
+        private static Text Label(string name, Transform parent, string value, int size, Color color, TextAnchor alignment, Vector2 min, Vector2 max)
+        {
+            var label = MapUi.Label(name, parent, value, size, color, alignment);
+            MapUi.Place(label.rectTransform, Vector2.up, Vector2.up, min, max);
+            return label;
         }
 
         private void OnDestroy()
@@ -114,9 +130,8 @@ namespace Alarma.UI.Hud
         {
             if (picked >= 0)
             {
-                var item = inventory.Backpack(picked).Item;
                 if (inventory.Equip(picked, slot)) { picked = -1; message.text = ""; }
-                else message.text = $"El espacio {slot + 1} es para: {inventory.SlotLabel(slot)}. {item.DisplayName} es {Categories[(int)item.Category].ToLowerInvariant()}.";
+                else message.text = "Ranura incompatible";
             }
             else if (!inventory.Hotbar(slot).IsEmpty && !inventory.Unequip(slot)) message.text = "La mochila está llena.";
             Refresh();
@@ -125,11 +140,20 @@ namespace Alarma.UI.Hud
         private void Refresh()
         {
             if (root == null || !IsOpen) return;
-            for (int i = 0; i < backpack.Length; i++) backpack[i].Show(inventory.Backpack(i), "", i == picked);
+            int used = 0;
+            for (int i = 0; i < backpack.Length; i++)
+            {
+                var stack = inventory.Backpack(i);
+                if (!stack.IsEmpty) used++;
+                backpack[i].Show(stack, "", i == picked);
+            }
             for (int i = 0; i < hotbar.Length; i++) hotbar[i].Show(inventory.Hotbar(i), inventory.SlotLabel(i), false);
-            var item = picked >= 0 ? inventory.Backpack(picked).Item : inventory.SelectedStack.Item;
-            details.text = item == null ? "Elige un objeto de la mochila." :
-                $"<b>{item.DisplayName}</b>\n<color=#FFC733>{Categories[(int)item.Category]} · nivel {Tiers[(int)item.Tier].ToLowerInvariant()}</color>\n\n{item.Description}";
+            capacity.text = $"{used} / {backpack.Length}";
+            var selected = picked >= 0 ? inventory.Backpack(picked) : inventory.SelectedStack;
+            preview.texture = selected.IsEmpty ? null : selected.Item.Icon;
+            preview.enabled = preview.texture != null;
+            itemName.text = selected.IsEmpty ? "" : selected.Item.DisplayName;
+            details.text = selected.IsEmpty ? "" : Categories[(int)selected.Item.Category] + (selected.Count > 1 ? $" · ×{selected.Count}" : "");
         }
     }
 }

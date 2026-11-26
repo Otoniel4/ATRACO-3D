@@ -5,18 +5,17 @@ using Alarma.UI.Map;
 
 namespace Alarma.UI.Hud
 {
-    // Barra rápida abajo al centro (GDD: HUD inferior): 5 espacios con su tecla, el elegido resaltado y su nombre encima,
-    // que se desvanece a los pocos segundos. Solo muestra el inventario; elegir con 1–5 lo hace quien lee los controles.
+    // El borde indica el objeto en mano. Las teclas 1–5 las procesa el controlador de entrada.
     public sealed class HotbarView : MonoBehaviour
     {
-        private const float SlotSize = 92, Gap = 10, NameSeconds = 2.2f;
+        private const float SlotSize = 76, Gap = 8, NoticeSeconds = 2.2f;
         [SerializeField] private PlayerInventory owner;
         [SerializeField, Tooltip("Muestra los avisos de las herramientas (por ejemplo, «No hay nada que forzar»).")] private ItemUser user;
         private Inventory inventory;
         private ItemSlotWidget[] slots;
-        private Text itemName;
+        private Text notice;
         private GameObject root;
-        private float nameUntil;
+        private float noticeUntil;
 
         public void Configure(PlayerInventory playerInventory, ItemUser itemUser) { owner = playerInventory; user = itemUser; }
 
@@ -45,8 +44,8 @@ namespace Alarma.UI.Hud
                 slots[i].Rect.anchorMin = slots[i].Rect.anchorMax = new Vector2(0, .5f);
                 slots[i].Rect.anchoredPosition = new Vector2(SlotSize / 2 + i * (SlotSize + Gap), 0);
             }
-            itemName = MapUi.Label("Nombre", bar, "", 26, Color.white, TextAnchor.LowerCenter);
-            MapUi.Place(itemName.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 12), new Vector2(0, 50));
+            notice = MapUi.Label("Aviso", bar, "", 18, MapUi.Paper, TextAnchor.LowerCenter);
+            MapUi.Place(notice.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 10), new Vector2(0, 44));
             inventory.Changed += Refresh;
             inventory.SelectionChanged += OnSelected;
             if (user != null) user.Feedback += ShowMessage;
@@ -55,8 +54,8 @@ namespace Alarma.UI.Hud
 
         private void ShowMessage(string message)
         {
-            itemName.text = message;
-            nameUntil = Time.unscaledTime + NameSeconds;
+            notice.text = message;
+            noticeUntil = Time.unscaledTime + NoticeSeconds;
         }
 
         private void OnDestroy()
@@ -67,24 +66,20 @@ namespace Alarma.UI.Hud
             if (user != null) user.Feedback -= ShowMessage;
         }
 
-        private void OnSelected(int slot)
-        {
-            Refresh();
-            var stack = inventory.Hotbar(slot);
-            itemName.text = stack.IsEmpty ? inventory.SlotLabel(slot) + " (vacío)" : stack.Item.DisplayName + (inventory.Holstered ? " (guardada)" : "");
-            nameUntil = Time.unscaledTime + NameSeconds;
-        }
+        private void OnSelected(int _) => Refresh();
 
         private void Refresh()
         {
-            for (int i = 0; i < slots.Length; i++) slots[i].Show(inventory.Hotbar(i), inventory.SlotLabel(i), i == inventory.Selected, inventory.Holstered);
+            for (int i = 0; i < slots.Length; i++)
+                slots[i].Show(inventory.Hotbar(i), "", i == inventory.Selected, i == inventory.Selected && inventory.Holstered);
         }
 
         private void Update()
         {
-            if (itemName == null) return;
-            float left = nameUntil - Time.unscaledTime;
-            itemName.color = new Color(1, 1, 1, Mathf.Clamp01(left / .5f));
+            if (notice == null || string.IsNullOrEmpty(notice.text)) return;
+            float left = noticeUntil - Time.unscaledTime;
+            if (left <= 0f) notice.text = "";
+            else notice.color = new Color(MapUi.Paper.r, MapUi.Paper.g, MapUi.Paper.b, Mathf.Clamp01(left / .35f));
         }
     }
 }

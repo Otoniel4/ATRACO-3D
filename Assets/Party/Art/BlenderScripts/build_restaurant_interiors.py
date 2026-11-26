@@ -9,7 +9,7 @@ from mathutils import Matrix, Vector
 
 # Colores de carpintería, tapicería, acento, piso y losa.
 THEMES = {
-    "Donas El Patrullero": ("DonasPatrullero", "CA626C", "884868", "4E313C", "D9B6BD", "EBD0D3", "HORNO DE DONAS"),
+    "Donas El Patrullero": ("DonasPatrullero", "CA626C", "884868", "4E313C", "D9B6BD", "EBD0D3", "SALÓN DE MESAS"),
     "Burger Bandido": ("BurgerBandido", "CB7643", "264957", "392A22", "A99F91", "C8BBA6", "COCINA A LA PLANCHA"),
     "Pizzería Fuga": ("PizzeriaFuga", "B74E40", "617448", "553329", "C29A80", "D5B69D", "PIZZA AL HORNO"),
     "Café Pánico": ("CafePanico", "389080", "A86440", "594132", "B8A58D", "D9C8AD", "CAFÉ Y PAN DE HORNO"),
@@ -249,27 +249,6 @@ class Interior:
             self.box("PlacaPuestoCaja", (x, 6.378, .79), (1.11, .023, .25), "Tinta", .020)
             self.text("PIDE AQUÍ", (x, 6.361, .79), .159, .96)
 
-    def pickup(self):
-        # Seis huecos de verdad. La cara oscura es el fondo del hueco, a 43 cm del borde.
-        x, y = 6.8, 6.9
-        for side in (-1, 1):
-            self.box("CostadoRetiro", (x + side * 1.05, y, 1.015), (.10, .60, 1.83), self.wood, .015)
-        for level in range(3):
-            self.box("EstanteRetiro", (x, y, .27 + level * .795), (1.99, .60, .075), self.wood, .011)
-        self.box("FondoRetiro", (x, y + .249, 1.067), (1.992, .076, 1.66), "Tinta", .006)
-        for split in (-.345, .345):
-            self.box("SeparadorRetiro", (x + split, y - .016, 1.066), (.057, .50, 1.51), self.wood, .006)
-        for row in range(2):
-            for col, dx in enumerate((-.69, 0, .69)):
-                z = .337 + row * .795
-                self.box("PlacaCasillero", (x + dx, y - .303, z - .067), (.21, .018, .053), self.accent, .004)
-                self.text(str(row * 3 + col + 1), (x + dx, y - .318, z - .067), .047, .12)
-                if row:
-                    self.model(self.menu["products"][col], (x + dx, y - .06, z), .85)
-        self.box("MarcoRetiro", (x, y, 2.075), (2.20, .205, .245), self.accent, .020)
-        self.text("RETIRO", (x, y - .111, 2.078), .157, 1.6)
-        return self.box("R97_Obstacle_Retiro", (x, y, 1.159), (2.20, .60, 2.116), "Tinta", 0)
-
     def floor(self):
         # Una malla compartida: una cara por celda y bordes con los mismos vértices.
         nx, ny = 11, 12
@@ -315,7 +294,8 @@ def demo(scene, kit, material_keys, base, interior):
             continue
         name = obj.name.split(".")[0]
         if name in {"MenuBoard", "MenuLine", "MenuPrice", "MenuTitle", "MenuWire", "WallGraphic", "WallGraphicText",
-                    "CondimentStand", "Dispenser", "Prop_ProductBox"} or name == "BoothFrame" and obj.location.z > 1.1:
+                    "CondimentStand", "Dispenser", "Prop_ProductBox", "PickupShelf", "Cubby", "CubbyNumber",
+                    "PickupSign", "PickupText", "DrinkCabinet", "SodaFountain", "Nozzle", "Sauce"} or name == "BoothFrame" and obj.location.z > 1.1:
             obj.hide_set(True)
             obj.hide_render = True
         key = material_keys.get(name)
@@ -342,7 +322,7 @@ def demo(scene, kit, material_keys, base, interior):
             space.overlay.show_overlays = False
 
 
-def build(root, preview=True):
+def build(root, preview=True, output=None):
     scripts = root / "Assets/Party/Art/BlenderScripts"
     recipe = scripts / "build_restaurant_menu.py"
     helpers = {}
@@ -351,8 +331,9 @@ def build(root, preview=True):
     food = json.loads(src.read_text(encoding="utf-8-sig"))
     labels = {item["id"]: item["label"] for item in food["items"]}
     labels["Pizza"] = "Pizza familiar"
-    out = root / "Assets/Party/Art/City/Shops/RestaurantInteriors"
-    out.mkdir(exist_ok=True)
+    shops = root / "Assets/Party/Art/City/Shops"
+    out = output or shops / "RestaurantInteriors"
+    out.mkdir(parents=True, exist_ok=True)
     previous = bpy.context.window.scene
     manifests, example = [], None
     for menu in food["menus"]:
@@ -362,7 +343,7 @@ def build(root, preview=True):
         scene.unit_settings.system = "METRIC"
         variant.boards(labels)
         variant.front_counter()
-        blockers = [variant.case(), variant.sign(), variant.welcome_display(), variant.pickup()]
+        blockers = [variant.case(), variant.sign(), variant.welcome_display()]
         floor = variant.floor()
         variant.mural()
         variant.greenery()
@@ -381,7 +362,7 @@ def build(root, preview=True):
         keys = {"BoothSeat": p["Seat"], "BoothBack": p["Seat"], "Stool": p["Seat"], "WallBand": p["Accent"],
                 "BoothLamp": p["Accent"], "Pendant": p["Accent"], "Awning": p["Accent"], "OrderStripe": p["Accent"],
                 "Floor": p["Floor"], "FloorTiles": p["Tile"], "OrderTop": p["Wood"], "CommunalTable": p["Wood"],
-                "BoothTable": "Marfil", "OrderCounter": p["Wood"], "PickupSign": p["Accent"]}
+                "BoothTable": "Marfil", "OrderCounter": p["Wood"]}
         manifests.append(dict(name=menu["name"], asset=asset, finishes=[dict(part=part, material=variant.mat(key).name)
                                                                         for part, key in keys.items()]))
         if asset == "CafePanico":
@@ -403,6 +384,6 @@ def build(root, preview=True):
     (out / "interiors.json").write_text(json.dumps(dict(interiors=manifests, materials=colors), ensure_ascii=False, indent=2) + "\n", encoding="utf8")
     if preview and example:
         scene, meshes, keys, variant = example
-        demo(scene, meshes, keys, out.parent / "Local_Comida.fbx", variant)
+        demo(scene, meshes, keys, shops / "Local_Comida.fbx", variant)
     else:
         bpy.context.window.scene = previous

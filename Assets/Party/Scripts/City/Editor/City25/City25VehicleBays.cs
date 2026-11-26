@@ -100,7 +100,7 @@ namespace Alarma.City.Editor
             float[] offsets = fuel ? new[] { -2.6f, 5.4f, -5.4f, 2.6f, -3.2f, 3.2f, -6.0f, 6.0f }
                 : new[] { 0f, -2f, 2f, -4f, 4f };
             foreach (int minimumQueue in !fuel ? new[] { 0 } : other == null ? new[] { 2, 1, 0 } : new[] { 2, 1 })
-            foreach (var road in roads.OrderBy(x => x.Distance).Take(fuel ? 4 : 1))
+            foreach (var road in roads.OrderBy(x => x.Distance).Take(4))
                 foreach (float x in offsets)
                     for (int depth = 0; depth < (fuel ? 6 : 4); depth++)
                     {

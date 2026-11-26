@@ -6,5 +6,6 @@ namespace Alarma.AI.CityLife
     public sealed class ShopProductInstance : MonoBehaviour
     {
         public ShopProductDefinition Definition;
+        internal DiningOrderBody PickupBody;
     }
 }

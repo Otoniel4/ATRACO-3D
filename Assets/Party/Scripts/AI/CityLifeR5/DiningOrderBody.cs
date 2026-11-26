@@ -8,10 +8,12 @@ namespace Alarma.AI.CityLife
     {
         private const float Skin = .003f, SampleStep = .032f;
         private readonly Transform model;
-        private readonly Transform customer;
+        private Transform customer;
         private readonly Rigidbody body;
         private readonly Vector3 center, halfSize;
         private readonly Collider[] contacts = new Collider[24];
+        private readonly RaycastHit[] sweeps = new RaycastHit[24];
+        private RaycastHit[] supports;
 
         internal DiningOrderBody(GameObject order, Transform customer)
         {
@@ -40,6 +42,15 @@ namespace Alarma.AI.CityLife
         internal string Obstacle { get; private set; }
         internal bool SettledOnTable { get; private set; }
 
+        internal void AssignCarrier(Transform carrier) => customer = carrier;
+
+        internal void HoldOnDock()
+        {
+            body.isKinematic = true;
+            body.useGravity = false;
+            SettledOnTable = true;
+        }
+
         internal bool Move(Vector3 goal, Quaternion facing, Transform cashier)
         {
             if (SettledOnTable) return true;
@@ -48,6 +59,8 @@ namespace Alarma.AI.CityLife
             Quaternion rotation = model.rotation;
             Vector3 to = Vector3.MoveTowards(from, goal, .14f);
             Quaternion toFacing = Quaternion.RotateTowards(rotation, facing, 30f);
+            var probes = new Vector3(Mathf.Max(.002f, halfSize.x - Skin), Mathf.Max(.002f, halfSize.y - Skin),
+                Mathf.Max(.002f, halfSize.z - Skin));
             int samples = Mathf.Max(1, Mathf.CeilToInt(Mathf.Max(Vector3.Distance(from, to) / SampleStep,
                 Quaternion.Angle(rotation, toFacing) / 8f)));
             for (int i = 1; i <= samples; i++)
@@ -55,7 +68,8 @@ namespace Alarma.AI.CityLife
                 float fraction = (float)i / samples;
                 var position = Vector3.Lerp(from, to, fraction);
                 var next = Quaternion.Slerp(rotation, toFacing, fraction);
-                if (!HasRoom(position, next, cashier))
+                if (!ClearSweep(model.position, model.rotation, position + next * center, probes, cashier)
+                    || !HasRoom(position + next * center, next, probes, cashier))
                 {
                     AtTarget = false;
                     return false;
@@ -75,6 +89,27 @@ namespace Alarma.AI.CityLife
             body.useGravity = true;
         }
 
+        internal bool TrySupportOnTable(float maxGap, bool stayFixed = false)
+        {
+            Quaternion rotation = model.rotation;
+            float vertical = Mathf.Abs((rotation * Vector3.right).y) * halfSize.x
+                + Mathf.Abs((rotation * Vector3.up).y) * halfSize.y
+                + Mathf.Abs((rotation * Vector3.forward).y) * halfSize.z;
+            Vector3 origin = model.position + rotation * center - Vector3.up * (vertical - Skin);
+            supports ??= new RaycastHit[12];
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, supports, maxGap + Skin,
+                Physics.AllLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                var hit = supports[i];
+                if (hit.collider == null || hit.rigidbody != null || hit.normal.y < .85f
+                    || hit.collider.transform.IsChildOf(customer)) continue;
+                if (stayFixed) HoldOnDock(); else SupportOnTable();
+                return true;
+            }
+            return false;
+        }
+
         internal void LiftFromTable()
         {
             SettledOnTable = false;
@@ -83,11 +118,33 @@ namespace Alarma.AI.CityLife
             body.constraints = RigidbodyConstraints.None;
         }
 
-        private bool HasRoom(Vector3 position, Quaternion rotation, Transform cashier)
+        private bool ClearSweep(Vector3 position, Quaternion rotation, Vector3 destination, Vector3 probes, Transform cashier)
         {
-            var probes = new Vector3(Mathf.Max(.002f, halfSize.x - Skin), Mathf.Max(.002f, halfSize.y - Skin),
-                Mathf.Max(.002f, halfSize.z - Skin));
-            int count = Physics.OverlapBoxNonAlloc(position + rotation * center, probes, contacts, rotation,
+            Vector3 origin = position + rotation * center;
+            Vector3 travel = destination - origin;
+            float distance = travel.magnitude;
+            if (distance < .0001f) return true;
+            int count = Physics.BoxCastNonAlloc(origin, probes, travel / distance, sweeps, rotation, distance,
+                Physics.AllLayers, QueryTriggerInteraction.Ignore);
+            if (count == sweeps.Length)
+            {
+                Obstacle = "espacio ocupado";
+                return false;
+            }
+            for (int i = 0; i < count; i++)
+            {
+                var hit = sweeps[i];
+                // El apoyo puede estar tocando el origen. El volumen final comprueba que no se entre en él.
+                if (hit.distance <= .0001f || Ignore(hit.collider, cashier)) continue;
+                Obstacle = hit.collider.name;
+                return false;
+            }
+            return true;
+        }
+
+        private bool HasRoom(Vector3 boxCenter, Quaternion rotation, Vector3 probes, Transform cashier)
+        {
+            int count = Physics.OverlapBoxNonAlloc(boxCenter, probes, contacts, rotation,
                 Physics.AllLayers, QueryTriggerInteraction.Ignore);
             if (count == contacts.Length)
             {
@@ -97,13 +154,16 @@ namespace Alarma.AI.CityLife
             for (int i = 0; i < count; i++)
             {
                 var other = contacts[i];
-                if (other == null || other.attachedRigidbody == body || other.transform.IsChildOf(customer)
-                    || cashier != null && other.transform.IsChildOf(cashier)) continue;
+                if (Ignore(other, cashier)) continue;
                 Obstacle = other.name;
                 return false;
             }
             return true;
         }
+
+        private bool Ignore(Collider other, Transform cashier)
+            => other == null || other.attachedRigidbody == body || other.transform.IsChildOf(customer)
+                || cashier != null && other.transform.IsChildOf(cashier);
 
         private static Bounds LocalBounds(Transform root)
         {

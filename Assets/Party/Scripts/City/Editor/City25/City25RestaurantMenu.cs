@@ -13,13 +13,14 @@ namespace Alarma.City.Editor
         private const string Manifest = Folder + "/interiors.json";
         private static readonly string[] FurnitureVolumes =
         {
-            "R95_Obstacle_Bienvenida", "R95_Obstacle_Expositor", "R95_Obstacle_Vitrina", "R97_Obstacle_Retiro"
+            "R95_Obstacle_Bienvenida", "R95_Obstacle_Expositor", "R95_Obstacle_Vitrina"
         };
         private static readonly HashSet<string> Replaced = new(StringComparer.Ordinal)
         {
             "MenuBoard", "MenuTitle", "MenuLine", "MenuPrice", "MenuWire", "WallGraphic", "WallGraphicText",
             "CondimentStand", "Dispenser", "Prop_ProductBox", "PickupShelf", "Cubby", "CubbyNumber",
-            "PickupSign", "PickupText", "FloorTiles", "Griddle", "FryerBasket"
+            "PickupSign", "PickupText", "FloorTiles", "Griddle", "FryerBasket",
+            "DrinkCabinet", "SodaFountain", "Nozzle", "Sauce", "CommunalTable", "CommunalLeg"
         };
 
         [Serializable] private sealed class ManifestData { public Interior[] interiors; }
@@ -44,7 +45,8 @@ namespace Alarma.City.Editor
             var declared = FlatMaterialLibrary.UsedNames(paths);
             declared.UnionWith(designs.SelectMany(design => design.finishes.Select(finish => finish.material)));
             var palette = FlatMaterialLibrary.Create(City25Paths.Kit,
-                City25Paths.ColorManifests.Append(Manifest).Append(Folder + "/kitchen_materials.json"), declared);
+                City25Paths.ColorManifests.Append(Manifest).Append(Folder + "/kitchen_materials.json")
+                    .Append(Folder + "/service_materials.json"), declared);
             FlatMaterialLibrary.Remap(paths, palette, "Interiores de comida");
             return new City25RestaurantMenu(designs.ToDictionary(design => design.name), palette);
         }
@@ -66,8 +68,10 @@ namespace Alarma.City.Editor
             {
                 if (renderer.transform.IsChildOf(furnishings.transform)) continue;
                 string part = PartName(renderer.name);
+                Vector3 position = shop.InverseTransformPoint(renderer.bounds.center);
                 if (Replaced.Contains(part) || part is "BoothArt" or "BoothArtDot"
-                    || part == "BoothFrame" && shop.InverseTransformPoint(renderer.bounds.center).y > 1.1f)
+                    || part == "BoothFrame" && position.y > 1.1f
+                    || part == "KitchenLine" && position.x < -3.6f)
                     renderer.gameObject.SetActive(false);
                 else if (part == "Floor")
                     renderer.enabled = false;
@@ -83,6 +87,8 @@ namespace Alarma.City.Editor
                 box.size = bounds.size;
                 mesh.GetComponent<MeshRenderer>().enabled = false;
             }
+            City25RestaurantWork.PlaceCondiments(shop);
+            City25RestaurantWork.PlaceServiceTable(shop);
         }
 
         private static MeshFilter RequirePart(MeshFilter[] meshes, string part, string place)

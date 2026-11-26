@@ -27,7 +27,6 @@ namespace Alarma.AI.Street
         private bool waiting, retreating, aligning;
         private Vector3 target;
         private SidewalkVisitPlanner planner;
-        private SidewalkVisit[] shops;
         private SidewalkVisit visit;
         private SidewalkVisit returningFrom;
         private PedestrianActor shopper;
@@ -35,7 +34,7 @@ namespace Alarma.AI.Street
         private readonly List<int> visitPath = new List<int>();
         private VisitPhase phase;
         private int serial, wallet, visitStep;
-        private float reconsiderAt, nextVisitSearchAt, crossingWaitUntil, lastMovedAt;
+        private float reconsiderAt, crossingWaitUntil, lastMovedAt;
         private Vector3 lastProgress;
         private float nextExitRetry;
         private int returnChoice;
@@ -97,7 +96,7 @@ namespace Alarma.AI.Street
         {
             graph = network; signals = lights; random = new System.Random(seed);
             previous = -1; current = node; avoided = -1; next = -1;
-            planner = visitPlanner; shops = destinations; shopSettings = settings; serial = id;
+            planner = visitPlanner; shopSettings = settings; serial = id;
             shopper = GetComponent<PedestrianActor>();
             phase = VisitPhase.Walking;
             visit = returningFrom = null; visitStep = 0; nextExitRetry = 0f;
@@ -107,11 +106,10 @@ namespace Alarma.AI.Street
 #endif
             waiting = retreating = aligning = false; blockedFor = 0f;
             wallet = 200000;
-            foreach (var destination in shops)
+            foreach (var destination in destinations)
                 wallet = Mathf.Max(wallet, destination.Shop.Tasks.CustomerWalletCents);
-            if (shops.Length > 0) wallet = (int)(wallet * (.35 + .65 * random.NextDouble()));
+            if (destinations.Length > 0) wallet = (int)(wallet * (.35 + .65 * random.NextDouble()));
             reconsiderAt = Time.time + .5f + (float)random.NextDouble() * 2.5f;
-            nextVisitSearchAt = reconsiderAt;
             if (assigned != null && !Assign(assigned, start, canSeedInside)) { graph = null; return false; }
             // Dentro del local ya lo colocó su rutina en el puesto que reservó.
             if (phase != VisitPhase.Inside) transform.position = phase == VisitPhase.Approaching ? assigned.Approach : graph.Position(node);
@@ -162,14 +160,6 @@ namespace Alarma.AI.Street
             int start = graph.EdgeStart(current), count = graph.EdgeEnd(current) - start;
             next = -1; retreating = false; blockedFor = 0f;
             if (count == 0) return;
-            if (visit == null && shopper != null && planner != null && shopSettings != null
-                && Time.time >= reconsiderAt && Time.time >= nextVisitSearchAt)
-            {
-                nextVisitSearchAt = Time.time + 2f + (float)random.NextDouble() * 3f;
-                visit = planner.Find(graph, current, shops, visitPath);
-                visit?.Reserve(this, SidewalkVisitPlanner.ArrivalSpacing);
-                visitStep = 0;
-            }
             if (visit != null)
             {
                 if (current == visit.Node)

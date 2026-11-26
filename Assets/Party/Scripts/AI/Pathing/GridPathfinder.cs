@@ -7,12 +7,13 @@ namespace Alarma.AI.Pathing
     // Buscador de caminos para los NPC que se mueven por código (civiles que huyen, guardias y policías), sin NavMesh.
     // Divide el suelo alrededor en casillas de 40 cm y prueba cada una con la física: tiene que haber suelo sin escalón
     // alto y caber una persona de pie sin tocar muebles ni paredes. Con eso busca el camino más corto (A*) y lo
-    // simplifica para que no vaya en zigzag. Las puertas de los locales no cuentan como obstáculo: se abren al
-    // empujarlas. Las casillas ya probadas se recuerdan unos segundos y las comparten todos los NPC.
+        // simplifica para que no vaya en zigzag. Al planear puede contar con que las puertas se abrirán. Al ejecutar
+        // el paso, las hojas conservan su colisión. Las casillas probadas se comparten entre los NPC.
     // Si no hay camino, lo dice: quien lo pidió decide (por ejemplo, quedarse agachado).
     public static class GridPathfinder
     {
         private const float Cell = .4f, BodyRadius = .28f, StepHeight = .4f, Remember = 4f;
+        private const float BodyHeight = 1.73f;
         private const int World = ~((1 << 29) | (1 << 30) | (1 << 31)); // suelo y obstáculos: todo menos personajes e interfaz
         private const int MaxExpanded = 2600, MaxCached = 60000, MaxSearchesPerFrame = 3, SmoothAhead = 12;
         private static readonly (int x, int z, float cost)[] Steps =
@@ -98,11 +99,18 @@ namespace Alarma.AI.Pathing
             => Physics.Raycast(point + Vector3.up * 1.1f, Vector3.down, out var hit, 2.4f, World, QueryTriggerInteraction.Ignore) && Fits(hit.point);
 
         // Cabe una persona de pie en este punto (para no dar un paso dentro de algo que apareció después de calcular).
-        public static bool Fits(Vector3 feet)
+        public static bool Fits(Vector3 feet) => Fits(feet, ignoreLeaves: true);
+
+        internal static bool CanStep(Vector3 from, Vector3 feet, float radius, float height)
+            => Fits(feet, ignoreLeaves: false, radius, height) && Straight(from, feet, ignoreLeaves: false, radius, height);
+
+        private static bool Fits(Vector3 feet, bool ignoreLeaves, float radius = BodyRadius, float height = BodyHeight)
         {
-            int count = Physics.OverlapCapsuleNonAlloc(feet + Vector3.up * (BodyRadius + .22f), feet + Vector3.up * 1.45f, BodyRadius, Touching, World, QueryTriggerInteraction.Ignore);
+            int count = Physics.OverlapCapsuleNonAlloc(feet + Vector3.up * (radius + .22f), feet + Vector3.up * (height - radius),
+                radius, Touching, World, QueryTriggerInteraction.Ignore);
+            if (count == Touching.Length) return false;
             for (int i = 0; i < count; i++)
-                if (Touching[i].GetComponentInParent<ShopDoor>() == null) return false;
+                if (!ignoreLeaves || PassageDoors.FromLeaf(Touching[i]) == null) return false;
             return true;
         }
 
@@ -138,14 +146,16 @@ namespace Alarma.AI.Pathing
             }
         }
 
-        private static bool Straight(Vector3 a, Vector3 b)
+        private static bool Straight(Vector3 a, Vector3 b, bool ignoreLeaves = true, float radius = BodyRadius, float height = BodyHeight)
         {
             Vector3 way = b - a;
             float distance = way.magnitude;
             if (distance < .01f) return true;
-            int count = Physics.CapsuleCastNonAlloc(a + Vector3.up * (BodyRadius + .22f), a + Vector3.up * 1.45f, BodyRadius, way / distance, Swept, distance, World, QueryTriggerInteraction.Ignore);
+            int count = Physics.CapsuleCastNonAlloc(a + Vector3.up * (radius + .22f), a + Vector3.up * (height - radius),
+                radius, way / distance, Swept, distance, World, QueryTriggerInteraction.Ignore);
+            if (count == Swept.Length) return false;
             for (int i = 0; i < count; i++)
-                if (Swept[i].collider.GetComponentInParent<ShopDoor>() == null) return false;
+                if (!ignoreLeaves || PassageDoors.FromLeaf(Swept[i].collider) == null) return false;
             return true;
         }
 

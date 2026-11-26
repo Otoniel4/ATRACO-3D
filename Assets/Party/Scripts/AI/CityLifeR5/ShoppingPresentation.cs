@@ -13,6 +13,9 @@ namespace Alarma.AI.CityLife
         private const float RingContactDistance = .009f;
         private GameObject product, money, change, ticket;
         private DiningOrderBody orderBody;
+        private DiningOrderBody pickupBody;
+        private bool extractingPickup;
+        private Transform preparedPass;
         private DiningMealUse mealUse;
         private ShoppingSession current;
         private int station = -1, lane;
@@ -22,6 +25,7 @@ namespace Alarma.AI.CityLife
         private ExchangeFrame frame;
         private bool orientCarriedProduct;
         private float inspectionLift;
+        private bool hasMoneyModel, hasTicketModel;
         private PropPose contactPose;
         public bool WaitingForContact { get; private set; }
         public string PurchaseIssue { get; private set; }
@@ -37,7 +41,12 @@ namespace Alarma.AI.CityLife
             ? productPose.Item.transform.position + productPose.Item.transform.rotation * Quaternion.Inverse(productPose.Basis) * productPose.Base
             : (Vector3?)null;
         public bool TwoHands => productPose.Definition != null && productPose.Definition.TwoHands;
-        public bool HasPickedUp => product != null && productPose.Place == ItemPlace.CustomerHand;
+        public bool HasPickedUp => product != null && productPose.Place == ItemPlace.CustomerHand && !extractingPickup;
+        internal Transform ProtectedProduct => pickupBody != null && product != null && !HasPickedUp ? product.transform : null;
+#if UNITY_EDITOR
+        internal string PresentedProduct => product != null ? product.name : null;
+#endif
+        internal bool HasProduct => productPose.HasEnabledRenderer || foldedRenderers.Count > 0;
         internal bool CarriesClothingProduct => HasPickedUp && productPose.Definition?.Business == "ropa";
         internal float GarmentPalmSide => Mathf.Abs(productPose.Definition.RightGrip.x - productPose.Definition.LeftGrip.x) * .5f;
         public bool CollectionReady => shop.Tasks.IsWithdrawal
@@ -55,6 +64,23 @@ namespace Alarma.AI.CityLife
 
         internal bool MealUseActive => mealUse?.Busy == true;
         internal bool MealTasted => mealUse?.Tasted == true;
+
+        internal bool LeaveDishes(ShopDiningSeat seat, out TableCleanup cleanup)
+        {
+            cleanup = default;
+            if (!MealIsOnTable || product == null || orderBody == null || mealUse?.OwnsCup == true
+                || (product.transform.position - seat.Meal.position).sqrMagnitude > .18f * .18f
+                || !orderBody.TrySupportOnTable(.055f, stayFixed: true)) return false;
+
+            mealUse?.Clear();
+            mealUse = null;
+            product.transform.SetParent(seat.Meal, true);
+            cleanup = new TableCleanup(seat, product, orderBody, productPose.Definition);
+            product = null;
+            orderBody = null;
+            productPose.SetItem(null);
+            return true;
+        }
 
         internal void UseMeal(PedestrianReach hand, CommerceHandMotion motion, Transform seat, Vector3 mouth, bool finishing)
         {
@@ -161,7 +187,26 @@ namespace Alarma.AI.CityLife
             }
         }
 
-        public void Configure(ShopActivity target, Transform hand) { ResetView(); shop = target; grip = hand; }
+        public void Configure(ShopActivity target, Transform hand)
+        {
+            ResetView();
+            shop = target;
+            grip = hand;
+            hasMoneyModel = HasModel(shop.Tasks.MoneyPrefab);
+            hasTicketModel = HasModel(shop.Tasks.ReceiptPrefab);
+        }
+
+        private static bool HasModel(GameObject prefab)
+            => prefab != null && System.Array.Exists(prefab.GetComponentsInChildren<Renderer>(), renderer => renderer.enabled);
+
+        internal string MissingProp(ExchangeFrame display, PedestrianRoutine routine)
+        {
+            if (display.Product != ItemPlace.Hidden && !HasProduct) return "falta el modelo visible del producto";
+            if (display.Ticket != ItemPlace.Hidden && !hasTicketModel) return "falta el comprobante";
+            if ((display.Money != ItemPlace.Hidden || display.Change != ItemPlace.Hidden
+                 || routine.State == PedestrianState.Paying) && !hasMoneyModel) return "falta el billete";
+            return null;
+        }
 
         public void Refresh(PedestrianRoutine routine, ExchangeFrame frame)
         {
@@ -188,17 +233,50 @@ namespace Alarma.AI.CityLife
                 current = session;
                 station = session?.Station ?? -1;
                 if (current != null && !current.BrowsingOnly && !shop.Tasks.IsWithdrawal && !routine.OrdersFood)
+                {
                     product = shop.ClaimProduct(current);
+                    productPose.SetItem(product);
+                    pickupBody = product != null ? product.GetComponent<ShopProductInstance>()?.PickupBody : null;
+                    pickupBody?.AssignCarrier(transform);
+                }
             }
-            if (routine.OrdersFood && product == null && current != null && !current.BrowsingOnly && this.frame.Product == ItemPlace.Drop)
+            if (routine.OrdersFood && product == null && current != null && !current.BrowsingOnly && routine.State == PedestrianState.Collecting)
             {
-                var drop = shop.ExchangeFor(lane).Anchor(ItemPlace.Drop);
+                var (prepared, preparedBody) = shop.ClaimMeal(current.Customer);
                 var definition = shop.Tasks.Products[routine.MenuItem];
-                product = Instantiate(definition.Model, drop, false);
+                if (routine.HasMealPickup && prepared == null) return;
+                preparedPass = prepared != null ? shop.MealCounter(routine) : null;
+                var drop = preparedPass != null ? preparedPass : shop.ExchangeFor(lane).Anchor(ItemPlace.Bag);
+                if (prepared == null && definition.Model == null) return;
+                product = prepared != null ? prepared : Instantiate(definition.Model, drop, false);
                 product.AddComponent<ShopProductInstance>().Definition = definition;
                 productPose.SetItem(product);
-                product.transform.position = drop.position - productPose.Facing * productPose.Base;
-                orderBody = new DiningOrderBody(product, transform);
+                if (prepared != null)
+                {
+                    productPose.Anchor = drop;
+                    productPose.Place = ItemPlace.Bag;
+                    orderBody = preparedBody;
+                    orderBody.AssignCarrier(transform);
+                }
+                else
+                {
+                    product.transform.position = drop.position - productPose.Facing * productPose.Base;
+                    orderBody = new DiningOrderBody(product, transform);
+                }
+            }
+            if (routine.TableService && routine.MealServed && product == null && current != null)
+            {
+                var (served, servedBody) = shop.ClaimMeal(current.Customer, atTable: true);
+                if (served != null)
+                {
+                    product = served;
+                    orderBody = servedBody;
+                    orderBody.AssignCarrier(transform);
+                    product.AddComponent<ShopProductInstance>().Definition = shop.Tasks.Products[routine.MenuItem];
+                    productPose.SetItem(product);
+                    productPose.Anchor = tableMeal;
+                    productPose.Place = ItemPlace.DiningTable;
+                }
             }
             bool tryingOn = routine.State == PedestrianState.TryingOn && routine.GarmentGestureProgress is >= .22f and < .78f;
             PreviewFitting(tryingOn && product != null ? shop.GarmentMaterial(station) : null);
@@ -448,6 +526,9 @@ namespace Alarma.AI.CityLife
                     }
                 }
                 pose.Anchor = anchor;
+                if (physical != null && IsHand(place)) physical.LiftFromTable();
+                if (item == product)
+                    extractingPickup = pickupBody != null && pose.Place == ItemPlace.Shelf && place == ItemPlace.CustomerHand;
                 pose.Place = place;
                 pose.PinchSince = null;
                 pose.FingerDirection = 0f;
@@ -458,6 +539,11 @@ namespace Alarma.AI.CityLife
                 pose.Duration = body.parent == anchor || place == ItemPlace.Shelf ? 0f
                     : Mathf.Clamp(profile != null ? profile.TransferSeconds : .25f, .1f, .35f);
                 if (pose.Duration > 0f && physical == null) body.SetParent(transform, true);
+            }
+            if (pose == productPose && extractingPickup)
+            {
+                WithdrawFromShelf(pose, gripPoint);
+                return;
             }
             float t = pose.Duration > 0f ? Mathf.Clamp01((Time.time - pose.Began) / pose.Duration) : 1f;
             float eased = CounterChoreography.Blend(t);
@@ -495,6 +581,30 @@ namespace Alarma.AI.CityLife
             if (IsHand(place)) ObjectHand(place, anchor.position, pose, attachedThisFrame: t >= 1f,
                 instructionFrame: authored ? orientation : (Quaternion?)null);
             if (!item.activeSelf) item.SetActive(true);
+        }
+
+        private void WithdrawFromShelf(PropPose pose, Vector3 gripPoint)
+        {
+            Vector3 retreat = shop.ProductPoint(station).forward * .255f + Vector3.up * .027f;
+            float elapsed = Mathf.Clamp01((Time.time - pose.Began) / .34f);
+            Vector3 goal = pose.Start + retreat * CounterChoreography.Blend(elapsed);
+            var hand = ActorHand(ItemPlace.CustomerHand);
+            Hold(ItemPlace.CustomerHand, goal);
+            ObjectHand(ItemPlace.CustomerHand, goal, pose);
+            float progress = Mathf.Clamp01(Vector3.Dot(hand.PurchaseGrip.position - pose.Start, retreat) / retreat.sqrMagnitude);
+            Vector3 safeGrip = pose.Start + retreat * Mathf.Min(progress, CounterChoreography.Blend(elapsed));
+            Vector3 target = safeGrip - pose.Rotation * Quaternion.Inverse(pose.Basis) * gripPoint;
+            bool moved = pickupBody.Move(target, pose.Rotation, null);
+            if (moved && elapsed >= 1f && (safeGrip - goal).sqrMagnitude < .016f * .016f
+                && (hand.PurchaseGrip.position - safeGrip).sqrMagnitude < .027f * .027f)
+            {
+                pose.Item.transform.SetParent(pose.Anchor, true);
+                extractingPickup = false;
+                return;
+            }
+            WaitingForContact = true;
+            ContactDescription = pickupBody.Obstacle == null ? "retirando el producto de la repisa"
+                : "la retirada del producto está bloqueada por " + pickupBody.Obstacle;
         }
 
         private static bool IsHand(ItemPlace place) => place == ItemPlace.CustomerHand || place == ItemPlace.CashierHand;
@@ -749,7 +859,7 @@ namespace Alarma.AI.CityLife
             Quaternion orientation = pose.Item.transform.rotation * Quaternion.Inverse(pose.Basis);
             Vector3 packageSupport = pose.Item.transform.position + orientation * pose.Base;
             // Para un objeto en mano se usa el punto de contacto actual, incluso mientras gira el cuerpo.
-            bool stoppedOrder = pose.Item == product && orderBody?.AtTarget == false;
+            bool stoppedOrder = pose.Item == product && (extractingPickup || orderBody?.AtTarget == false);
             Vector3? offsetFromPalm = pose.Place == who && Time.time >= pose.Began + pose.Duration && !stoppedOrder
                 ? orientation * (pose.Base - Reference(pose.Item, pose, who))
                 : (Vector3?)null;
@@ -815,6 +925,7 @@ namespace Alarma.AI.CityLife
                 case ItemPlace.Shelf: return station >= 0 ? shop.ProductPoint(station) : null;
                 case ItemPlace.CustomerHand: return grip;
                 case ItemPlace.DiningTable: return tableMeal;
+                case ItemPlace.Bag when preparedPass != null: return preparedPass;
                 case ItemPlace.Hidden: return null;
                 default: return shop.ExchangeFor(lane).Anchor(place);
             }
@@ -853,7 +964,11 @@ namespace Alarma.AI.CityLife
             mealUse = null;
             if (product != null && (station < 0 || product.transform.parent != shop.ProductPoint(station))) Destroy(product);
             product = null;
+            productPose.SetItem(null);
             orderBody = null;
+            pickupBody = null;
+            extractingPickup = false;
+            preparedPass = null;
         }
 
         private void HideItems()

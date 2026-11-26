@@ -14,6 +14,7 @@ namespace Alarma.City.Editor
             public GameObject Root;
             public CitySectorStreamer.Sector[] Sectors;
             public List<GameObject> Ground = new List<GameObject>();
+            public readonly List<MeshCollider> PavedAccesses = new List<MeshCollider>();
             public List<(CityObject data, GameObject instance)> Places = new List<(CityObject, GameObject)>();
             public List<(CityObject data, GameObject instance)> Signals = new List<(CityObject, GameObject)>();
             public int Placed;
@@ -25,7 +26,7 @@ namespace Alarma.City.Editor
 
         public static Result Build(IReadOnlyDictionary<string, GameObject> prefabs, CityObjects city, GroundManifest ground)
         {
-            var result = new Result { Root = new GameObject("Ciudad 2 km") };
+            var result = new Result { Root = new GameObject(City25Paths.DisplayName) };
             var soil = new GameObject("Suelo"); soil.transform.SetParent(result.Root.transform, false);
             foreach (var sector in ground.sectors)
             {
@@ -51,7 +52,7 @@ namespace Alarma.City.Editor
             for (int n = 0; n < objects.Length; n++)
             {
                 var o = objects[n];
-                if (n % 250 == 0 && EditorUtility.DisplayCancelableProgressBar("Ciudad 2 km", $"Colocando objetos {n}/{objects.Length}", .55f + .3f * n / objects.Length)) throw new OperationCanceledException();
+                if (n % 250 == 0 && EditorUtility.DisplayCancelableProgressBar(City25Paths.DisplayName, $"Colocando objetos {n}/{objects.Length}", .55f + .3f * n / objects.Length)) throw new OperationCanceledException();
                 if (GroundOnly.Contains(o.kit)) continue;
                 if (o.parked && o.kit.StartsWith("Car_", StringComparison.Ordinal)
                     && fuelStations.Any(station => IsStationDisplayCar(station, o)))

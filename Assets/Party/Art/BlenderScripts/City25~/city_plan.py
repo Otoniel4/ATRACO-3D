@@ -5,10 +5,11 @@ parque sin calles que lo crucen, naves industriales grandes y calles que termina
 Es la fuente de datos única de la ciudad nueva: el kit de Blender y el generador de Unity leerán city_plan.json.
 Cambiar un ancho, una avenida o un local es cambiar un dato aquí, no código. CITY_SIZE fija el tamaño:
 el trazado se diseña en coordenadas de 2,5 km y se escala; anchos de calles y aceras no cambian.
-Uso: python city_plan.py
+Uso: python city_plan.py [--size 1000|1500|2000]
 Salida: city_plan.json, city_objects.json (edificios y mobiliario, ver city_objects.py), cuadras.png y plano_ciudad.png en esta carpeta;
 mapa_base.png, iconos y map_places.json en Art/UI/Map para el mapa del juego.
 """
+import argparse
 import json
 import math
 from pathlib import Path
@@ -71,6 +72,11 @@ PLACES = [
     ('gasolinera', 'Gasolinera Norte', (0, 1010)), ('gasolinera', 'Gasolinera Oeste', (-1010, 0)), ('gasolinera', 'Gasolinera Este', (1010, 300)),
     ('alcantarilla', 'Alcantarilla Centro', (-60, -420)), ('alcantarilla', 'Alcantarilla Sur', (900, -1020)),
 ]
+COMPACT_PLACES = {
+    'El escondite', 'Banco Central', 'Brilla Joyería', 'Mercado Grande', 'Minimarket 24h',
+    'Donas El Patrullero', 'Pizzería Fuga', 'Moda Rápida', 'Parking Bajo Perfil',
+    'Garaje Express', 'Don Trueque', 'Comisaría Centro', 'Gasolinera Este', 'Alcantarilla Centro',
+}
 CATEGORIES = {
     # tipo: (grupo, nombre en la leyenda, color de la marca, glifo de Noto Emoji)
     'banco':           ('ROBOS', 'Banco', (46, 204, 113), '\U0001F3E6'),
@@ -203,6 +209,12 @@ def build_roads():
     # Calles curvas en Las Lomas y Villa Sur, y un paseo que sigue la orilla norte del río.
     curved = [('Calle Las Lomas', wave(-1150, -430, 670, 55, 3)), ('Calle Villa Sur', wave(-1150, 430, -960, 45, 4)),
               ('Paseo Ribera', [(x, interp(RIVER, x) + RIVER_WIDTH / 2 + RIVER_BANK + 13) for x in np.linspace(-1150, 430, 60)])]
+    if CITY_SIZE == 1000:
+        # Mantiene las avenidas y deja manzanas completas para los interiores y sus accesos.
+        local_streets = {'Calle -230', 'Calle +230', 'Calle -720', 'Calle +730',
+                         'Calle -230N', 'Calle +230N', 'Calle +600N', 'Calle -200N', 'Calle +290N'}
+        straight = [(name, line) for name, line in straight if name in local_streets]
+        curved = [(name, line) for name, line in curved if name == 'Calle Las Lomas']
     for name, line in straight + curved:
         for piece in clipped(line, 'street'):
             add(name, 'street', piece)
@@ -364,7 +376,7 @@ def zone_of(x, y):
     return 'residencial'
 
 
-def build_blocks(roads):
+def build_blocks(roads, preview_path=None):
     labels = label(occupancy(roads))
     ids, counts = np.unique(labels[labels > 0], return_counts=True)
     ys, xs = np.nonzero(labels)
@@ -384,7 +396,8 @@ def build_blocks(roads):
         remap[i] = len(blocks) + 1
         blocks.append(dict(id=f'B{len(blocks):03d}', center=[round(cx, 1), round(cy, 1)], bounds=[round(x0, 1), round(y0, 1), round(x1, 1), round(y1, 1)],
                            area_m2=round(area), zone=zone_of(cx, cy)))
-    Image.fromarray(remap[labels].astype(np.uint16)).save(HERE / 'cuadras.png')
+    if preview_path is not None:
+        Image.fromarray(remap[labels].astype(np.uint16)).save(preview_path)
     return blocks, remap[labels]
 
 
@@ -418,6 +431,8 @@ def build_surfaces(blocks, labels):
 def build_places(blocks):
     places, used = [], set()
     for kind, name, (px, py) in PLACES:
+        if CITY_SIZE == 1000 and (name not in COMPACT_PLACES or any(place['name'] == name for place in places)):
+            continue
         options = [b for b in blocks if b['id'] not in used and b['zone'] != 'parque' and b['area_m2'] < 120000]
         best = min(options, key=lambda b: math.dist(b['center'], W((px, py))))
         used.add(best['id'])
@@ -590,10 +605,19 @@ def draw_map(plan, labels, scale, legend=True, places=True, objects=()):
     return img
 
 
-def main():
+def main(size=2000, *, output=None, map_output=None):
+    global CITY_SIZE, SCALE, HALF, RIVER_WORLD
+    CITY_SIZE, HALF = size, size / 2
+    SCALE = HALF / DESIGN_HALF
+    RIVER_WORLD = [W(p) for p in RIVER]
+    variant = {1000: 'Compact10', 1500: 'Compact15', 2000: ''}[size]
+    output = output or HERE / variant
+    map_output = map_output or UI / variant
+    output.mkdir(parents=True, exist_ok=True)
+    map_output.mkdir(parents=True, exist_ok=True)
     roads = build_roads()
     intersections, crosswalks, bridges = build_crossings(roads)
-    blocks, labels = build_blocks(roads)
+    blocks, labels = build_blocks(roads, output / 'cuadras.png')
     places = build_places(blocks)
     kit = json.loads(KIT.read_text(encoding='utf-8'))
     kit['pieces'] += json.loads(STREET_KIT.read_text(encoding='utf-8'))['pieces']
@@ -603,33 +627,35 @@ def main():
     signals = build_signals(partial)
     # La red peatonal va primero: el mobiliario nuevo se coloca fuera de la franja por donde caminan los peatones.
     life, _, life_stats = build_life(partial)
-    objects, _ = place_all(partial, labels, kit, HALF, CELL, river_distance, signals, life)
-    (HERE / 'city_life.json').write_text(json.dumps(life, separators=(',', ':')), encoding='utf-8')
     traffic, traffic_stats = build_traffic(partial, signals)
-    (HERE / 'city_traffic.json').write_text(json.dumps(traffic, separators=(',', ':')), encoding='utf-8')
+    objects, _ = place_all(partial, labels, kit, HALF, CELL, river_distance, signals, life,
+                           traffic_links=traffic['links'] if size < 2000 else ())
+    (output / 'city_life.json').write_text(json.dumps(life, separators=(',', ':')), encoding='utf-8')
+    (output / 'city_traffic.json').write_text(json.dumps(traffic, separators=(',', ':')), encoding='utf-8')
     print('vida', life_stats, 'trafico', traffic_stats)
     plan = dict(size_m=2 * HALF, origin='centro', axes='X este, Y norte', kinds=KINDS,
                 river=dict(points=RIVER_WORLD, width=RIVER_WIDTH, bank=RIVER_BANK), park=[v * SCALE for v in PARK], plaza_radius=PLAZA_R * SCALE,
                 zones={k: v['label'] for k, v in ZONES.items()}, roads=roads, intersections=intersections,
                 crosswalks=crosswalks, bridges=bridges, blocks=blocks, places=places, surfaces=build_surfaces(blocks, labels))
-    (HERE / 'city_plan.json').write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding='utf-8')
+    (output / 'city_plan.json').write_text(json.dumps(plan, indent=1, ensure_ascii=False), encoding='utf-8')
     counts = {}
     for o in objects:
         key = o.get('kind') or o['kit']
         counts[key] = counts.get(key, 0) + 1
-    (HERE / 'city_objects.json').write_text(json.dumps(dict(kit='Art/City/Kit25', sector_m=SECTOR, counts=counts, objects=objects),
+    (output / 'city_objects.json').write_text(json.dumps(dict(kit='Art/City/Kit25', sector_m=SECTOR, counts=counts, objects=objects),
                                                        ensure_ascii=False, separators=(',', ':')), encoding='utf-8')
-    draw_map(plan, labels, 2000 / (2 * HALF), objects=objects).save(HERE / 'plano_ciudad.png')
+    draw_map(plan, labels, 2000 / (2 * HALF), objects=objects).save(output / 'plano_ciudad.png')
     # Recursos del mapa del juego: fondo sin leyenda ni marcas (las marcas las pone la interfaz), iconos y datos.
-    (UI / 'Icons').mkdir(parents=True, exist_ok=True)
-    draw_map(plan, labels, 2048 / (2 * HALF), legend=False, places=False, objects=objects).save(UI / 'mapa_base.png')
-    for kind in CATEGORIES:
-        blip(kind, 64).save(UI / 'Icons' / f'{kind}.png')
-    arrow(64).save(UI / 'Icons' / 'jugador.png')
+    draw_map(plan, labels, 2048 / (2 * HALF), legend=False, places=False, objects=objects).save(map_output / 'mapa_base.png')
+    if size == 2000:
+        (map_output / 'Icons').mkdir(parents=True, exist_ok=True)
+        for kind in CATEGORIES:
+            blip(kind, 64).save(map_output / 'Icons' / f'{kind}.png')
+        arrow(64).save(map_output / 'Icons' / 'jugador.png')
     data = dict(world_min=[-HALF, -HALF], world_max=[HALF, HALF],
                 categories=[dict(id=k, group=g, label=l, color='#%02X%02X%02X' % c) for k, (g, l, c, _) in CATEGORIES.items()],
                 places=[dict(category=p['kind'], name=p['name'], x=p['position'][0], y=p['position'][1]) for p in places])
-    (UI / 'map_places.json').write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding='utf-8')
+    (map_output / 'map_places.json').write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding='utf-8')
     zones = {}
     for b in blocks:
         zones[b['zone']] = zones.get(b['zone'], 0) + 1
@@ -638,4 +664,7 @@ def main():
           'pasos', len(crosswalks), 'puentes', len(bridges), 'locales', len(places), 'objetos', len(objects), counts)
 
 
-main()
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--size', type=int, choices=(1000, 1500, 2000), default=2000)
+    main(parser.parse_args().size)

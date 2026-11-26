@@ -1,11 +1,12 @@
 using System;
+using System.Linq;
 using UnityEngine;
 
 namespace Alarma.AI.CityLife
 {
     // La hoja gira sobre su bisagra y conserva la colisión durante todo el recorrido.
     [DefaultExecutionOrder(-120)]
-    public sealed class ShopDoor : MonoBehaviour
+    public sealed class ShopDoor : MonoBehaviour, IPassageDoor
     {
         private const float OpenAngle = 85f;
         private const float HoldSeconds = 1.1f;
@@ -18,7 +19,9 @@ namespace Alarma.AI.CityLife
         private Quaternion leftClosed, rightClosed;
         private BoxCollider leftBox, rightBox;
         private Transform leftFront, leftBack, rightFront, rightBack;
-        private float until, angle, angularVelocity;
+        private MeshFilter[] leftSurfaces, rightSurfaces;
+        private float until, angle, angularVelocity, playerUntil;
+        private float playerOpenAngle = OpenAngle, lastOpenAngle = OpenAngle;
         private float leftSign = -1f, rightSign = 1f;
         private bool previewSaved;
         private readonly Collider[] overlaps = new Collider[32];
@@ -26,6 +29,11 @@ namespace Alarma.AI.CityLife
         public bool HasCollision => left != null && left.GetComponent<Collider>() != null
             && (right == null || right.GetComponent<Collider>() != null);
         public Transform Gateway => threshold;
+        public Vector3 PassageNormal => ClosedNormal(left, leftBox, leftClosed);
+        public float PassageHalfWidth => OpeningWidth() * .5f;
+        public float ApproachSeconds => .68f;
+        public bool NeedsOpening => Time.time >= Mathf.Max(until, playerUntil)
+            || angle < (Time.time < until ? OpenAngle : playerOpenAngle) - 2f;
         public Transform Handle => handle;
         public bool IsOpen => CanPass;
         public bool CanPass => angle >= (right == null ? 82f : 70f);
@@ -56,12 +64,104 @@ namespace Alarma.AI.CityLife
         public void PushFrom(Vector3 actor)
         {
             if (!InReach(actor)) return;
-            if (angle < 1f && Time.time >= until)
+            OpenAwayFrom(actor);
+        }
+
+        public void RequestPassage(Vector3 actor)
+        {
+            RequestPlayerPassage(actor, Vector3.zero, Vector3.zero, 0f);
+        }
+
+        public void RequestPlayerPassage(Vector3 actor, Vector3 crossing, Vector3 velocity, float bodyRadius)
+        {
+            ChooseOpeningSide(actor);
+            float requestedAngle = OpenAngle;
+            if (right != null && TryCenteredOpening(crossing, velocity, bodyRadius, out float clearanceAngle))
+                requestedAngle = clearanceAngle;
+            playerOpenAngle = Mathf.Max(angle, Mathf.Max(requestedAngle, Time.time < playerUntil ? playerOpenAngle : 0f));
+            playerUntil = Time.time + HoldSeconds;
+        }
+
+        public void KeepClearFor(Vector3 actor)
+        {
+            if (Time.time < playerUntil && InReach(actor)
+                && Mathf.Abs(Vector3.Dot(actor - threshold.position, PassageNormal)) < .68f)
+                playerUntil = Time.time + HoldSeconds;
+        }
+
+        public bool OwnsLeaf(Collider collider) => collider != null
+            && (left != null && collider.transform.IsChildOf(left) || right != null && collider.transform.IsChildOf(right));
+
+        private void OpenAwayFrom(Vector3 actor)
+        {
+            ChooseOpeningSide(actor);
+            Push();
+        }
+
+        private void ChooseOpeningSide(Vector3 actor)
+        {
+            if (angle < 1f && Time.time >= Mathf.Max(until, playerUntil))
             {
                 leftSign = OpeningSign(left, leftBox, leftClosed, actor);
                 rightSign = OpeningSign(right, rightBox, rightClosed, actor);
             }
-            Push();
+        }
+
+        private bool TryCenteredOpening(Vector3 crossing, Vector3 velocity, float bodyRadius, out float clearanceAngle)
+        {
+            clearanceAngle = OpenAngle;
+            Vector3 normal = PassageNormal;
+            Vector3 tangent = Vector3.Cross(Vector3.up, normal);
+            float forward = Mathf.Abs(Vector3.Dot(velocity, normal));
+            float sideways = Mathf.Abs(Vector3.Dot(velocity, tangent));
+            float lateral = Mathf.Abs(Vector3.Dot(crossing - threshold.position, tangent));
+            if (forward < .5f || sideways > forward * .12f || lateral > .16f) return false;
+            float width = PassageHalfWidth;
+            // Reserva el ancho del cuerpo durante el arco completo, también si el avance es un poco diagonal.
+            float halfGap = bodyRadius + .10f + lateral + width * sideways / forward;
+            if (halfGap >= width) return false;
+            clearanceAngle = Mathf.Min(OpenAngle, Mathf.Acos(1f - halfGap / width) * Mathf.Rad2Deg + 2f);
+            return true;
+        }
+
+        public bool TryGetPassageContact(Vector3 shoulder, out Vector3 point, out Vector3 normal)
+        {
+            Vector3 palmHeight = shoulder - Vector3.up * .12f;
+            bool hasLeft = TryGetLeafSurface(leftBox, leftFront, leftSurfaces, palmHeight, out point, out normal);
+            bool hasRight = TryGetLeafSurface(rightBox, rightFront, rightSurfaces, palmHeight, out var other, out var otherNormal);
+            if (hasRight && (!hasLeft || (other - palmHeight).sqrMagnitude < (point - palmHeight).sqrMagnitude))
+            {
+                point = other;
+                normal = otherNormal;
+            }
+            return hasLeft || hasRight;
+        }
+
+        private static bool TryGetLeafSurface(BoxCollider box, Transform face, MeshFilter[] surfaces, Vector3 palmHeight,
+            out Vector3 point, out Vector3 normal)
+        {
+            point = normal = Vector3.zero;
+            if (box == null || face == null || !box.enabled) return false;
+            normal = Vector3.Dot(palmHeight - box.bounds.center, face.forward) >= 0f ? face.forward : -face.forward;
+            float best = float.PositiveInfinity;
+            foreach (var surface in surfaces)
+            {
+                if (surface == null) continue;
+                var bounds = surface.sharedMesh.bounds;
+                var frame = surface.transform;
+                Vector3 localSide = frame.InverseTransformDirection(normal);
+                Vector3 absolute = new Vector3(Mathf.Abs(localSide.x), Mathf.Abs(localSide.y), Mathf.Abs(localSide.z));
+                int axis = absolute.x > absolute.y ? 0 : 1;
+                if (absolute.z > absolute[axis]) axis = 2;
+                Vector3 local = bounds.ClosestPoint(frame.InverseTransformPoint(palmHeight));
+                local[axis] = localSide[axis] >= 0 ? bounds.max[axis] : bounds.min[axis];
+                Vector3 candidate = frame.TransformPoint(local);
+                float distance = (candidate - palmHeight).sqrMagnitude;
+                if (distance >= best) continue;
+                best = distance;
+                point = candidate;
+            }
+            return !float.IsPositiveInfinity(best);
         }
 
         // El punto de contacto es hijo de la hoja y se desplaza con ella.
@@ -118,8 +218,16 @@ namespace Alarma.AI.CityLife
             Vector3 normal = ClosedNormal(left, leftBox, leftClosed);
             CreateContacts(left, leftBox, "PushContact_L", normal, out leftFront, out leftBack);
             CreateContacts(right, rightBox, "PushContact_R", normal, out rightFront, out rightBack);
+            leftSurfaces = ContactSurfaces(left);
+            rightSurfaces = ContactSurfaces(right);
             handle = leftFront;
         }
+
+        // La forma de colisión es continua, pero el portón tiene huecos y el cristal queda detrás del marco.
+        private static MeshFilter[] ContactSurfaces(Transform leaf) => leaf == null ? Array.Empty<MeshFilter>()
+            : leaf.GetComponentsInChildren<MeshFilter>(true).Where(filter => filter.sharedMesh != null
+                && (!filter.name.StartsWith("Detail_", StringComparison.Ordinal)
+                    || filter.name.Contains("PushPlate"))).ToArray();
 
         private void CreateContacts(Transform leaf, BoxCollider box, string marker, Vector3 normal, out Transform front, out Transform back)
         {
@@ -159,14 +267,17 @@ namespace Alarma.AI.CityLife
         private void Update()
         {
             if (left == null || threshold == null) return;
-            bool requested = Time.time < until;
+            bool npcOpening = Time.time < until;
+            bool playerOpening = Time.time < playerUntil;
+            bool requested = npcOpening || playerOpening;
             if (!requested && angle <= .001f) return;
             Physics.SyncTransforms();
             bool hold = requested || (angle > 1f && ThresholdOccupied());
-            float target = hold ? OpenAngle : 0f;
+            if (requested) lastOpenAngle = npcOpening ? OpenAngle : Mathf.Max(angle, playerOpenAngle);
+            float target = hold ? lastOpenAngle : 0f;
             float velocity = angularVelocity;
             float proposed = Mathf.SmoothDampAngle(angle, target, ref velocity,
-                hold ? .19f : .45f, hold ? 160f : 90f, Time.deltaTime);
+                playerOpening ? .14f : hold ? .19f : .45f, playerOpening ? 235f : hold ? 160f : 90f, Time.deltaTime);
             if (Mathf.Abs(proposed - target) < .03f) proposed = target;
             float difference = Mathf.Abs(proposed - angle);
             if (difference < .001f) return;
