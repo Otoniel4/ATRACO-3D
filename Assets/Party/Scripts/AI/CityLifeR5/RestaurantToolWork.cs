@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Alarma.AI.CityLife
 {
     [DefaultExecutionOrder(135)]
-    public sealed class RestaurantToolWork : MonoBehaviour
+    public sealed class RestaurantToolWork : MonoBehaviour, IShopWorker
     {
         private enum Phase { Idle, Take, Lift, Work, Return, Release, CoffeeButton, Brewing, RetakeCup, CarryCoffee, WalkBack }
         private const float GripTolerance = .016f, SupportGap = .028f;
@@ -185,6 +185,16 @@ namespace Alarma.AI.CityLife
         private bool TidyingCups => order == null && idleWorkPoint != null;
         private bool MakingCoffee => order != null && coffeeButton != null;
         private bool TakingTool => phase is Phase.Take or Phase.RetakeCup;
+        private Vector3 InitialGrip
+        {
+            get
+            {
+                var dish = order?.Dish;
+                if (dish == null) return localGrip;
+                return DispatchesFood && CommerceFingerPose.IsCup(dish.Id)
+                    ? dish.RightGrip - dish.PalmNormal.normalized * .008f : dish.RightGrip;
+            }
+        }
         private Vector3 ButtonFingers => (transform.forward + Vector3.up * .18f).normalized;
         private Vector3 ButtonPalm => coffeeButton.position - ButtonFingers * .066f;
 
@@ -258,7 +268,7 @@ namespace Alarma.AI.CityLife
                 {
                     gripCandidate = candidate;
                     Vector3 margin = -(order?.Dish?.PalmNormal ?? localNormal) * (.006f * candidate);
-                    workingGrip = (order?.Dish?.RightGrip ?? localGrip) + margin;
+                    workingGrip = InitialGrip + margin;
                     takeContact = false;
                 }
             }
@@ -275,10 +285,13 @@ namespace Alarma.AI.CityLife
                 rightJaw.localRotation = Quaternion.AngleAxis(opening, Vector3.up) * rightJawRest;
                 leftJaw.localRotation = Quaternion.AngleAxis(-opening, Vector3.up) * leftJawRest;
             }
-            for (int i = 0; i < posedAngles.Length; i++) posedAngles[i] = gripAngles[i] * closure;
             var dishGrip = order?.Dish;
+            float[] targetAngles = DispatchesFood ? dishGrip?.Hand?.Angles ?? gripAngles : gripAngles;
+            for (int i = 0; i < posedAngles.Length; i++) posedAngles[i] = targetAngles[i] * closure;
             hand.SetObjectPose(gripFrame * (dishGrip != null ? dishGrip.Fingers : localFingers),
-                gripFrame * (dishGrip != null ? dishGrip.PalmNormal : localNormal), closure, posedAngles, alignClothingElbow: true);
+                gripFrame * (dishGrip != null ? dishGrip.PalmNormal : localNormal), closure, posedAngles,
+                DispatchesFood ? dishGrip?.Id : null, alignClothingElbow: true,
+                verifyProductGrip: DispatchesFood && dishGrip?.Hand?.VerifyGrip == true);
             // En la mano, el cierre de los dedos usa la posición que tendrá el utensilio en este mismo cuadro.
             Vector3? offset = body.SettledOnTable ? null : -gripOffset;
             hand.SetPackageFrame(tool.position, orientation, offset, productParts: gripSurfaces);
@@ -289,9 +302,11 @@ namespace Alarma.AI.CityLife
                 supportHand ??= GetComponent<CommerceSupportHand>() ?? gameObject.AddComponent<CommerceSupportHand>();
                 Vector3 side = gripFrame * (dishGrip.LeftGrip - workingGrip);
                 bool moving = !body.SettledOnTable;
-                supportHand.SetPackageFrame(dishGrip.Id, tool.position, orientation, gripSurfaces, null, null);
+                supportHand.SetPackageFrame(dishGrip.Id, tool.position, orientation, gripSurfaces, offset, hand.PurchaseGrip,
+                    DispatchesFood && dishGrip.Hand?.VerifyGrip == true);
                 supportHand.Follow(gripPoint + side, gripFrame * dishGrip.LeftFingers, gripFrame * dishGrip.LeftNormal,
-                    closure * dishGrip.FingerCurl, accompanyingGrip: moving ? hand.PurchaseGrip : null, gripOffset: side);
+                    closure * dishGrip.FingerCurl, dishGrip.Hand != null ? posedAngles : null,
+                    accompanyingGrip: moving ? hand.PurchaseGrip : null, gripOffset: side);
             }
         }
 
@@ -331,8 +346,13 @@ namespace Alarma.AI.CityLife
                 var dish = order?.Dish;
                 bool supported = dish == null || !dish.TwoHands || supportHand != null
                     && supportHand.Touches(tool.position + gripFrame * dish.LeftGrip);
-                if (supported && contact && error < GripTolerance && closure >= .90f
-                    && hand.ClearsKitchenTool(tool.position, orientation, gripSurfaces))
+                bool verify = DispatchesFood && dish?.Hand?.VerifyGrip == true;
+                bool clear = verify ? hand.MatchesProductGrip(gripFrame * dish.Fingers, gripFrame * dish.PalmNormal,
+                    tool.position, orientation, gripSurfaces, dish.Id) : hand.ClearsKitchenTool(tool.position, orientation, gripSurfaces);
+                if (verify && dish.TwoHands && supported)
+                    supported = supportHand.MatchesProductGrip(gripFrame * dish.LeftFingers, gripFrame * dish.LeftNormal,
+                        tool.position, orientation, gripSurfaces);
+                if (supported && contact && error < GripTolerance && closure >= .90f && clear)
                 {
                     body.LiftFromTable();
                     if (phase == Phase.Take) Change(Phase.Lift);
@@ -340,8 +360,7 @@ namespace Alarma.AI.CityLife
                 }
                 else if (elapsed > 3.9f)
                 {
-                    bool clear = hand.ClearsKitchenTool(tool.position, orientation, gripSurfaces);
-                    ReportDelay($"sin agarre, palma a {error * 100f:F1} cm, cierre {closure:P0}, contacto {hand.HasContact}, falanges libres {clear}, apoyo {supported}");
+                    ReportDelay($"sin agarre, palma a {error * 100f:F1} cm, cierre {closure:P0}, contacto {hand.HasContact}, mano libre {clear}, apoyo {supported}");
                     if (phase == Phase.RetakeCup) ReplaceFailedCup();
                     CompleteOrder();
                 }
@@ -350,7 +369,7 @@ namespace Alarma.AI.CityLife
 
             // La herramienta sigue la palma resuelta y el volumen se comprueba contra el mobiliario.
             var tray = order?.Dish;
-            bool gripClear = hand.ClearsKitchenTool(reached, orientation, gripSurfaces) && (tray == null || !tray.TwoHands
+            bool gripClear = hand.ClearsKitchenTool(reached, orientation, gripSurfaces, DispatchesFood ? tray?.Id : null) && (tray == null || !tray.TwoHands
                 || supportHand != null && supportHand.Touches(reached + gripFrame * tray.LeftGrip));
             bool moved = gripClear && body.Move(reached, orientation, ingredient);
             bool matched = moved && Vector3.Distance(tool.position, goal) < .024f;
@@ -557,7 +576,7 @@ namespace Alarma.AI.CityLife
                 finishedWork = false;
                 recovering = false;
                 takeContact = false;
-                workingGrip = order?.Dish?.RightGrip ?? localGrip;
+                workingGrip = InitialGrip;
                 gripCandidate = 0;
                 if (liquid != null) liquid.SetActive(false);
                 workFrom = TidyingCups ? idleWorkPoint.position : workStart.position;

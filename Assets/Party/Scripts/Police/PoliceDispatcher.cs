@@ -6,6 +6,7 @@ namespace Alarma.Police
 {
     // Central de policía: recibe denuncias, coordina el despliegue y publica las fases de la respuesta.
     // Si la escena tiene patrulleros, los agentes salen de la reserva cuando su auto llega.
+    // Por cada agente muerto llegan refuerzos a pie (PoliceSettings: cuántos, cuándo y el máximo vivo a la vez).
     // Con red, la central vive solo en el host.
     public sealed class PoliceDispatcher : MonoBehaviour
     {
@@ -20,8 +21,10 @@ namespace Alarma.Police
         private Vector3 scene;
         private float countdown = -1f;
         private int shown;
-        private int patrolsSent, disembarked;
-        private float nextDispatch;
+        private int patrolsSent, disembarked, onFoot;
+        private float nextDispatch, dispatchDeadline;
+        private int reinforcements, serial;
+        private float reinforcementAt;
 
         public void Configure(CrimeReportChannel crimeReports, PoliceResponseChannel responseChannel, PoliceSettings policeSettings, PoliceOfficerPool officerPool)
         {
@@ -40,12 +43,14 @@ namespace Alarma.Police
             if (countdown >= 0f) return; // ya vienen
             countdown = settings.ResponseSeconds;
             shown = int.MaxValue;
-            patrolsSent = disembarked = 0;
+            patrolsSent = disembarked = onFoot = 0;
             nextDispatch = Time.time;
+            dispatchDeadline = Time.time + countdown;
         }
 
         private void Update()
         {
+            UpdateReinforcements();
             if (countdown < 0f) return;
             if (transport != null) { UpdatePatrols(); return; }
             countdown -= Time.deltaTime;
@@ -58,21 +63,37 @@ namespace Alarma.Police
 
         private void UpdatePatrols()
         {
-            if (patrolsSent < settings.Officers && Time.time >= nextDispatch)
+            if (patrolsSent + onFoot < settings.Officers && Time.time >= nextDispatch)
             {
-                bool sent = transport.TryDispatch(scene);
-                if (sent) patrolsSent++;
-                nextDispatch = Time.time + (sent ? 2f : 1f);
+                if (transport.TryDispatch(scene, patrolsSent))
+                {
+                    patrolsSent++;
+                    nextDispatch = Time.time + 2f;
+                }
+                else if (Time.time >= dispatchDeadline)
+                {
+                    bool first = disembarked + onFoot == 0;
+                    while (patrolsSent + onFoot < settings.Officers)
+                    {
+                        SpawnOfficer(SpawnPoint(), patrolsSent + onFoot);
+                        onFoot++;
+                    }
+                    if (first) Announce(PoliceResponsePhase.OnScene);
+                }
+                else nextDispatch = Time.time + 1f;
             }
-            if (transport.TryUnload(out Vector3 exit))
+            if (transport.TryUnload(out Vector3 exit, out int appearance))
             {
-                SpawnOfficer(exit);
-                if (++disembarked == 1) Announce(PoliceResponsePhase.OnScene);
-                if (disembarked >= settings.Officers) countdown = -1f;
+                SpawnOfficer(exit, appearance);
+                if (++disembarked + onFoot == 1) Announce(PoliceResponsePhase.OnScene);
+            }
+            if (disembarked + onFoot >= settings.Officers)
+            {
+                countdown = -1f;
                 return;
             }
-            if (disembarked > 0) return;
-            int seconds = transport.EstimatedSeconds;
+            if (disembarked + onFoot > 0) return;
+            int seconds = patrolsSent == 0 ? Mathf.Max(0, Mathf.CeilToInt(dispatchDeadline - Time.time)) : transport.EstimatedSeconds;
             if (seconds == shown) return;
             shown = seconds;
             Announce(PoliceResponsePhase.OnTheWay, seconds);
@@ -81,16 +102,17 @@ namespace Alarma.Police
         private void Deploy()
         {
             for (int i = 0; i < settings.Officers; i++)
-                SpawnOfficer(SpawnPoint());
+                SpawnOfficer(SpawnPoint(), i);
             Announce(PoliceResponsePhase.OnScene);
         }
 
-        private void SpawnOfficer(Vector3 spot)
+        private void SpawnOfficer(Vector3 spot, int appearance)
         {
             Vector3 toScene = scene - spot;
             toScene.y = 0f;
-            var officer = pool.Get(spot, toScene.sqrMagnitude > .01f ? Quaternion.LookRotation(toScene) : Quaternion.identity);
+            var officer = pool.Get(spot, toScene.sqrMagnitude > .01f ? Quaternion.LookRotation(toScene) : Quaternion.identity, appearance);
             officer.Finished += OnFinished;
+            officer.Killed += OnKilled;
             active.Add(officer);
             officer.Dispatch(scene);
         }
@@ -98,9 +120,31 @@ namespace Alarma.Police
         private void OnFinished(PoliceOfficer officer)
         {
             officer.Finished -= OnFinished;
+            officer.Killed -= OnKilled;
             active.Remove(officer);
             pool.Release(officer);
-            if (active.Count == 0 && countdown < 0f) Announce(PoliceResponsePhase.Withdrawn);
+            if (active.Count == 0 && countdown < 0f && reinforcements == 0) Announce(PoliceResponsePhase.Withdrawn);
+        }
+
+        // Un agente muerto: los refuerzos van adonde cayó, que es donde está el tirador.
+        private void OnKilled(PoliceOfficer officer)
+        {
+            scene = officer.transform.position;
+            foreach (var other in active) if (other != officer && !other.Dead) other.Report(scene);
+            if (reinforcements == 0) reinforcementAt = Time.time + settings.ReinforcementSeconds;
+            reinforcements += settings.ReinforcementsPerKill;
+        }
+
+        // Llegan todos juntos, fuera de la vista del lugar, sin pasar del máximo de agentes vivos.
+        private void UpdateReinforcements()
+        {
+            if (reinforcements == 0 || Time.time < reinforcementAt) return;
+            int alive = 0;
+            foreach (var officer in active) if (!officer.Dead) alive++;
+            int room = Mathf.Max(0, settings.MaxOfficers - alive);
+            for (int i = 0; i < Mathf.Min(room, reinforcements); i++)
+                SpawnOfficer(SpawnPoint(), settings.Officers + serial++);
+            reinforcements = 0;
         }
 
         private void Announce(PoliceResponsePhase phase, int seconds = 0) { if (response != null) response.Raise(phase, seconds); }

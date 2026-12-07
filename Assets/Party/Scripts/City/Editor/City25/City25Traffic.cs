@@ -18,7 +18,8 @@ namespace Alarma.City.Editor
         private const int DriversPerModel = 3; // cada modelo sale con varios conductores distintos
 
         public static TrafficPopulation Build(string folder, TrafficSignalNetwork signals, Transform observer, GameObject[] civilians,
-            PedestrianActor[] shoppers, City25World.Result world, GameObject police)
+            PedestrianActor[] driversOnFoot, PedestrianActor[] staffTemplates, City25World.Result world,
+            GameObject police, GameObject[] policeUniforms, CityBusinessUniforms wardrobe)
         {
             var data = City25Paths.Read<CityTraffic>(City25Paths.Plan + "/city_traffic.json");
             var links = new List<(Vector2[], int[], int, int, int, float)>(data.links.Length);
@@ -35,18 +36,18 @@ namespace Alarma.City.Editor
             AssetDatabase.CreateAsset(network, folder + "/Data/RoadNetwork.asset");
             var cars = City25Kit.Cars.SelectMany((id, m) => Enumerable.Range(0, DriversPerModel).Select(v =>
                 Car(folder, id, v, civilians[(m * DriversPerModel + v) % civilians.Length], civilians[(m * DriversPerModel + v + 5) % civilians.Length],
-                    shoppers[(m * DriversPerModel + v) % shoppers.Length]))).ToArray();
+                    driversOnFoot[(m * DriversPerModel + v) % driversOnFoot.Length]))).ToArray();
             var population = new GameObject("Tráfico").AddComponent<TrafficPopulation>();
-            var serviceBays = City25VehicleBays.Build(world, network, shoppers);
+            var serviceBays = City25VehicleBays.Build(world, network, staffTemplates, wardrobe);
             City25FuelPavement.Build(folder, world, serviceBays);
             population.Configure(network, signals, cars, observer, serviceBays);
             if (police != null)
             {
                 var station = world.Places.Single(p => p.data.place.kind == "comisaria").instance;
-                var officer = AssetDatabase.LoadAssetAtPath<GameObject>(folder + "/Art/Characters/Police_Male.fbx");
-                var patrol = Car(folder, "Car_Police", 0, officer, officer, null, police: true);
+                var patrols = policeUniforms.Select((passenger, i) => Car(folder, "Car_Police", i,
+                    policeUniforms[(i + 1) % policeUniforms.Length], passenger, null, police: true)).ToArray();
                 var transport = police.AddComponent<PolicePatrolTransport>();
-                transport.Configure(network, signals, patrol, observer, City25Kit.Part(station, "PatrolOrigin").position);
+                transport.Configure(network, signals, patrols, observer, City25Kit.Part(station, "PatrolOrigin").position);
                 police.GetComponent<PoliceDispatcher>().UseTransport(transport);
             }
             return population;
@@ -122,11 +123,10 @@ namespace Alarma.City.Editor
             }
         }
 
-        // Civil del elenco sentado en el auto con pose fija: sin Animator, sin sombra y sin la bolsa de compras.
+        // El conductor usa su propio modelo con una pose fija ajustada al asiento.
         private static GameObject Seat(GameObject car, GameObject model, string seatName, bool driving)
         {
             var person = (GameObject)PrefabUtility.InstantiatePrefab(model);
-            City25Characters.ApplySkin(model.name, person);
             person.name = (driving ? "Conductor_" : "Acompanante_") + model.name;
             person.transform.SetParent(car.transform, false);
             person.GetComponentInChildren<Animator>().enabled = false; // pose fija: nada la sobrescribe

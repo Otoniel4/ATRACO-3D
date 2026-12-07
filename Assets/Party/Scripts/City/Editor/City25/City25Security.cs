@@ -19,9 +19,11 @@ namespace Alarma.City.Editor
             ["minimarket"] = (1, false), ["comisaria"] = (2, true),
         };
 
-        public static int Place(string output, City25World.Result world, GameObject guard, GameObject police, PedestrianActor[] civilians)
+        public static int Place(string output, City25World.Result world, GameObject[] guards, GameObject[] police, PedestrianActor[] civilians)
         {
             int placed = 0;
+            int nextGuard = 0;
+            GameObject NewGuard(Transform site) => (GameObject)PrefabUtility.InstantiatePrefab(guards[nextGuard++ % guards.Length], site);
             var upper = City25UpperShops.Load().ToDictionary(plan => plan.kind);
             Physics.SyncTransforms();
             foreach (var (data, instance) in world.Places)
@@ -41,7 +43,8 @@ namespace Alarma.City.Editor
                     if (Physics.Raycast(spot + Vector3.up * 1.5f, Vector3.down, out var hit, 4f,  // bajo el toldo
                          ~((1 << 28) | (1 << 29) | (1 << 30)), QueryTriggerInteraction.Ignore))
                         spot.y = hit.point.y;
-                    var person = (GameObject)PrefabUtility.InstantiatePrefab(post.police ? police : guard, instance.transform);
+                    var person = post.police ? StationOfficer(police[i % police.Length], instance.transform)
+                        : NewGuard(instance.transform);
                     person.transform.SetPositionAndRotation(spot, Quaternion.LookRotation(street));
                     placed++;
                 }
@@ -49,8 +52,8 @@ namespace Alarma.City.Editor
                 if (!upper.TryGetValue(data.place.kind, out var plan)) continue;
                 foreach (var position in plan.guards)
                 {
-                    var person = (GameObject)PrefabUtility.InstantiatePrefab(guard, instance.transform);
-                    person.name = "Guardia de planta alta";
+                    var person = NewGuard(instance.transform);
+                    person.name += " · planta alta";
                     person.transform.SetPositionAndRotation(instance.transform.TransformPoint(position.position),
                         Quaternion.LookRotation(instance.transform.TransformDirection(position.look)));
                     placed++;
@@ -59,14 +62,27 @@ namespace Alarma.City.Editor
             return placed;
         }
 
-        private static int FurnishStation(string output, GameObject station, GameObject police, PedestrianActor[] civilians, City25World.Result world)
+        private static GameObject StationOfficer(GameObject uniform, Transform station)
+        {
+            var officer = (GameObject)PrefabUtility.InstantiatePrefab(uniform, station);
+            foreach (var part in officer.GetComponentsInChildren<Transform>(true)) part.gameObject.layer = 29;
+            var capsule = officer.AddComponent<CapsuleCollider>();
+            capsule.height = 1.75f;
+            capsule.radius = .25f;
+            capsule.center = Vector3.up * .875f;
+            officer.AddComponent<SentryLook>();
+            return officer;
+        }
+
+        private static int FurnishStation(string output, GameObject station, GameObject[] police, PedestrianActor[] civilians, City25World.Result world)
         {
             string[] posts = { "Recepcion", "Despacho", "Espera", "Custodia", "Operador", "Radio", "Vigilancia", "Supervisor" };
-            foreach (string label in posts)
+            for (int i = 0; i < posts.Length; i++)
             {
+                string label = posts[i];
                 Transform mark = City25Kit.Part(station, "PoliceStaff_" + label);
                 Transform look = City25Kit.Part(station, "PoliceLook_" + label);
-                var officer = (GameObject)PrefabUtility.InstantiatePrefab(police, station.transform);
+                var officer = StationOfficer(police[i % police.Length], station.transform);
                 officer.name = "Agente_" + label;
                 officer.transform.SetPositionAndRotation(mark.position, Quaternion.LookRotation(look.position - mark.position));
                 if (label == "Espera" || label == "Custodia") continue;

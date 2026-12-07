@@ -17,7 +17,7 @@ namespace Alarma.AI.CityLife
     }
 
     [DefaultExecutionOrder(141)]
-    public sealed class RestaurantTableCleaner : MonoBehaviour
+    public sealed class RestaurantTableCleaner : MonoBehaviour, IShopWorker
     {
         private enum Phase { Home, ToSource, Reach, Lift, Carry, Lower, Open, Wipe, Return }
         private enum Task { Dish, ClothToTable, ClothToHome, Opening }

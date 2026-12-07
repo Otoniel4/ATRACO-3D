@@ -1,129 +1,62 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using UnityEditor;
-using UnityEditor.Animations;
-using UnityEngine;
+using Alarma.AI.CityLife;
 using Alarma.AI.Reactions;
 using Alarma.AI.Security;
 using Alarma.Core.Editor;
+using UnityEditor;
+using UnityEngine;
 
 namespace Alarma.AI.Editor
 {
-    // Prepara al guardia que defiende su local (Task 14): prefab Prefabs/Guardia_<id> con su Animator de posturas
-    // (reposo, caminar y correr del personaje, golpe del pack y levantarse de build_npc_reaction_clips.py), cuerpo con
-    // física para caer, movimiento, porra en la mano y cerebro (SecurityGuard). En su puesto sigue mirando a los lados.
     public static class GuardAssets
     {
-        private const string Clips = "Assets/Party/Art/Characters/Animations/Alarma_NpcReactions_Men.fbx";
-        private const string CrossedArms = "Assets/Party/Art/Characters/Animations/Security_ArmsFolded.fbx";
         private const string Baton = "Assets/Party/Art/Weapons/Weapon_Baton.fbx";
         private const string SettingsPath = "Assets/Party/Data/NPC/Guardias.asset";
         private const int NpcLayer = 29;
-        // Postura → clip propio de build_npc_reaction_clips.py (esqueleto del pack, se adapta al personaje).
-        private static readonly Dictionary<GuardPose, string> Made = new Dictionary<GuardPose, string>
-        {
-            [GuardPose.LevantarseEspalda] = "LevantarseEspalda", [GuardPose.LevantarseBoca] = "LevantarseBoca",
-        };
+        private const float RingBelowHandle = .13f; // del agarre del mango al punto de la vara que entra en el aro
 
-        public static GameObject MakeGuard(string output, string id, Action<GameObject> adaptVisual = null)
+        public static GameObject MakeGuard(string output, GameObject uniform)
         {
-            bool canDefend = File.Exists(Clips);
-            if (!canDefend)
-                Debug.LogWarning("Faltan los clips de reacción: los guardias permanecerán en sus puestos.");
-            string modelPath = output + "/Art/Characters/" + id + ".fbx";
-            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath) ?? throw new FileNotFoundException("Falta el modelo del guardia", modelPath);
-            var root = new GameObject("Guardia_" + id) { layer = NpcLayer };
+            var root = new GameObject("Guardia_" + uniform.name) { layer = NpcLayer };
             try
             {
+                var visual = (GameObject)PrefabUtility.InstantiatePrefab(uniform, root.transform);
+                foreach (var part in visual.GetComponentsInChildren<Transform>(true)) part.gameObject.layer = NpcLayer;
+                var avatar = visual.GetComponentInChildren<Animator>(true);
+                var movement = visual.GetComponent<CivilianLocomotion>();
+                if (!avatar || !avatar.isHuman || !movement || avatar.enabled)
+                    throw new InvalidOperationException("Falta el esqueleto Humanoid de " + uniform.name);
+                var vestFront = visual.GetComponentsInChildren<Transform>(true).Single(part => part.name == "Frente de vigilancia");
+                var settings = LoadOrCreateSettings();
+                movement.SampleIdle();
+                var batonInHand = MakeBatons(visual.transform, uniform.name, out var batonOnBelt);
+                var clearance = root.AddComponent<ArmBodyClearance>();
+                clearance.Configure(avatar, TorsoVertices.Gather(avatar));
+                var poses = NativeNpcGestures.CreateGuard(avatar, movement, Mathf.Clamp(settings.HitAt, .18f, .82f), clearance,
+                    Handle(batonOnBelt), batonInHand);
+
                 var capsule = root.AddComponent<CapsuleCollider>();
-                capsule.height = 1.75f; capsule.radius = .28f; capsule.center = new Vector3(0f, .875f, 0f);
-                var visual = (GameObject)PrefabUtility.InstantiatePrefab(model);
-                visual.transform.SetParent(root.transform, false);
-                adaptVisual?.Invoke(visual);
-                foreach (var t in visual.GetComponentsInChildren<Transform>(true))
-                {
-                    t.gameObject.layer = NpcLayer;
-                    if (t.name.StartsWith("ShoppingBag_", StringComparison.Ordinal)) t.gameObject.SetActive(false);
-                }
-                var animator = visual.GetComponentInChildren<Animator>() ?? visual.AddComponent<Animator>();
-                animator.applyRootMotion = false; animator.cullingMode = AnimatorCullingMode.CullUpdateTransforms;
-                // Los clips que el importador no renombra conservan el nombre de la toma («Rig|Clip»): se busca por el final.
-                var own = AssetDatabase.LoadAllAssetsAtPath(modelPath).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal))
-                    .GroupBy(c => c.name.Split('|').Last()).ToDictionary(g => g.Key, g => g.First());
-                AnimationClip Own(string name) => own.TryGetValue(name, out var clip) ? clip : throw new InvalidOperationException("Falta el clip " + name + " en " + modelPath);
-                string folder = output + "/Controllers/Guardias/" + id;
-                Directory.CreateDirectory(folder);
-                var rootBone = ClipRemapper.RootBone(animator.transform) ?? throw new InvalidOperationException(id + " no tiene el esqueleto del pack.");
-                var watch = LoadPostPose(animator, rootBone, folder);
-                animator.runtimeAnimatorController = MakeController(animator, rootBone, folder, id, Own, watch, canDefend);
-                // Cuerpo con física armado sobre el reposo: las articulaciones nacen con el cuerpo de pie y los brazos abajo.
-                Own("Idle").SampleAnimation(animator.gameObject, 0f);
-                var physical = root.AddComponent<Rigidbody>();
-                physical.isKinematic = true;
-                physical.useGravity = false;
-                physical.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
-                var contactShapes = root.AddComponent<GuardArmContacts>().Configure(animator, capsule);
-                if (canDefend)
-                {
-                    var ragdoll = root.AddComponent<NpcRagdoll>();
-                    ragdoll.Build(animator, capsule, contactShapes);
-                    var body = root.AddComponent<GuardBody>();
-                    body.Configure(animator, MakeBaton(visual.transform, id));
-                    var motor = root.AddComponent<NpcFleeMotor>();
-                    root.AddComponent<SecurityGuard>().Configure(LoadOrCreateSettings(), motor, body, ragdoll, null,
-                        EventAssets.Suspects(), EventAssets.Noise(), EventAssets.CrimeReports());
-                }
-                // Los colisionadores se calibran en reposo y el prefab se guarda con los brazos cruzados.
-                watch.SampleAnimation(animator.gameObject, 0f);
-                Directory.CreateDirectory(output + "/Prefabs");
-                return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/Guardia_" + id + ".prefab");
+                capsule.radius = .27f;
+                capsule.height = Mathf.Clamp(avatar.GetBoneTransform(HumanBodyBones.Head).position.y + .20f, 1.48f, 1.98f);
+                capsule.center = Vector3.up * (capsule.height * .5f);
+                var physics = root.AddComponent<Rigidbody>();
+                physics.isKinematic = true;
+                physics.useGravity = false;
+                physics.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+                var contactShapes = root.AddComponent<GuardArmContacts>().Configure(avatar, capsule, vestFront);
+                var ragdoll = root.AddComponent<NpcRagdoll>();
+                ragdoll.BuildNative(avatar, capsule, contactShapes);
+                var body = root.AddComponent<GuardBody>();
+                body.ConfigureNative(avatar, batonInHand, batonOnBelt, movement, poses, ragdoll, settings);
+                var motor = root.AddComponent<NpcFleeMotor>();
+                root.AddComponent<SecurityGuard>().Configure(settings, motor, body, ragdoll, null,
+                    EventAssets.Suspects(), EventAssets.Noise(), EventAssets.CrimeReports());
+                movement.Sample(poses[(int)GuardPose.Quieto], 0f);
+                return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/" + root.name + ".prefab");
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
-        }
-
-        private static AnimatorController MakeController(Animator animator, Transform rootBone, string folder, string id,
-            Func<string, AnimationClip> own, AnimationClip watch, bool canDefend)
-        {
-            string path = folder + "/Guardia_" + id + ".controller";
-            if (!canDefend)
-            {
-                var controller = AnimatorController.CreateAnimatorControllerAtPathWithClip(path, watch);
-                controller.AddParameter(GuardBody.Parameter, AnimatorControllerParameterType.Int);
-                return controller;
-            }
-
-            ClipRemapper.ConfigureImport(Clips, name => false);
-            var pack = AssetDatabase.LoadAllAssetsAtPath(Clips).OfType<AnimationClip>()
-                .Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal)).ToDictionary(c => c.name);
-            var better = LocomotionClips.For(animator, folder + "/Locomocion");
-            Motion Move(string mode, string fallback) => better?.Invoke(mode) ?? own(fallback);
-            var motions = new Dictionary<GuardPose, Motion>
-            {
-                [GuardPose.Quieto] = watch,
-                [GuardPose.Caminar] = Move("Walk", "Walk"),
-                [GuardPose.Correr] = Move("Sprint", "Run"),
-                [GuardPose.Golpear] = own("Punch_Right"), // del pack: el brazo derecho lanza el golpe; la porra la mueve GuardBody
-            };
-            foreach (var entry in Made)
-            {
-                var clip = pack.TryGetValue(entry.Value, out var found) ? found : throw new InvalidOperationException("Falta el clip " + entry.Value + " en " + Clips);
-                motions[entry.Key] = ClipRemapper.Remap(clip, animator.transform, rootBone, folder + "/" + entry.Value + ".anim", false);
-            }
-            return PoseController.Create(path, GuardBody.Parameter, motions,
-                GuardPose.Quieto, pose => pose == GuardPose.LevantarseEspalda || pose == GuardPose.LevantarseBoca);
-        }
-
-        private static AnimationClip LoadPostPose(Animator animator, Transform rootBone, string folder)
-        {
-            ClipRemapper.ConfigureImport(CrossedArms, _ => true);
-            var source = AssetDatabase.LoadAllAssetsAtPath(CrossedArms).OfType<AnimationClip>()
-                .FirstOrDefault(clip => !clip.name.StartsWith("__preview__", StringComparison.Ordinal));
-            if (source != null && AnimationUtility.GetCurveBindings(source)
-                .Any(binding => binding.path == "Root" || binding.path.EndsWith("/Root", StringComparison.Ordinal)))
-                return ClipRemapper.Remap(source, animator.transform, rootBone, folder + "/BrazosCruzados.anim", true);
-            throw new InvalidOperationException("No se pudo importar la postura de brazos cruzados del guardia.");
         }
 
         private static GuardSettings LoadOrCreateSettings()
@@ -136,26 +69,59 @@ namespace Alarma.AI.Editor
             return settings;
         }
 
-        // Porra (Weapon_Baton) en el agarre de la mano derecha, apagada en el puesto. Su punto de agarre (Grip_R) queda
-        // en la mano; GuardBody la inclina con el golpe.
-        private static Transform MakeBaton(Transform visual, string id)
+        // Dos porras (Weapon_Baton): una en el agarre de la mano derecha, apagada en el puesto, y otra colgada en el aro
+        // del cinturón (Funda_Porra), visible mientras no está en la mano. GuardBody alterna cuál se ve al desenfundar.
+        internal static Transform MakeBatons(Transform visual, string id, out Transform onBelt)
         {
-            var grip = visual.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name.StartsWith("Grip_R6_", StringComparison.Ordinal))
+            var parts = visual.GetComponentsInChildren<Transform>(true);
+            var grip = parts.FirstOrDefault(t => t.name.StartsWith("Grip_R6_", StringComparison.Ordinal))
                        ?? throw new InvalidOperationException(id + " no tiene el agarre Grip_R6 de la mano derecha.");
-            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(Baton) ?? throw new FileNotFoundException("Falta la porra", Baton);
-            var holder = new GameObject("Porra en mano") { layer = NpcLayer }.transform;
-            holder.SetParent(grip, false);
-            Vector3 scale = holder.lossyScale;
-            holder.localScale = new Vector3(1f / scale.x, 1f / scale.y, 1f / scale.z); // tamaño real aunque el hueso tenga escala
-            holder.rotation = visual.rotation;
-            var model = (GameObject)PrefabUtility.InstantiatePrefab(asset);
-            model.transform.SetParent(holder, false);
-            foreach (var t in model.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = NpcLayer;
-            foreach (var collider in model.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
+            var ring = parts.FirstOrDefault(t => t.name == "Funda_Porra")
+                       ?? throw new InvalidOperationException(id + " no tiene el aro de la porra (Funda_Porra) en el cinturón.");
+
+            // En la mano, la vara sale por el lado del pulgar del puño (del nudillo del meñique al del índice), inclinada
+            // hacia los dedos: al correr apunta en diagonal adelante y abajo. Sigue a la mano al correr y al golpear en vez
+            // de quedar fija y atravesar el brazo.
+            var avatar = visual.GetComponentInChildren<Animator>(true);
+            Vector3 index = avatar.GetBoneTransform(HumanBodyBones.RightIndexProximal).position;
+            Vector3 little = (avatar.GetBoneTransform(HumanBodyBones.RightLittleProximal)
+                              ?? avatar.GetBoneTransform(HumanBodyBones.RightRingProximal)).position;
+            Vector3 fingers = ((index + little) * .5f - avatar.GetBoneTransform(HumanBodyBones.RightHand).position).normalized;
+            Vector3 shaft = Vector3.Slerp((index - little).normalized, fingers, .45f);
+            var inHand = Holder("Porra en mano", grip, Quaternion.LookRotation(Vector3.ProjectOnPlane(fingers, shaft), shaft));
+            var model = Spawn(inHand);
             var hand = model.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Grip_R");
-            if (hand != null) model.transform.position += holder.position - hand.position;
-            holder.gameObject.SetActive(false);
-            return holder;
+            if (hand != null) model.position += inHand.position - hand.position; // el mango queda en la palma
+            inHand.gameObject.SetActive(false);
+
+            // Colgada: la vara apunta hacia abajo, un poco hacia adelante, y pasa por el aro justo bajo el tope del mango.
+            onBelt = Holder("Porra en cinturón", ring, visual.rotation * Quaternion.Euler(172f, 0f, 0f));
+            Spawn(onBelt).localPosition = Vector3.down * RingBelowHandle;
+            return inHand;
+
+            Transform Holder(string name, Transform parent, Quaternion rotation)
+            {
+                var holder = new GameObject(name) { layer = NpcLayer }.transform;
+                holder.SetParent(parent, false);
+                Vector3 scale = holder.lossyScale;
+                holder.localScale = new Vector3(1f / scale.x, 1f / scale.y, 1f / scale.z); // tamaño real aunque el hueso tenga escala
+                holder.rotation = rotation;
+                return holder;
+            }
+
+            Transform Spawn(Transform holder)
+            {
+                var asset = AssetDatabase.LoadAssetAtPath<GameObject>(Baton) ?? throw new FileNotFoundException("Falta la porra", Baton);
+                var instance = (GameObject)PrefabUtility.InstantiatePrefab(asset);
+                instance.transform.SetParent(holder, false);
+                foreach (var t in instance.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = NpcLayer;
+                foreach (var collider in instance.GetComponentsInChildren<Collider>(true)) UnityEngine.Object.DestroyImmediate(collider);
+                return instance.transform;
+            }
         }
+
+        // Mango de la porra colgada: lo que la mano derecha va a buscar al desenfundar.
+        internal static Transform Handle(Transform onBelt)
+            => onBelt.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Grip_R") ?? onBelt;
     }
 }

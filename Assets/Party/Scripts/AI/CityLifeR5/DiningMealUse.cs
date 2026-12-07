@@ -14,13 +14,14 @@ namespace Alarma.AI.CityLife
         private readonly Renderer[] pieces;
         private readonly Renderer[] allParts;
         private readonly Vector3 cupGrip;
+        private readonly Bounds[] cupParts;
         private readonly Bounds[] gripBounds = new Bounds[1];
         private Phase phase;
         private Renderer portion;
         private Renderer[] bite;
         private Transform morsel;
         private DiningOrderBody morselBody;
-        private float since, next;
+        private float since, next, returnTilt;
         private Vector3 grip, rest, mouthGoal, goal, gripInMorsel;
         private Quaternion restRotation;
         private PedestrianReach hand;
@@ -34,6 +35,7 @@ namespace Alarma.AI.CityLife
             this.body = body;
             this.food = food;
             this.cupGrip = cupGrip;
+            if (Cup) cupParts = DiningOrderBody.VisiblePartBounds(meal);
             allParts = meal.GetComponentsInChildren<MeshRenderer>();
             pieces = allParts.Where(renderer => IsEdible(food.Id, renderer.name)).ToArray();
             next = Time.time + 1.6f;
@@ -60,10 +62,21 @@ namespace Alarma.AI.CityLife
                 Phase.Return => grip,
                 _ => grip
             };
-            // La mano alcanza un borde real del alimento. Para el vaso, la cuña sigue la misma faja de la caja.
-            reach.SetObjectPose(chair.forward, -chair.right, phase == Phase.Reach ? .32f : .60f);
-            if (Cup) ClipFingers(reach, meal, allParts);
-            else ClipFingers(reach, morsel, bite);
+            if (Cup)
+            {
+                // Conserva el contacto en la faja al inclinar el vaso y al devolverlo a la mesa.
+                Quaternion rotation = CupRotation;
+                bool closing = heldCup || (reach.PurchaseGrip.position - grip).sqrMagnitude <= Contact * Contact;
+                reach.SetObjectPose(chair.forward, CupNormal(rotation), closing ? food.FingerCurl : 0f,
+                    closing ? food.Hand?.Angles : null, food.Id, verifyProductGrip: food.Hand?.VerifyGrip == true);
+                Vector3? offset = heldCup ? -(rotation * cupGrip) : null;
+                reach.SetPackageFrame(meal.position, rotation, offset, productParts: cupParts);
+            }
+            else
+            {
+                reach.SetObjectPose(chair.forward, -chair.right, phase == Phase.Reach ? .32f : .60f);
+                ClipFingers(reach, morsel, bite);
+            }
             reach.UseUprightPayment();
             motion.Follow(reach, goal, 1.30f, .10f);
         }
@@ -100,6 +113,8 @@ namespace Alarma.AI.CityLife
 
             if (phase == Phase.Reach)
             {
+                if (Cup && food.Hand?.VerifyGrip == true)
+                    touches &= hand.MatchesProductGrip(seat.forward, CupNormal(CupRotation), meal.position, CupRotation, cupParts, food.Id);
                 if (!touches)
                 {
                     if (elapsed > 2.2f) Rest();
@@ -146,13 +161,27 @@ namespace Alarma.AI.CityLife
         {
             if (Cup)
             {
-                float tilt = phase == Phase.Taste ? CounterChoreography.Blend((Time.time - since) / .38f) : 0f;
-                var rotation = Quaternion.AngleAxis(-19f * tilt, seat.right) * restRotation;
+                Quaternion rotation = CupRotation;
                 return body.Move(palm - rotation * cupGrip, rotation, null);
             }
             if (morsel == null) return false;
             return morselBody.Move(palm - morsel.TransformVector(gripInMorsel), morsel.rotation, meal);
         }
+
+        private Quaternion CupRotation => Quaternion.AngleAxis(-19f * SipTilt, seat.right) * restRotation;
+
+        private Vector3 CupNormal(Quaternion rotation)
+        {
+            Vector3 lateral = Vector3.ProjectOnPlane(cupGrip, Vector3.up);
+            return lateral.sqrMagnitude > .0001f ? -(rotation * lateral).normalized : -seat.right;
+        }
+
+        private float SipTilt => phase switch
+        {
+            Phase.Taste => CounterChoreography.Blend((Time.time - since) / .38f),
+            Phase.Return => returnTilt * (1f - CounterChoreography.Blend((Time.time - since) / .28f)),
+            _ => 0f
+        };
 
         private void PutBack(bool atSupport)
         {
@@ -193,7 +222,12 @@ namespace Alarma.AI.CityLife
             next = releasedMorsel ? float.PositiveInfinity : Time.time + (Cup ? 5.5f : 3.2f);
         }
 
-        private void Change(Phase state) { phase = state; since = Time.time; }
+        private void Change(Phase state)
+        {
+            if (state == Phase.Return) returnTilt = SipTilt;
+            phase = state;
+            since = Time.time;
+        }
 
         private Renderer[] BiteParts(Renderer seed)
         {

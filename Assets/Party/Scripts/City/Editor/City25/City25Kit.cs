@@ -48,18 +48,23 @@ namespace Alarma.City.Editor
                 string id = Path.GetFileNameWithoutExtension(path);
                 bool service = id.StartsWith("Atencion_", StringComparison.Ordinal) || id == "Local_Reducidor"
                     || id == "Local_Taller" || id == "Local_Comisaria" || id == City25Office.ModelId;
-                Configure(path, false, useSourceMaterialNames: service);
+                bool textured = id == "Local_Minimarket";
+                Configure(path, false, useSourceMaterialNames: service || textured, normalMaps: textured);
             }
             string[] extensions = City25UpperShops.Load().Select(plan => City25UpperShops.ModelPath(plan.kind))
                 .Concat(City25RetailStock.Load().Select(City25RetailStock.ModelPath)).ToArray();
             foreach (string path in extensions) Configure(path, false, useSourceMaterialNames: true);
-            // Armas y herramientas que se ven en la mano del jugador (build_weapons.py): mismos colores planos que la ciudad.
+            // Armas y herramientas que se ven en la mano del jugador.
             string[] weapons = Directory.GetFiles(City25Paths.Weapons, "*.fbx").Select(p => p.Replace('\\', '/')).ToArray();
-            foreach (string path in weapons) Configure(path, false);
+            foreach (string path in weapons)
+            {
+                bool textured = path.EndsWith("/Weapon_Pistol.fbx", StringComparison.Ordinal);
+                Configure(path, false, useSourceMaterialNames: textured, normalMaps: textured);
+            }
             var models = pieces.Concat(ground).Concat(cars).Concat(shops).Concat(extensions).Concat(weapons).ToArray();
             var names = FlatMaterialLibrary.UsedNames(models);
             var materials = FlatMaterialLibrary.Create(City25Paths.Kit, City25Paths.ColorManifests
-                .Append(City25UpperShops.PalettePath).Append(City25RetailStock.PalettePath), names);
+                .Append(City25UpperShops.PalettePath).Append(City25RetailStock.PalettePath).Append(City25SurfaceLook.WorldManifest), names);
             var missing = names.Where(n => !materials.ContainsKey(n)).ToArray();
             if (missing.Length > 0) Debug.LogWarning(City25Paths.DisplayName + ": materiales sin color en los manifiestos (se usa el color del FBX): " + string.Join(", ", missing));
             FlatMaterialLibrary.Remap(models, materials, City25Paths.DisplayName);
@@ -311,17 +316,18 @@ namespace Alarma.City.Editor
             return bounds;
         }
 
-        internal static void Configure(string path, bool collider, bool useSourceMaterialNames = false)
+        internal static void Configure(string path, bool collider, bool useSourceMaterialNames = false, bool normalMaps = false)
         {
             var importer = (ModelImporter)AssetImporter.GetAtPath(path) ?? throw new InvalidOperationException("No se importó " + path);
-            // Colores planos sin mapas de normales ni animaciones; el suelo genera su propia colisión de malla.
-            bool ready = !importer.importAnimation && importer.importTangents == ModelImporterTangents.None && importer.addCollider == collider
+            // Los modelos con relieves de textura necesitan tangentes. El suelo las calcula al proyectar sus UV.
+            var tangents = normalMaps ? ModelImporterTangents.CalculateMikk : ModelImporterTangents.None;
+            bool ready = !importer.importAnimation && importer.importTangents == tangents && importer.addCollider == collider
                 && !importer.importCameras && !importer.importLights && Mathf.Approximately(importer.globalScale, 1f);
             bool materialsReady = importer.materialName == ModelImporterMaterialName.BasedOnMaterialName
                 && importer.materialLocation == ModelImporterMaterialLocation.InPrefab
                 && importer.materialImportMode == ModelImporterMaterialImportMode.ImportViaMaterialDescription;
             if (ready && (!useSourceMaterialNames || materialsReady)) return;
-            importer.importAnimation = false; importer.importTangents = ModelImporterTangents.None; importer.addCollider = collider;
+            importer.importAnimation = false; importer.importTangents = tangents; importer.addCollider = collider;
             importer.importCameras = false; importer.importLights = false; importer.globalScale = 1f;
             if (useSourceMaterialNames && !materialsReady)
             {

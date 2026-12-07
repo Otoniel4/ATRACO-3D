@@ -9,6 +9,14 @@ namespace Alarma.City.Playtest
     [DefaultExecutionOrder(120)]
     public sealed class ReviewInterface:MonoBehaviour
     {
+        private static readonly string[] RoleLabels =
+        {
+            "F1 · Ladrón",
+            "F2 · Hacker",
+            "F3 · Distractora",
+            "F4 · Músculo"
+        };
+
         [SerializeField] private ReviewInput input;
         [SerializeField] private ReviewPlayerMotor player;
         [SerializeField] private MonoBehaviour worldSource; // implementa IPlayableWorld
@@ -29,6 +37,8 @@ namespace Alarma.City.Playtest
         {
             doorKey = new DoorKeyPrompt(transform);
             gameplayCamera = Camera.main;
+            if (pause != null && player != null && player.TryGetComponent<ReviewCharacterView>(out var character))
+                pause.AddCharacterPage(RoleLabels, character.HasRole, character.SelectRole);
         }
         private void OnDisable(){doorKey?.Hide();if(map==null || pause==null || inventory==null)return;map.PlaceSelected-=Travel;map.Toggled-=OnMenuToggled;pause.Toggled-=OnMenuToggled;inventory.Toggled-=OnMenuToggled;pause.QuitRequested-=Quit;}
         private void Update()

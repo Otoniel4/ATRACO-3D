@@ -4,7 +4,13 @@ using UnityEditor;
 
 namespace Alarma.AI.CityLife.Editor
 {
-    [Serializable] public sealed class ColorEntry { public string name; public float r,g,b,a,metallic,roughness,emission; }
+    [Serializable] public sealed class ColorEntry
+    {
+        public string name;
+        public float r, g, b, a, metallic, roughness, emission;
+        public string baseMap, normalMap, maskMap;
+        public float tiling = 1f, normalStrength = 1f;
+    }
     [Serializable] public sealed class ColorManifest { public ColorEntry[] materials; }
     [Serializable] public sealed class CharacterEntry { public string id; public string rig; }
     [Serializable] public sealed class CharacterManifest { public CharacterEntry[] characters; }

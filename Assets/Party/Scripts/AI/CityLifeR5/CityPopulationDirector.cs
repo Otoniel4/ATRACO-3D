@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Pool;
+using Alarma.Core.Contracts;
 
 namespace Alarma.AI.CityLife
 {
@@ -35,8 +36,9 @@ namespace Alarma.AI.CityLife
             nextUpdate = Time.unscaledTime + .5f;
             if (settings == null || authority == null || !authority.CanSimulate || observers.Length == 0)
             { ReleaseAll(); return; }
+            // Oculto y sin doble de reacción en escena (ya huyó o desapareció su cadáver): se recicla y vuelve en otra ruta.
             for (int i = active.Count - 1; i >= 0; i--)
-                if (active[i].Actor.Failed || Distance(active[i].Actor.transform.position) > settings.DeactivationRadius) Release(i);
+                if (active[i].Actor.Failed || Recyclable(active[i].Actor) || Distance(active[i].Actor.transform.position) > settings.DeactivationRadius) Release(i);
             while(active.Count>Mathf.Max(0,settings.PopulationBudget))Release(active.Count-1);
             foreach (ShopActivity shop in shops)
             {
@@ -67,6 +69,9 @@ namespace Alarma.AI.CityLife
             }
             activeCount = active.Count;
         }
+
+        private static bool Recyclable(PedestrianActor actor)
+            => !actor.gameObject.activeSelf && !(actor.TryGetComponent<IReplacedBody>(out var body) && body.Replaced);
 
         private int ChooseVariant()
         {

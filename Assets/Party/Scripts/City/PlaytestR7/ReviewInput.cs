@@ -4,7 +4,7 @@ using Alarma.Player.Items;
 namespace Alarma.City.Playtest
 {
     // Controles de la prueba: WASD, Shift, ratón, E (puertas), M (mapa), Esc (menú), 1–5 y rueda (barra rápida), Tab (inventario)
-    // clic derecho (apuntar), clic izquierdo (disparar o usar) y F1–F4 (personaje, sin mostrar en pantalla).
+    // clic derecho (apuntar), clic izquierdo (disparar o usar) y F1–F4 (atajos para elegir personaje).
     [DefaultExecutionOrder(-300)]
     public sealed class ReviewInput:MonoBehaviour,IItemControls
     {
@@ -33,7 +33,7 @@ namespace Alarma.City.Playtest
             PausePressed=k.escapeKey.wasPressedThisFrame;MapPressed=k.mKey.wasPressedThisFrame;InventoryPressed=k.tabKey.wasPressedThisFrame;
             if(!Active)return;
             Move=new Vector2((k.dKey.isPressed?1:0)-(k.aKey.isPressed?1:0),(k.wKey.isPressed?1:0)-(k.sKey.isPressed?1:0));Move=Vector2.ClampMagnitude(Move,1);
-            Look=m.delta.ReadValue();Run=k.leftShiftKey.isPressed;InteractPressed=k.eKey.wasPressedThisFrame;
+            Look=m.delta.ReadValue();Run=k.leftShiftKey.isPressed||k.rightShiftKey.isPressed;InteractPressed=k.eKey.wasPressedThisFrame;
             for(int i=0;i<5;i++)if(k[Key.Digit1+i].wasPressedThisFrame)SlotPressed=i;
             float wheel=m.scroll.ReadValue().y;Scroll=wheel>0?1:wheel<0?-1:0;
             AimHeld=m.rightButton.isPressed;UsePressed=m.leftButton.wasPressedThisFrame;UseHeld=m.leftButton.isPressed;

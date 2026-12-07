@@ -72,6 +72,7 @@ namespace Alarma.Police
             float distance = officer.DistanceTo(officer.LastKnown);
             bool down = officer.Arrestable != null && officer.Arrestable.CanBeArrested;
             if (down && officer.SuspectVisible && distance <= officer.Settings.ArrestDistance) { officer.Change(new ArrestState()); return; }
+            if (officer.CloseTarget() != null) { officer.Change(new CloseControlState()); return; }
             if (!down && officer.SuspectVisible && distance <= officer.Settings.ShootRange) { officer.Change(new AimState()); return; }
             officer.Motor.MoveTowards(officer.LastKnown, officer.Settings.RunSpeed);
         }
@@ -102,6 +103,7 @@ namespace Alarma.Police
                 officer.Change(new ChaseState());
                 return;
             }
+            if (officer.CloseTarget() != null) { officer.Change(new CloseControlState()); return; }
             officer.Face(officer.LastKnown, dt);
             officer.Sidearm.AimAt(officer.AimPoint);
             wait -= dt;
@@ -113,6 +115,41 @@ namespace Alarma.Police
         public override void Exit(PoliceOfficer officer) => officer.Sidearm.Holster();
     }
 
+    public sealed class CloseControlState : PoliceState
+    {
+        private GameObject target;
+        private float time;
+        private bool contacted;
+
+        public override void Enter(PoliceOfficer officer)
+        {
+            target = officer.Suspect;
+            officer.Motor.Stop();
+            officer.Sidearm.Holster();
+            officer.Body.Show(PolicePose.Empujar);
+        }
+
+        public override void Tick(PoliceOfficer officer, float dt)
+        {
+            if (target == null || officer.Suspect != target || !officer.SuspectAtLarge)
+            {
+                officer.Change(new ChaseState());
+                return;
+            }
+            officer.Face(target.transform.position, dt);
+            time += dt / Mathf.Max(.3f, officer.Settings.CloseSeconds);
+            if (!contacted && time >= PoliceSettings.CloseContact)
+            {
+                contacted = true;
+                Vector3 direction = target.transform.position - officer.transform.position;
+                direction.y = 0f;
+                if (Vector3.Dot(officer.transform.forward, direction.normalized) >= .8f)
+                    officer.CloseTarget()?.TakeDamage(officer.Settings.CloseDamage, officer.gameObject);
+            }
+            if (time >= 1f) officer.Change(new ChaseState());
+        }
+    }
+
     // Junto al derribado: se arrodilla, lo esposa y lo arresta. Después se retira.
     public sealed class ArrestState : PoliceState
     {
@@ -122,7 +159,7 @@ namespace Alarma.Police
         {
             officer.Motor.Stop();
             officer.Body.Show(PolicePose.Esposar);
-            left = officer.Settings.ArrestSeconds;
+            left = Mathf.Max(.3f, officer.Settings.ArrestSeconds);
         }
 
         public override void Tick(PoliceOfficer officer, float dt)
@@ -136,14 +173,14 @@ namespace Alarma.Police
         }
     }
 
-    // Recibió un disparo: sale volando con física, queda un rato en el suelo, se levanta y sigue.
-    public sealed class DownState : PoliceState
+    // Murió de un disparo: sale volando con física, el cuerpo queda unos segundos y vuelve a la reserva (Finish).
+    // La central ya pidió refuerzos al enterarse de la muerte; este agente reaparecerá de pie en otro despliegue.
+    public sealed class DeadState : PoliceState
     {
         private readonly Vector3 from;
         private float left;
-        private bool gettingUp;
 
-        public DownState(Vector3 shotFrom) => from = shotFrom;
+        public DeadState(Vector3 shotFrom) => from = shotFrom;
 
         public override void Enter(PoliceOfficer officer)
         {
@@ -154,22 +191,13 @@ namespace Alarma.Police
             push.y = 0f;
             push = push.sqrMagnitude > .001f ? push.normalized : -officer.transform.forward;
             officer.Ragdoll.Fall((push + Vector3.up * settings.HitLift) * settings.HitImpulse, officer.transform.position + Vector3.up * 1.2f);
-            left = Random.Range(settings.StunSeconds.x, settings.StunSeconds.y);
+            left = Random.Range(settings.CorpseSeconds.x, settings.CorpseSeconds.y);
         }
 
         public override void Tick(PoliceOfficer officer, float dt)
         {
             left -= dt;
-            if (left > 0f) return;
-            if (!gettingUp)
-            {
-                gettingUp = true;
-                left = officer.Settings.GetUpSeconds;
-                officer.Body.Resume(officer.Ragdoll.BeginGetUp() ? PolicePose.LevantarseEspalda : PolicePose.LevantarseBoca);
-                return;
-            }
-            if (officer.SuspectAtLarge) officer.Change(new ChaseState());
-            else officer.Change(new SearchState());
+            if (left <= 0f) officer.Finish();
         }
     }
 

@@ -118,8 +118,11 @@ namespace Alarma.AI.Street
             for (int i = active.Count - 1; i >= 0; i--)
             {
                 var walker = active[i];
+                bool hidden = !walker.gameObject.activeSelf;
+                // Su doble de reacción sigue en escena (huyendo o como cadáver): todavía no se recicla.
+                if (hidden && walker.TryGetComponent<IReplacedBody>(out var body) && body.Replaced) continue;
                 float distance = (walker.transform.position - p).sqrMagnitude;
-                if (!walker.gameObject.activeSelf || distance > releaseDistance * releaseDistance
+                if (hidden || distance > releaseDistance * releaseDistance
                     || walker.NeedsReplacement && distance > 38f * 38f && OutsideView(walker.transform.position))
                 {
                     pool.Release(walker);

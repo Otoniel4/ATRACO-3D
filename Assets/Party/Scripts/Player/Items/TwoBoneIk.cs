@@ -4,7 +4,7 @@ namespace Alarma.Player.Items
 {
     // IK de dos huesos (brazo y antebrazo) que lleva la palma a un punto conservando el largo de cada hueso.
     // El codo se dobla hacia «bend» (por ejemplo, abajo y afuera).
-    internal static class TwoBoneIk
+    public static class TwoBoneIk
     {
         public static void Solve(Transform upper, Transform lower, Transform palm, Vector3 target, Vector3 bend, float weight)
         {

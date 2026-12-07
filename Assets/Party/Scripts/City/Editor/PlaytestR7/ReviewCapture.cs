@@ -11,8 +11,7 @@ namespace Alarma.City.Playtest.Editor
 {
     // Revisión con capturas (etapa 0): entra a Play, lleva al jugador frente a cada tipo de local, espera a que lleguen
     // clientes y guarda imágenes de la caja, la vista general y la fachada, más los avisos y errores de la Console.
-    // Sirve para ver el juego real sin depender de capturas a mano. Se lanza con Alarma > Capturar revisión o dejando
-    // un archivo de pedido en Library/Alarma/capture.request (así se puede pedir desde fuera del editor).
+    // Se lanza dejando un archivo de pedido en Library/Alarma/capture.request.
     // Es una herramienta del editor: busca objetos en la escena porque no forma parte del juego.
     [InitializeOnLoad]
     public static class ReviewCapture
@@ -27,10 +26,6 @@ namespace Alarma.City.Playtest.Editor
 
         static ReviewCapture() { EditorApplication.update += Tick; }
 
-        [MenuItem("Alarma/Capturar revisión", false, 20)]
-        private static void Menu() => Begin("");
-
-        [MenuItem("Alarma/Capturar revisión", true)]
         private static bool CanRun() => !EditorApplication.isPlayingOrWillChangePlaymode && !EditorApplication.isCompiling;
 
         private static void Begin(string options)

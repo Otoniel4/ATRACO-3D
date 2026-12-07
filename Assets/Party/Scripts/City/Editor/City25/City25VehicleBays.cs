@@ -12,11 +12,12 @@ namespace Alarma.City.Editor
         private const int Obstacles = ~(1 << 31);
         private static readonly Vector3 CarSpace = new Vector3(VehicleServiceBay.MaxHalfWidth, .63f, VehicleServiceBay.MaxHalfLength);
 
-        public static VehicleServiceBay[] Build(City25World.Result world, RoadNetwork network, PedestrianActor[] civilians)
+        public static VehicleServiceBay[] Build(City25World.Result world, RoadNetwork network,
+            PedestrianActor[] civilians, CityBusinessUniforms wardrobe)
         {
             var bays = new List<VehicleServiceBay>();
             var hose = AssetDatabase.LoadAssetAtPath<Material>(City25Paths.Kit + "/Materials/Alarma_District_Black.mat");
-            var fuelStations = new City25FuelStation();
+            var fuelStations = new City25FuelStation(wardrobe);
             Physics.SyncTransforms();
             foreach (var (data, place) in world.Places)
             {
@@ -30,7 +31,7 @@ namespace Alarma.City.Editor
                 if (bay != null)
                 {
                     if (service == VehicleServiceKind.Workshop)
-                        PlaceMechanic(bay, place.transform, civilians[bays.Count % civilians.Length]);
+                        PlaceMechanic(bay, place.transform, civilians[bays.Count % civilians.Length], wardrobe);
                     bays.Add(bay);
                     Physics.SyncTransforms();
                 }
@@ -196,7 +197,7 @@ namespace Alarma.City.Editor
             return true;
         }
 
-        private static void PlaceMechanic(VehicleServiceBay bay, Transform site, PedestrianActor civilian)
+        private static void PlaceMechanic(VehicleServiceBay bay, Transform site, PedestrianActor civilian, CityBusinessUniforms wardrobe)
         {
             Vector3 feet = bay.transform.position + site.right * 1.6f - site.forward * 1.9f;
             if (!Physics.Raycast(feet + Vector3.up, Vector3.down, out var ground, 1.5f, ~(1 << 28),
@@ -210,6 +211,7 @@ namespace Alarma.City.Editor
             mechanic.GetComponent<UnityEngine.AI.NavMeshAgent>().enabled = false;
             mechanic.transform.SetPositionAndRotation(feet, Quaternion.LookRotation(site.forward));
             mechanic.GetComponent<PedestrianPresentation>().WalkOnly(0f);
+            wardrobe.Dress(mechanic.gameObject, "taller", "mecánico");
             bay.ConfigureTechnician(mechanic.GetComponentInChildren<Animator>());
         }
 

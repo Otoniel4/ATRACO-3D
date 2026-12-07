@@ -118,6 +118,7 @@ namespace Alarma.City.Editor
             mesh.SetTriangles(triangles, 0);
             mesh.SetTriangles(new[] { arrow, arrow + 2, arrow + 1, arrow + 1, arrow + 2, arrow + 3, arrow + 4, arrow + 6, arrow + 5 }, 1);
             mesh.RecalculateNormals();
+            City25SurfaceLook.ProjectStreet(mesh, piece.transform);
             AssetDatabase.CreateAsset(mesh, path);
             piece.AddComponent<MeshFilter>().sharedMesh = mesh;
             piece.AddComponent<MeshRenderer>().sharedMaterials = new[] { asphalt, paint };

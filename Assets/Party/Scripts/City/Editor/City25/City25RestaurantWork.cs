@@ -208,7 +208,6 @@ namespace Alarma.City.Editor
         internal static void Dress(GameObject person, string role)
         {
             var body = person.transform;
-            var bones = person.GetComponentsInChildren<Transform>(true);
             var shoulder = RigBones.Find(body, HumanBodyBones.RightUpperArm);
             var opposite = RigBones.Find(body, HumanBodyBones.LeftUpperArm);
             var chest = RigBones.Find(body, HumanBodyBones.Chest) ?? RigBones.Find(body, HumanBodyBones.Spine);
@@ -219,7 +218,7 @@ namespace Alarma.City.Editor
             var apron = At("DelantalComida", chest, front, body.rotation).transform;
             apron.localScale *= Mathf.Clamp(width.magnitude / .33f, .88f, 1.16f);
             if (role is not ("cocinero" or "cocinera")) return;
-            var head = Array.Find(bones, bone => bone.name == "Head");
+            var head = RigBones.Find(body, HumanBodyBones.Head);
             if (head == null) throw new InvalidOperationException("Falta la cabeza del uniforme de " + person.name);
             At("CofiaCocina", head, head.position + Vector3.up * .135f, body.rotation);
         }

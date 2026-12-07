@@ -8,7 +8,7 @@ using UnityEngine.Rendering;
 
 namespace Alarma.AI.CityLife.Editor
 {
-    // Materiales de color plano creados desde manifiestos de color; los modelos importados se reasignan por nombre de material.
+    // Materiales creados desde manifiestos; los modelos importados se reasignan por nombre de material.
     public static class FlatMaterialLibrary
     {
         private const string WindShader = "Assets/Party/Art/Materials/Shaders/TreeWindURP.shader";
@@ -47,6 +47,7 @@ namespace Alarma.AI.CityLife.Editor
                 if (created) m = new Material(plant ? wind : lit) { name = e.name }; else m.shader = plant ? wind : lit;
                 m.enableInstancing = true; m.SetColor("_BaseColor", new Color(e.r, e.g, e.b, e.a));
                 if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", e.metallic); if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 1 - e.roughness);
+                if (!plant && !string.IsNullOrEmpty(e.baseMap)) ConfigureSurface(m, e);
                 // Luces de autos y carteles: brillan solas y el juego puede cambiar su intensidad.
                 if (e.emission > 0f) { m.EnableKeyword("_EMISSION"); m.SetColor("_EmissionColor", new Color(e.r, e.g, e.b) * e.emission); m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None; }
                 else m.DisableKeyword("_EMISSION");
@@ -68,6 +69,51 @@ namespace Alarma.AI.CityLife.Editor
                         && materials.TryGetValue(BlenderAssetNames.BaseName(name), out var original)) materials[name] = original;
             AssetDatabase.SaveAssets();
             return materials;
+        }
+
+        private static void ConfigureSurface(Material material, ColorEntry entry)
+        {
+            material.SetTexture("_BaseMap", ImportMap(entry.baseMap, color: true));
+            material.SetTextureScale("_BaseMap", Vector2.one * entry.tiling);
+            material.SetTexture("_BumpMap", ImportMap(entry.normalMap, normal: true));
+            material.SetFloat("_BumpScale", entry.normalStrength);
+            material.EnableKeyword("_NORMALMAP");
+            var mask = ImportMap(entry.maskMap, alpha: true);
+            material.SetTexture("_MetallicGlossMap", mask);
+            material.SetTexture("_OcclusionMap", mask);
+            material.SetFloat("_OcclusionStrength", 1f);
+            material.EnableKeyword("_METALLICSPECGLOSSMAP");
+            material.EnableKeyword("_OCCLUSIONMAP");
+        }
+
+        private static Texture2D ImportMap(string path, bool color = false, bool normal = false, bool alpha = false)
+        {
+            const ImportAssetOptions synchronous = ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport;
+            if (!File.Exists(path)) throw new FileNotFoundException("Falta la textura " + path, path);
+            if (AssetImporter.GetAtPath(path) == null) AssetDatabase.ImportAsset(path, synchronous);
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter
+                ?? throw new InvalidOperationException("Unity no registró un importador de texturas para " + path);
+            var type = normal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+            var alphaSource = alpha ? TextureImporterAlphaSource.FromInput : TextureImporterAlphaSource.None;
+            if (importer.textureType != type || importer.sRGBTexture != color || !importer.mipmapEnabled
+                || importer.wrapMode != TextureWrapMode.Repeat || importer.filterMode != FilterMode.Trilinear
+                || importer.anisoLevel != 4 || importer.textureCompression != TextureImporterCompression.CompressedHQ
+                || importer.textureShape != TextureImporterShape.Texture2D || importer.alphaSource != alphaSource)
+            {
+                importer.textureType = type;
+                importer.textureShape = TextureImporterShape.Texture2D;
+                importer.sRGBTexture = color;
+                importer.alphaSource = alphaSource;
+                importer.mipmapEnabled = true;
+                importer.wrapMode = TextureWrapMode.Repeat;
+                importer.filterMode = FilterMode.Trilinear;
+                importer.anisoLevel = 4;
+                importer.textureCompression = TextureImporterCompression.CompressedHQ;
+                AssetDatabase.WriteImportSettingsIfDirty(path);
+                AssetDatabase.ImportAsset(path, synchronous);
+            }
+            else if (AssetDatabase.LoadAssetAtPath<Texture2D>(path) == null) AssetDatabase.ImportAsset(path, synchronous);
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(path) ?? throw new FileNotFoundException("No se importó la textura " + path, path);
         }
 
         // Nombres de material que traen los modelos, para crear solo los necesarios.

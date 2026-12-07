@@ -9,6 +9,7 @@ namespace Alarma.AI.CityLife
         public Transform Wrist { get; }
         private readonly Vector3 offset;
         private readonly Quaternion frame;
+        private readonly float palmHalfWidth;
         public Vector3 Position => Wrist.position + Wrist.rotation * offset;
         // Giro actual de la mano: Z hacia las puntas de los dedos, Y saliendo de la palma.
         public Quaternion Frame => Wrist.rotation * frame;
@@ -16,18 +17,14 @@ namespace Alarma.AI.CityLife
         public SurfaceHandPose(Transform wrist, Transform fallback, bool left = false)
         {
             Wrist = wrist;
-            Transform Find(string name)
-            {
-                foreach (var bone in wrist.GetComponentsInChildren<Transform>(true))
-                    if (bone.name == name + (left ? ".L" : ".R")) return bone;
-                return null;
-            }
-            var middle = Find("Middle2");
-            var index = Find("Index2");
-            var pinky = Find("Pinky2");
+            var find = RigBones.HandJoints(wrist, left);
+            var middle = find(2, 0);
+            var index = find(1, 0);
+            var pinky = find(4, 0);
             Vector3 fingers = middle != null ? middle.position - wrist.position : fallback.position - wrist.position;
             if (fingers.sqrMagnitude < .000001f) fingers = wrist.forward;
             Vector3 across = index != null && pinky != null ? index.position - pinky.position : wrist.right;
+            palmHalfWidth = index != null && pinky != null ? across.magnitude * .35f : .019f;
             // Hacia donde mira la palma. Unity usa ejes zurdos: Cross(across, fingers), que en Blender da la palma, acá
             // da el dorso. Con el dorso la mano quedaba del otro lado del objeto y el brazo se retorcía para llegar.
             Vector3 normal = Vector3.Cross(fingers, across).normalized;
@@ -59,6 +56,30 @@ namespace Alarma.AI.CityLife
             Vector3 limited = Quaternion.Slerp(Quaternion.identity,
                 Quaternion.FromToRotation(forearm, fingers), degrees / angle) * forearm;
             return Quaternion.FromToRotation(fingers, limited) * rotation;
+        }
+
+        internal bool ClearsProduct(Vector3 origin, Quaternion rotation, Bounds[] parts, string package = null)
+        {
+            if (parts == null || parts.Length == 0) return false;
+            Quaternion inverse = Quaternion.Inverse(rotation);
+            Quaternion palm = Frame;
+            Vector3 forward = palm * Vector3.forward;
+            Vector3 across = palm * Vector3.right * palmHalfWidth;
+            Vector3 heel = Wrist.position + forward * .016f;
+            Vector3 knuckles = Position + forward * .019f - palm * Vector3.up * .013f;
+            Vector3 line = inverse * (knuckles - heel);
+            for (int lane = -1; lane <= 1; lane++)
+            {
+                Vector3 start = inverse * (heel + across * lane - origin);
+                if (CommerceFingerPose.IsCup(package))
+                {
+                    if (CommerceFingerPose.SegmentCrossesCup(start, line, .006f)) return false;
+                    continue;
+                }
+                foreach (var part in parts)
+                    if (CommerceFingerPose.SegmentCrossesBox(start, line, part.min, part.max, .006f)) return false;
+            }
+            return true;
         }
     }
 }

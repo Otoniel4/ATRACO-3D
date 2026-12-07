@@ -19,7 +19,8 @@ namespace Alarma.UI.Pause
         };
 
         [SerializeField] private GameSettings settings;
-        private RectTransform root, main, options, controls;
+        [SerializeField] private string artCredit;
+        private RectTransform root, main, options, controls, characters;
         private Slider volume, sensitivity;
         private Text fullscreen, quality;
 
@@ -27,7 +28,11 @@ namespace Alarma.UI.Pause
         public event Action QuitRequested;
         public bool IsOpen => root != null && root.gameObject.activeSelf;
 
-        public void Configure(GameSettings gameSettings) => settings = gameSettings;
+        public void Configure(GameSettings gameSettings, string credit = null)
+        {
+            settings = gameSettings;
+            artCredit = credit;
+        }
 
         private void Awake()
         {
@@ -51,6 +56,28 @@ namespace Alarma.UI.Pause
             if (!IsOpen) return;
             root.gameObject.SetActive(false);
             Toggled?.Invoke(false);
+        }
+
+        public void AddCharacterPage(string[] labels, Predicate<int> isAvailable, Action<int> select)
+        {
+            if (characters != null) return;
+            int row = 0;
+            for (int i = 0; i < labels.Length; i++)
+            {
+                if (!isAvailable(i)) continue;
+                characters ??= Page((RectTransform)main.parent, "PERSONAJES");
+                int role = i;
+                MenuUi.Button(characters, labels[role], 120 + MenuUi.Row * row++, () =>
+                {
+                    select(role);
+                    Close();
+                });
+            }
+
+            if (characters == null) return;
+            characters.gameObject.SetActive(false);
+            MenuUi.Button(characters, "Volver", CardHeight - 100, () => Show(main));
+            MenuUi.Button(main, "Personajes", 120 + MenuUi.Row * 3, () => Show(characters));
         }
 
         // Los botones y barras necesitan un EventSystem con el módulo del Input System.
@@ -78,6 +105,12 @@ namespace Alarma.UI.Pause
             MenuUi.Button(main, "Opciones", 120 + MenuUi.Row, () => { Refresh(); Show(options); });
             MenuUi.Button(main, "Controles", 120 + MenuUi.Row * 2, () => Show(controls));
             MenuUi.Button(main, "Salir del juego", 120 + MenuUi.Row * 4, () => QuitRequested?.Invoke());
+            if (!string.IsNullOrEmpty(artCredit))
+            {
+                var row = MenuUi.RowAt(main, "Crédito de arte", CardHeight - 62f, 32f);
+                var credit = MapUi.Label("Crédito", row, artCredit, 19, Color.white, TextAnchor.MiddleCenter);
+                MapUi.Place(credit.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            }
             options = Page(card, "OPCIONES");
             volume = MenuUi.Slider(options, "Volumen", 120, 0f, 1f, v => settings.SetVolume(v), v => Mathf.RoundToInt(v * 100) + " %");
             sensitivity = MenuUi.Slider(options, "Sensibilidad", 120 + MenuUi.Row, GameSettings.MinSensitivity, GameSettings.MaxSensitivity, v => settings.SetMouseSensitivity(v), v => v.ToString("0.0") + "×");
@@ -107,6 +140,7 @@ namespace Alarma.UI.Pause
             main.gameObject.SetActive(page == main);
             options.gameObject.SetActive(page == options);
             controls.gameObject.SetActive(page == controls);
+            if (characters != null) characters.gameObject.SetActive(page == characters);
         }
 
         private void Refresh()

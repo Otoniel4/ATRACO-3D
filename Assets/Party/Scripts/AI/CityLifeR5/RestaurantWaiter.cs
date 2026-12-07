@@ -22,7 +22,7 @@ namespace Alarma.AI.CityLife
     }
 
     [DefaultExecutionOrder(140)]
-    public sealed class RestaurantWaiter : MonoBehaviour
+    public sealed class RestaurantWaiter : MonoBehaviour, IShopWorker
     {
         private enum Phase { Home, StandBy, ToPass, Grip, Lift, ToTable, SetDown, Release, Return }
         private const float WristClearance = .048f, GripHeight = .062f;

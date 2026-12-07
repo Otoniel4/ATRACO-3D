@@ -131,7 +131,8 @@ namespace Alarma.AI.CityLife
             bool waitingAtReader = exchange.WaitingAtReader(routine, shopping.CashierProductSupport);
             bool collecting = routine.State == PedestrianState.Collecting;
             bool waitingForCollection = collecting && routine.StateSeconds >= routine.Timing.Bag * .9f && !shopping.CollectionReady;
-            bool waitingForContact = routine.Interaction && (shopping.WaitingForContact || waitingAtReader || waitingForCollection);
+            bool carryingBlocked = routine.Carrying && shopping.CarriesPhysicalProduct && shopping.WaitingForContact;
+            bool waitingForContact = carryingBlocked || routine.Interaction && (shopping.WaitingForContact || waitingAtReader || waitingForCollection);
             // El reloj de la compra se pausa con el contacto. El plazo de caja sigue aunque el contacto oscile.
             if (cashPhase != routine.State) { cashPhase = routine.State; cashPhaseWait = 0f; }
             if (cashPhase == PedestrianState.Paying || cashPhase == PedestrianState.ReceivingReceipt || cashPhase == PedestrianState.Scanning)
@@ -150,6 +151,7 @@ namespace Alarma.AI.CityLife
                 contactWait = 0f;
                 cashPhaseWait = 0f;
                 waitingForContact = false;
+                carryingBlocked = false;
             }
             float step = waitingForContact ? 0f : Time.deltaTime;
             if (collecting && !shopping.CollectionReady)
@@ -187,7 +189,7 @@ namespace Alarma.AI.CityLife
                 shop.CancelMeal(customerId);
             UpdateDiningPose(previous);
             bool inspecting = routine.State == PedestrianState.InspectingGarment || routine.State == PedestrianState.TryingOn;
-            movement.Pin(routine.Interaction || inspecting || routine.AtTable);
+            movement.Pin(routine.Interaction || inspecting || routine.AtTable || carryingBlocked);
             visibleState=routine.State;walletCents=routine.Session?.WalletCents??0;
             exchange = shop.ExchangeFor(routine.Lane);
             var frame = exchange.Frame(routine);
@@ -242,8 +244,10 @@ namespace Alarma.AI.CityLife
                 if (routine.State == PedestrianState.TryingOn) movement.Face(shop.FittingMirrorFace(routine.FittingRoom));
                 float lift = inspecting ? Mathf.Sin(Mathf.PI * routine.GarmentGestureProgress) : 0f;
                 float side = shopping.TwoHands ? shopping.GarmentPalmSide : reach.GarmentNaturalSide;
-                purchaseHand.Follow(reach, reach.GarmentPalm(side, lift), 1.35f, .13f);
+                purchaseHand.Follow(reach, shopping.CustomerContact ?? reach.GarmentPalm(side, lift), 1.35f, .13f);
             }
+            else if (routine.Carrying && shopping.CarriesPalmSupportedProduct)
+                purchaseHand.Follow(reach, transform.TransformPoint(new Vector3(.20f, 1.16f, .28f)), 1.2f, .12f);
             else if (routine.Carrying && UsesCatalog && shopping.HasProduct && !shopping.TwoHands)
             {
                 // Caminando con el producto en una mano: el brazo sigue el clip de caminar y la mano solo lo sujeta.

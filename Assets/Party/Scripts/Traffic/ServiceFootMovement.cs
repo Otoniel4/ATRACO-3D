@@ -84,7 +84,8 @@ namespace Alarma.Traffic
 
         private void Animate(float speed, bool turning = false)
         {
-            if (CanAnimate && presentation != null) presentation.WalkOnly(speed, turning);
+            if (presentation != null && (CanAnimate || presentation.UsesNativeWalk))
+                presentation.WalkOnly(speed, turning);
         }
 
         internal bool CanWalkDirect(Vector3 from, Vector3 to)

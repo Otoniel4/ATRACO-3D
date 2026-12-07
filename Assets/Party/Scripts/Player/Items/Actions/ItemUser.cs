@@ -80,7 +80,7 @@ namespace Alarma.Player.Items
             context.Forward = view.ItemForward;
             running.Animate(context, Mathf.Clamp01(time));
             if (!triggered && time >= running.TriggerAt) { triggered = true; running.Trigger(context); }
-            view.SetAction(running.Evaluate(Mathf.Clamp01(time)));
+            view.SetAction(running.Evaluate(Mathf.Clamp01(time)), active: true);
             if (time < 1f) return;
             bool again = running.RepeatWhileHeld && controls.UseHeld && ready;
             var finished = running;

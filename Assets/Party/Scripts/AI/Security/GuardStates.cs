@@ -30,6 +30,44 @@ namespace Alarma.AI.Security
         public override void Exit(SecurityGuard guard) { if (guard.Sentry != null) guard.Sentry.enabled = false; }
     }
 
+    // Antes de correr: quieto y mirando al sospechoso, saca la porra del cinturón con la mano derecha.
+    public sealed class GuardDrawState : GuardState
+    {
+        private float time;
+
+        public override void Enter(SecurityGuard guard)
+        {
+            guard.Motor.Stop();
+            guard.Body.Show(GuardPose.Desenfundar);
+        }
+
+        public override void Tick(SecurityGuard guard, float dt)
+        {
+            if (guard.Suspect != null) guard.Face(guard.Suspect.transform.position, dt);
+            time += dt / guard.Settings.DrawSeconds;
+            if (time < 1f) return;
+            guard.Change(guard.SuspectActive ? new GuardChaseState() : new GuardHolsterState());
+        }
+    }
+
+    // Terminó la persecución: guarda la porra en el cinturón y recién después camina de vuelta.
+    public sealed class GuardHolsterState : GuardState
+    {
+        private float time;
+
+        public override void Enter(SecurityGuard guard)
+        {
+            guard.Motor.Stop();
+            guard.Body.Show(GuardPose.Enfundar);
+        }
+
+        public override void Tick(SecurityGuard guard, float dt)
+        {
+            time += dt / guard.Settings.HolsterSeconds;
+            if (time >= 1f) guard.Change(new ReturnState());
+        }
+    }
+
     // Corre con la porra en la mano hacia el sospechoso; a distancia de golpe, golpea. Si lo pierde (se rindió en el
     // suelo, lo arrestaron o se alejó del local), vuelve a su puesto.
     public sealed class GuardChaseState : GuardState
@@ -37,24 +75,20 @@ namespace Alarma.AI.Security
         private const float GiveUp = 4f;
         private float blocked; // segundos seguidos sin encontrar por dónde llegar
 
-        public override void Enter(SecurityGuard guard)
-        {
-            guard.Body.DrawBaton(true);
-            guard.Body.Show(GuardPose.Correr);
-        }
+        public override void Enter(SecurityGuard guard) => guard.Body.Show(GuardPose.Correr); // ya con la porra en la mano
 
         public override void Tick(SecurityGuard guard, float dt)
         {
-            if (!guard.SuspectActive) { guard.Change(new ReturnState()); return; }
+            if (!guard.SuspectActive) { guard.Change(new GuardHolsterState()); return; }
             Vector3 target = guard.Suspect.transform.position;
-            if (guard.DistanceTo(target) <= guard.Settings.StrikeDistance) { guard.Change(new StrikeState()); return; }
+            if (guard.CanStrike(guard.Settings.StrikeDistance)) { guard.Change(new StrikeState()); return; }
             guard.Motor.MoveTowards(target, guard.Settings.RunSpeed);
             blocked = guard.Motor.Blocked ? blocked + dt : 0f;
-            if (blocked > GiveUp) guard.Change(new ReturnState()); // no hay camino: vuelve a cuidar la puerta
+            if (blocked > GiveUp) guard.Change(new GuardHolsterState()); // no hay camino: vuelve a cuidar la puerta
         }
     }
 
-    // Un golpe de porra: levanta, baja y, si el blanco sigue al alcance en el momento justo, le quita vida.
+    // Un golpe de porra: levanta, baja y, si el blanco sigue al alcance en el momento justo, le quita vida y lo empuja.
     public sealed class StrikeState : GuardState
     {
         private float time;
@@ -70,28 +104,29 @@ namespace Alarma.AI.Security
         {
             var settings = guard.Settings;
             if (guard.Suspect != null) guard.Face(guard.Suspect.transform.position, dt);
-            time += dt / settings.StrikeSeconds;
-            guard.Body.Swing(time, settings.HitAt);
-            if (!landed && time >= settings.HitAt)
+            time += dt / Mathf.Max(.3f, settings.StrikeSeconds);
+            if (!landed && time >= Mathf.Clamp(settings.HitAt, .18f, .82f))
             {
                 landed = true;
-                if (guard.SuspectActive && guard.DistanceTo(guard.Suspect.transform.position) <= settings.StrikeReach)
+                if (guard.CanStrike(settings.StrikeReach))
+                {
                     guard.Victim?.TakeDamage(settings.Damage, guard.gameObject);
+                    guard.Knockable?.Knock(guard.transform.forward * settings.PushSpeed);
+                }
             }
             if (time >= 1f) guard.Change(new GuardChaseState());
         }
-
-        public override void Exit(SecurityGuard guard) => guard.Body.RestBaton();
     }
 
-    // Recibió un disparo: cae con física, queda inconsciente, se levanta y sigue (o vuelve al puesto).
-    public sealed class GuardDownState : GuardState
+    // Murió de un disparo: cae con física, el cuerpo queda unos segundos y desaparece; un rato después llega un guardia
+    // nuevo a su puesto (el mismo objeto, de pie y con su estado inicial).
+    public sealed class GuardDeadState : GuardState
     {
         private readonly Vector3 from;
         private float left;
-        private bool gettingUp;
+        private bool vanished;
 
-        public GuardDownState(Vector3 shotFrom) => from = shotFrom;
+        public GuardDeadState(Vector3 shotFrom) => from = shotFrom;
 
         public override void Enter(SecurityGuard guard)
         {
@@ -103,22 +138,22 @@ namespace Alarma.AI.Security
             push.y = 0f;
             push = push.sqrMagnitude > .001f ? push.normalized : -guard.transform.forward;
             guard.Ragdoll.Fall((push + Vector3.up * .15f) * settings.HitImpulse, guard.transform.position + Vector3.up * 1.2f);
-            left = Random.Range(settings.StunSeconds.x, settings.StunSeconds.y);
+            left = Random.Range(settings.CorpseSeconds.x, settings.CorpseSeconds.y);
         }
 
         public override void Tick(SecurityGuard guard, float dt)
         {
             left -= dt;
             if (left > 0f) return;
-            if (!gettingUp)
+            if (!vanished)
             {
-                gettingUp = true;
-                left = guard.Settings.GetUpSeconds;
-                guard.Body.Resume(guard.Ragdoll.BeginGetUp() ? GuardPose.LevantarseEspalda : GuardPose.LevantarseBoca);
+                vanished = true;
+                left = guard.Settings.RespawnSeconds;
+                guard.Vanish();
                 return;
             }
-            if (guard.SuspectActive) guard.Change(new GuardChaseState());
-            else guard.Change(new ReturnState());
+            guard.Reappear();
+            guard.Change(new PostState());
         }
     }
 

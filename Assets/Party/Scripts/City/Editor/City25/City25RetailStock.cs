@@ -23,10 +23,12 @@ namespace Alarma.City.Editor
         {
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(ModelPath(plan))
                 ?? throw new InvalidOperationException("Falta el surtido de " + plan.kind);
-            bool freshDepartments = plan.kind == "supermercado" && plan.stations.Any(slot => slot.protectedPickup);
+            bool freshDepartments = plan.stations.Any(slot => slot.protectedPickup);
             foreach (var renderer in shop.GetComponentsInChildren<MeshRenderer>(true))
             {
                 bool replaced = plan.kind != "joyeria" && renderer.name.StartsWith("Prop_RetailShelf", StringComparison.Ordinal)
+                    || freshDepartments && (plan.kind is "minimarket" or "supermercado")
+                        && BlenderAssetNames.Matches(renderer.name, "Prop_Refrigerator")
                     || plan.kind == "supermercado" && (renderer.name.StartsWith("Detail_Stock", StringComparison.Ordinal)
                         || freshDepartments && OldFreshFixture(renderer.name))
                     || plan.kind == "joyeria" && renderer.name.StartsWith("Detail_Jewelry", StringComparison.Ordinal);
@@ -48,8 +50,7 @@ namespace Alarma.City.Editor
             Physics.SyncTransforms();
         }
 
-        private static bool OldFreshFixture(string name) => BlenderAssetNames.Matches(name, "Prop_Refrigerator")
-            || BlenderAssetNames.Matches(name, "BreadShelf") || BlenderAssetNames.Matches(name, "Bread")
+        private static bool OldFreshFixture(string name) => BlenderAssetNames.Matches(name, "BreadShelf") || BlenderAssetNames.Matches(name, "Bread")
             || BlenderAssetNames.Matches(name, "DeliItem");
 
         internal static void PositionGroundSlots(Plan plan, Vector3[] positions)

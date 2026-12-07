@@ -8,12 +8,15 @@ namespace Alarma.AI.CityLife
     {
         private const float AuthoredCloseSeconds = .24f, AuthoredSettleSeconds = .06f, AuthoredOpenSeconds = .18f;
         private const float AuthoredGripDistance = .012f, AuthoredGripAngle = 9f;
+        private const float BeltGripDistance = .006f, BeltGripAngle = 7f, BeltPreclose = .99f;
         private const float MoneyScale = .6f, ChangeScale = .4f;
         private const float PizzaContactDistance = .012f;
         private const float RingContactDistance = .009f;
+        private const float ProductLift = .045f;
         private GameObject product, money, change, ticket;
         private DiningOrderBody orderBody;
         private DiningOrderBody pickupBody;
+        private DiningOrderBody carryBody;
         private bool extractingPickup;
         private Transform preparedPass;
         private DiningMealUse mealUse;
@@ -41,13 +44,16 @@ namespace Alarma.AI.CityLife
             ? productPose.Item.transform.position + productPose.Item.transform.rotation * Quaternion.Inverse(productPose.Basis) * productPose.Base
             : (Vector3?)null;
         public bool TwoHands => productPose.Definition != null && productPose.Definition.TwoHands;
-        public bool HasPickedUp => product != null && productPose.Place == ItemPlace.CustomerHand && !extractingPickup;
+        public bool HasPickedUp => product != null && productPose.Place == ItemPlace.CustomerHand
+            && !productPose.LiftPending && !extractingPickup;
         internal Transform ProtectedProduct => pickupBody != null && product != null && !HasPickedUp ? product.transform : null;
 #if UNITY_EDITOR
         internal string PresentedProduct => product != null ? product.name : null;
 #endif
         internal bool HasProduct => productPose.HasEnabledRenderer || foldedRenderers.Count > 0;
         internal bool CarriesClothingProduct => HasPickedUp && productPose.Definition?.Business == "ropa";
+        internal bool CarriesPhysicalProduct => HasPickedUp && carryBody != null;
+        internal bool CarriesPalmSupportedProduct => HasPickedUp && productPose.Definition?.Hand?.PalmSupport == true;
         internal float GarmentPalmSide => Mathf.Abs(productPose.Definition.RightGrip.x - productPose.Definition.LeftGrip.x) * .5f;
         public bool CollectionReady => shop.Tasks.IsWithdrawal
             || (productPose.Visible && HasPickedUp && Time.time >= productPose.Began + productPose.Duration && (orderBody?.AtTarget ?? true));
@@ -108,6 +114,8 @@ namespace Alarma.AI.CityLife
             public Quaternion Rotation, Basis, Facing;
             public float Began, Duration, HalfWidth;
             public float? PinchSince;
+            public bool LiftPending;
+            public ItemPlace ApproachFor;
             public ItemPlace Place;
             public ShopProductDefinition Definition;
             public Bounds[] GripParts;
@@ -141,6 +149,8 @@ namespace Alarma.AI.CityLife
                 Anchor = null;
                 Duration = 0f;
                 PinchSince = null;
+                LiftPending = false;
+                ApproachFor = ItemPlace.Hidden;
                 Place = ItemPlace.Hidden;
                 CustomerGripChosen = CashierGripChosen = false;
                 CashierSidePrepared = CustomerSidePrepared = false;
@@ -236,8 +246,15 @@ namespace Alarma.AI.CityLife
                 {
                     product = shop.ClaimProduct(current);
                     productPose.SetItem(product);
-                    pickupBody = product != null ? product.GetComponent<ShopProductInstance>()?.PickupBody : null;
+                    var stock = product != null ? product.GetComponent<ShopProductInstance>() : null;
+                    pickupBody = stock?.PickupBody;
                     pickupBody?.AssignCarrier(transform);
+                    if (stock != null && HasPhysicalGrip(productPose.Definition))
+                    {
+                        stock.CarryBody ??= pickupBody ?? new DiningOrderBody(product, transform);
+                        carryBody = stock.CarryBody;
+                        carryBody.AssignCarrier(transform);
+                    }
                 }
             }
             if (routine.OrdersFood && product == null && current != null && !current.BrowsingOnly && routine.State == PedestrianState.Collecting)
@@ -360,7 +377,7 @@ namespace Alarma.AI.CityLife
             contactPose = pose;
             Transform anchor = Parent(place);
             var body = item.transform;
-            var physical = item == product ? orderBody : null;
+            var physical = item == product ? orderBody ?? carryBody : null;
             Transform cashier = physical != null ? shop.ExchangeFor(lane).CashierHand?.transform : null;
             // Billetes y comprobantes se guardan cuando la mano llega; una salida/cancelación limpia la visita.
             if (anchor == null)
@@ -375,7 +392,7 @@ namespace Alarma.AI.CityLife
             bool settled = item == product && pose.Place == ItemPlace.CustomerHand && place == ItemPlace.CustomerHand
                 && Time.time >= pose.Began + pose.Duration;
             // Caminando con el producto en la mano relajada, el objeto viaja con la mano (gira con ella).
-            if (settled && physical != null && !frame.CustomerApproach)
+            if (settled && orderBody != null && !frame.CustomerApproach)
             {
                 Vector3 held = Reference(item, pose, ItemPlace.CustomerHand);
                 Quaternion facing = transform.rotation * Quaternion.AngleAxis(held.x < pose.Base.x ? 180f : 0f, Vector3.up);
@@ -388,7 +405,7 @@ namespace Alarma.AI.CityLife
             }
             else if (settled && RidesHand(pose, out Quaternion riding))
                 pose.Facing = Quaternion.RotateTowards(pose.Facing, riding, 540f * Time.deltaTime);
-            else if (settled && orientCarriedProduct)
+            else if (settled && (orientCarriedProduct || CarriesPalmSupportedProduct))
             {
                 // El producto acompaña el giro del cliente alrededor del punto que ya sostiene la palma.
                 // Llegar con el giro del estante dejaba la muñeca de lado, fuera de alcance del mostrador.
@@ -400,7 +417,8 @@ namespace Alarma.AI.CityLife
             // Al mirar la prenda, el objeto y ambas palmas se inclinan juntos alrededor del agarre.
             if (settled && CarriesClothingProduct && inspectionLift > 0f)
                 orientation = Quaternion.AngleAxis(-20f * inspectionLift, transform.right) * orientation;
-            if (item == product && place == ItemPlace.CashierHand) orientation = shop.ExchangeFor(lane).ProductTilt * orientation;
+            if (item == product && place == ItemPlace.CashierHand && pose.Definition?.Hand?.PalmSupport != true)
+                orientation = shop.ExchangeFor(lane).ProductTilt * orientation;
             if (item == product && shop.DiningSeatCount > 0 && !IsHand(place) && IsHand(pose.Place)
                 && pose.Anchor != null && Time.time >= pose.Began + pose.Duration)
             {
@@ -491,8 +509,15 @@ namespace Alarma.AI.CityLife
                         float settle = CounterChoreography.Blend(elapsed / AuthoredSettleSeconds);
                         float release = Mathf.Clamp01((elapsed - AuthoredSettleSeconds) / AuthoredOpenSeconds);
                         ObjectHand(pose.Place, landing, pose, instructionFrame: orientation, closureOverride: 1f - release);
-                        body.SetPositionAndRotation(Vector3.Lerp(pose.Start, anchor.position - orientation * pose.Base, settle),
-                            Quaternion.Slerp(pose.Rotation, rotation, settle));
+                        Vector3 position = Vector3.Lerp(pose.Start, anchor.position - orientation * pose.Base, settle);
+                        Quaternion facing = Quaternion.Slerp(pose.Rotation, rotation, settle);
+                        if (physical == null) body.SetPositionAndRotation(position, facing);
+                        else if (!physical.Move(position, facing, cashier))
+                        {
+                            pose.PinchSince = Time.time - Mathf.Min(elapsed, AuthoredSettleSeconds);
+                            WaitingForContact = true;
+                            return;
+                        }
                         support = anchor.position;
                         if (release < 1f)
                         {
@@ -526,10 +551,15 @@ namespace Alarma.AI.CityLife
                     }
                 }
                 pose.Anchor = anchor;
+                pose.LiftPending = pose.Definition?.Hand?.VerifyGrip == true && IsHand(place)
+                    && pose.Place is ItemPlace.Shelf or ItemPlace.Drop or ItemPlace.Bag;
+                if (physical == carryBody && carryBody != null && pose.Place == ItemPlace.Shelf && IsHand(place))
+                    body.SetParent(shop.transform, true);
                 if (physical != null && IsHand(place)) physical.LiftFromTable();
                 if (item == product)
                     extractingPickup = pickupBody != null && pose.Place == ItemPlace.Shelf && place == ItemPlace.CustomerHand;
                 pose.Place = place;
+                pose.ApproachFor = ItemPlace.Hidden;
                 pose.PinchSince = null;
                 pose.FingerDirection = 0f;
                 if (IsHand(place) && pose.Definition != null) ReverseHands(place, pose);
@@ -539,6 +569,11 @@ namespace Alarma.AI.CityLife
                 pose.Duration = body.parent == anchor || place == ItemPlace.Shelf ? 0f
                     : Mathf.Clamp(profile != null ? profile.TransferSeconds : .25f, .1f, .35f);
                 if (pose.Duration > 0f && physical == null) body.SetParent(transform, true);
+            }
+            if (pose.LiftPending)
+            {
+                LiftProduct(pose, gripPoint, physical ?? pickupBody, cashier);
+                return;
             }
             if (pose == productPose && extractingPickup)
             {
@@ -555,6 +590,14 @@ namespace Alarma.AI.CityLife
             if (physical != null && place == ItemPlace.DiningTable) contact += Vector3.up * (.018f * eased);
             // Girar alrededor del apoyo mantiene la base en la palma, incluso con la conversión de ejes del FBX.
             Vector3 target = contact - interpolated * Quaternion.Inverse(pose.Basis) * gripPoint;
+            if (carryBody != null && pose.Definition?.Hand?.SurfaceGrip == true && IsHand(place) && t >= 1f
+                && !ObjectHand(place, contact, pose))
+            {
+                Hold(place, body.position + body.rotation * Quaternion.Inverse(pose.Basis) * gripPoint);
+                WaitingForContact = true;
+                ContactDescription = "ajustando el apoyo de ambas manos";
+                return;
+            }
             if (physical != null && !physical.Move(target, interpolated, cashier))
             {
                 WaitingForContact = true;
@@ -576,16 +619,45 @@ namespace Alarma.AI.CityLife
             if (t >= 1f)
             {
                 if (physical == null && body.parent != anchor) body.SetParent(anchor, true);
-                if (physical != null && place == ItemPlace.DiningTable) physical.SupportOnTable();
+                if (physical != null && (place == ItemPlace.DiningTable || physical == carryBody && (place is ItemPlace.Drop or ItemPlace.Bag)))
+                    physical.SupportOnTable();
             }
             if (IsHand(place)) ObjectHand(place, anchor.position, pose, attachedThisFrame: t >= 1f,
                 instructionFrame: authored ? orientation : (Quaternion?)null);
             if (!item.activeSelf) item.SetActive(true);
         }
 
+        private void LiftProduct(PropPose pose, Vector3 gripPoint, DiningOrderBody physical, Transform cashier)
+        {
+            Vector3 goal = pose.Start + Vector3.up * ProductLift;
+            Hold(pose.Place, goal);
+
+            // El producto sube según la altura alcanzada por el brazo antes de salir del apoyo.
+            Vector3 palm = pose.Anchor.position;
+            Vector3 lifted = pose.Start + Vector3.up * Mathf.Clamp(palm.y - pose.Start.y, 0f, ProductLift);
+            Quaternion rotation = pose.Rotation;
+            Vector3 position = lifted - rotation * Quaternion.Inverse(pose.Basis) * gripPoint;
+            bool supported = ObjectHand(pose.Place, lifted, pose);
+            bool moved = supported && Vector3.ProjectOnPlane(palm - goal, Vector3.up).sqrMagnitude < .020f * .020f;
+            if (moved && physical != null) moved = physical.Move(position, rotation, cashier);
+            else if (moved) pose.Item.transform.SetPositionAndRotation(position, rotation);
+            if (!moved || Vector3.Distance(palm, goal) > .014f)
+            {
+                WaitingForContact = true;
+                ContactDescription = "levantando " + pose.Definition.DisplayName;
+                return;
+            }
+
+            pose.LiftPending = false;
+            pose.Start = lifted;
+            pose.Began = Time.time;
+            WaitingForContact = extractingPickup;
+        }
+
         private void WithdrawFromShelf(PropPose pose, Vector3 gripPoint)
         {
-            Vector3 retreat = shop.ProductPoint(station).forward * .255f + Vector3.up * .027f;
+            float rise = pose.Definition?.Hand?.VerifyGrip == true ? 0f : .027f;
+            Vector3 retreat = shop.ProductPoint(station).forward * .255f + Vector3.up * rise;
             float elapsed = Mathf.Clamp01((Time.time - pose.Began) / .34f);
             Vector3 goal = pose.Start + retreat * CounterChoreography.Blend(elapsed);
             var hand = ActorHand(ItemPlace.CustomerHand);
@@ -598,7 +670,7 @@ namespace Alarma.AI.CityLife
             if (moved && elapsed >= 1f && (safeGrip - goal).sqrMagnitude < .016f * .016f
                 && (hand.PurchaseGrip.position - safeGrip).sqrMagnitude < .027f * .027f)
             {
-                pose.Item.transform.SetParent(pose.Anchor, true);
+                if (pickupBody != carryBody) pose.Item.transform.SetParent(pose.Anchor, true);
                 extractingPickup = false;
                 return;
             }
@@ -608,6 +680,9 @@ namespace Alarma.AI.CityLife
         }
 
         private static bool IsHand(ItemPlace place) => place == ItemPlace.CustomerHand || place == ItemPlace.CashierHand;
+
+        private static bool HasPhysicalGrip(ShopProductDefinition data)
+            => data != null && (data.Hand?.SurfaceGrip == true || data.Id == "Cinturon" && data.UsesAuthoredGrip);
 
         private static Quaternion AuthoredHandFrame(ShopProductDefinition data)
             => Quaternion.LookRotation(data.Fingers, data.PalmNormal);
@@ -652,7 +727,7 @@ namespace Alarma.AI.CityLife
             if (data.Id == "Anillo")
             {
                 orientation = actor.HandFrame * Quaternion.Inverse(
-                    Quaternion.LookRotation(Vector3.forward * RingDirection(pose, ItemPlace.CustomerHand), Vector3.down));
+                    Quaternion.LookRotation(Vector3.forward * HeldFingerDirection(pose, ItemPlace.CustomerHand), Vector3.down));
                 return true;
             }
             if (pose.CustomerSidePrepared)
@@ -677,22 +752,28 @@ namespace Alarma.AI.CityLife
         {
             if (!IsHand(place)) return pose.Base;
             if (HasPreparedSide(pose, place))
-                return pose.Definition.RightGrip - SidePalmNormal(pose) * .008f;
+                return pose.Definition.RightGrip + SidePalmNormal(pose).normalized
+                    * ((ActorHand(place)?.GripCalibration?.OffsetFor(pose.Definition.Id) ?? 0f) - .008f);
             if (pose.Definition != null)
             {
                 var data = pose.Definition;
                 bool reversed = ReverseHands(place, pose);
                 if (data.Id == "Anillo")
                 {
-                    var handFrame = Quaternion.LookRotation(Vector3.forward * RingDirection(pose, place), Vector3.down);
+                    var handFrame = Quaternion.LookRotation(Vector3.forward * HeldFingerDirection(pose, place), Vector3.down);
                     // El centro de la pinza está por delante y al lado de la palma.
                     Vector3 band = pose.Base + new Vector3(0f, .004f, -.008f);
                     return band - handFrame * new Vector3(.040f, .012f, .017f);
                 }
+                if (data.Hand?.PalmSupport == true)
+                    return data.RightGrip + data.Fingers * (.016f * HeldFingerDirection(pose, place));
+                if (data.Id == "Cinturon" && data.UsesAuthoredGrip)
+                    return ActorHand(place)?.GripCalibration?.BeltGrip?.BeltPalm ?? data.RightGrip;
                 if (data.Id == "Pizza") return PizzaGrip(data, reversed);
                 Vector3 gripPoint = reversed ? data.LeftGrip : data.RightGrip;
                 Vector3 normal = reversed ? data.LeftNormal : data.PalmNormal;
-                return HasOpposedSideGrips(data) ? gripPoint - normal.normalized * .008f : gripPoint;
+                float skinOffset = ActorHand(place)?.GripCalibration?.OffsetFor(data.Id) ?? 0f;
+                return gripPoint + normal.normalized * (skinOffset - (HasOpposedSideGrips(data) ? .008f : 0f));
             }
             if (item == product) return Vector3.Lerp(pose.Base, pose.Top, shop.Tasks.Animation != null ? shop.Tasks.Animation.GripHeight : 0f);
             // Billetes/papel: cada persona toma un extremo distinto y las palmas no buscan el mismo centro.
@@ -710,7 +791,7 @@ namespace Alarma.AI.CityLife
             return point - normal.normalized * .010f;
         }
 
-        private float RingDirection(PropPose pose, ItemPlace who)
+        private float HeldFingerDirection(PropPose pose, ItemPlace who)
         {
             if (pose.Place == who && pose.FingerDirection != 0f) return pose.FingerDirection;
             var actor = ActorHand(who);
@@ -733,6 +814,7 @@ namespace Alarma.AI.CityLife
             Hold(who, point);
             bool bills = IsPurchaseCash(contactPose?.Item);
             float distance = contactPose?.Definition?.Id == "Pizza" ? PizzaContactDistance
+                : contactPose?.Definition?.Hand?.VerifyGrip == true ? .016f
                 : contactPose?.Definition is { Business: "comida", TwoHands: true } ? .016f
                 : contactPose?.Definition?.Id == "Anillo" ? RingContactDistance : bills ? .035f : .025f;
             bool touches = hand != null && Vector3.Distance(hand.position, point) <= distance;
@@ -741,8 +823,11 @@ namespace Alarma.AI.CityLife
                 var actor = ActorHand(who);
                 Quaternion productFrame = instructionFrame ?? contactPose.Item.transform.rotation * Quaternion.Inverse(contactPose.Basis);
                 Quaternion target = productFrame * AuthoredHandFrame(contactPose.Definition);
-                touches &= actor != null && hand != null && Vector3.Distance(hand.position, point) < AuthoredGripDistance
-                    && Quaternion.Angle(actor.HandFrame, target) < AuthoredGripAngle;
+                bool belt = contactPose.Definition.Id == "Cinturon";
+                float gripDistance = belt ? BeltGripDistance : AuthoredGripDistance;
+                float gripAngle = belt ? BeltGripAngle : AuthoredGripAngle;
+                touches &= actor != null && hand != null && Vector3.Distance(hand.position, point) < gripDistance
+                    && Quaternion.Angle(actor.HandFrame, target) < gripAngle;
             }
             touches &= ObjectHand(who, point, contactPose, instructionFrame: instructionFrame);
             if (!touches) ContactDescription = (contactPose?.Definition != null ? contactPose.Definition.Id : "dinero/documento")
@@ -846,21 +931,33 @@ namespace Alarma.AI.CityLife
             }
             if (actor == null) return false;
             var data = pose.Definition;
+            bool verify = data.Hand?.VerifyGrip == true;
+            bool surfaceGrip = data.Hand?.SurfaceGrip == true;
             if (data.UsesAuthoredGrip)
             {
                 Quaternion frame = instructionFrame ?? pose.Item.transform.rotation * Quaternion.Inverse(pose.Basis);
                 float elapsed = pose.PinchSince.HasValue ? Time.time - pose.PinchSince.Value : 0f;
                 float closure = closureOverride ?? (pose.Place == who ? 1f : Mathf.Clamp01(elapsed / AuthoredCloseSeconds));
+                bool belt = data.Id == "Cinturon";
+                bool reached = true;
+                var handPose = data.Hand;
+                float amount = CounterChoreography.Blend(closure);
+                if (belt)
+                {
+                    handPose = actor.GripCalibration?.BeltGrip ?? handPose;
+                    amount = Mathf.Lerp(BeltPreclose, 1f, amount);
+                    reached = ApproachBelt(who, rightPoint, pose);
+                }
                 actor.SetObjectPose(frame * data.Fingers, frame * data.PalmNormal, 0f,
-                    alignClothingElbow: true, gripProfile: data.Hand, closure: CounterChoreography.Blend(closure));
-                return true;
+                    alignClothingElbow: true, gripProfile: handPose, closure: amount, verifyProductGrip: belt);
+                return reached;
             }
             bool reversed = ReverseHands(who, pose);
             Quaternion orientation = pose.Item.transform.rotation * Quaternion.Inverse(pose.Basis);
             Vector3 packageSupport = pose.Item.transform.position + orientation * pose.Base;
             // Para un objeto en mano se usa el punto de contacto actual, incluso mientras gira el cuerpo.
-            bool stoppedOrder = pose.Item == product && (extractingPickup || orderBody?.AtTarget == false);
-            Vector3? offsetFromPalm = pose.Place == who && Time.time >= pose.Began + pose.Duration && !stoppedOrder
+            bool stoppedOrder = pose.Item == product && (extractingPickup || (orderBody ?? carryBody)?.AtTarget == false);
+            Vector3? offsetFromPalm = !surfaceGrip && pose.Place == who && Time.time >= pose.Began + pose.Duration && !stoppedOrder
                 ? orientation * (pose.Base - Reference(pose.Item, pose, who))
                 : (Vector3?)null;
             actor.SetPackageFrame(packageSupport, orientation, offsetFromPalm, productParts: pose.GripParts);
@@ -869,7 +966,7 @@ namespace Alarma.AI.CityLife
             bool held = pose.Place == who;
             Vector3 towardGrip = rightPoint - actor.transform.position;
             towardGrip.y = 0f;
-            float direction = data.Id == "Anillo" ? RingDirection(pose, who)
+            float direction = data.Id == "Anillo" || data.Hand?.PalmSupport == true ? HeldFingerDirection(pose, who)
                 : Vector3.Dot(fingers, towardGrip) < 0f ? -1f : 1f;
             if (data.Id == "Anillo")
             {
@@ -890,12 +987,32 @@ namespace Alarma.AI.CityLife
             float[] grip = data.Hand != null ? data.Hand.Angles : null;
             // La mano llega abierta. Al tocar, la flexión existente cierra los dedos progresivamente.
             Transform palm = Parent(who);
+            bool approaching = verify && !held && pose.ApproachFor != who;
+            if (approaching)
+            {
+                Vector3 approach = rightPoint - actor.transform.forward * .065f;
+                if (!data.TwoHands && data.Hand.PalmSupport == false)
+                    approach -= Vector3.ProjectOnPlane(normal.normalized, Vector3.up) * .035f;
+                if (palm != null && Vector3.Distance(palm.position, approach) <= .026f)
+                {
+                    approaching = false;
+                    pose.ApproachFor = who;
+                }
+                else
+                {
+                    rightPoint = approach;
+                    Hold(who, approach);
+                }
+            }
             float closeDistance = data.Id == "Pizza" ? PizzaContactDistance : data.Id == "Anillo" ? RingContactDistance
                 : data.Business == "comida" && data.TwoHands ? .016f : .03f;
-            bool closing = held || (palm != null && Vector3.Distance(palm.position, rightPoint) <= closeDistance);
+            bool closing = held || (!approaching && palm != null && Vector3.Distance(palm.position, rightPoint) <= closeDistance);
             actor.SetObjectPose(fingers, normal, closing ? data.FingerCurl : 0f,
-                closing ? grip : null, data.Id, alignClothingElbow: data.Business == "ropa");
-            if (!data.TwoHands) return true;
+                closing ? grip : null, data.Id, alignClothingElbow: data.Business == "ropa" || verify,
+                verifyProductGrip: verify, fitToSurface: surfaceGrip, surfaceThumbSpread: data.Hand?.ThumbLift ?? 0f);
+            bool rightReady = !verify || held || (!approaching && actor.MatchesProductGrip(fingers, normal, packageSupport,
+                orientation, pose.GripParts, data.Id, requireSupport: surfaceGrip));
+            if (!data.TwoHands) return rightReady;
             bool pizza = data.Id == "Pizza";
             bool foodTray = data.Business == "comida";
             Vector3 delta = pizza ? PizzaGrip(data, !reversed) - PizzaGrip(data, reversed)
@@ -905,17 +1022,35 @@ namespace Alarma.AI.CityLife
             Vector3 leftFingers = orientation * (reversed ? data.Fingers : data.LeftFingers);
             if (Vector3.Dot(leftFingers, actor.transform.forward) < 0f) leftFingers = -leftFingers;
             bool leftTouches = support.Touches(point, foodTray ? closeDistance : .025f);
-            support.SetPackageFrame(data.Id, packageSupport, orientation, pose.GripParts, offsetFromPalm, pose.Anchor);
+            support.SetPackageFrame(data.Id, packageSupport, orientation, pose.GripParts, offsetFromPalm, pose.Anchor,
+                verify, surfaceGrip, data.Hand?.ThumbLift ?? 0f);
             Vector3 leftNormal = orientation * (reversed ? data.PalmNormal : data.LeftNormal);
+            bool leftReady = !verify || held || support.MatchesProductGrip(leftFingers, leftNormal, packageSupport,
+                orientation, pose.GripParts, requireSupport: surfaceGrip);
             if (held && attachedThisFrame && (data.Business == "ropa" || foodTray))
             {
                 support.FollowAttached(point, leftFingers, leftNormal, data.FingerCurl, grip);
                 return support.Touches(point);
             }
             support.Follow(point, leftFingers, leftNormal,
-                leftTouches ? data.FingerCurl : 0f, leftTouches ? grip : null,
-                foodTray && held && !stoppedOrder ? palm : null, orientation * delta);
-            return leftTouches;
+                leftTouches && !approaching ? data.FingerCurl : 0f, leftTouches && !approaching ? grip : null,
+                (foodTray || verify) && held && !stoppedOrder ? palm : null, orientation * delta);
+            return rightReady && leftReady && leftTouches;
+        }
+
+        private bool ApproachBelt(ItemPlace who, Vector3 contact, PropPose pose)
+        {
+            if (pose.Place == who || pose.ApproachFor == who) return true;
+            // Un dedo baja por dentro del rollo y el pulgar queda por fuera.
+            Vector3 approach = contact + Vector3.up * .043f;
+            Transform palm = Parent(who);
+            if (palm != null && Vector3.Distance(palm.position, approach) < .019f)
+            {
+                pose.ApproachFor = who;
+                return true;
+            }
+            Hold(who, approach);
+            return false;
         }
 
         private Transform Parent(ItemPlace place)
@@ -967,6 +1102,7 @@ namespace Alarma.AI.CityLife
             productPose.SetItem(null);
             orderBody = null;
             pickupBody = null;
+            carryBody = null;
             extractingPickup = false;
             preparedPass = null;
         }

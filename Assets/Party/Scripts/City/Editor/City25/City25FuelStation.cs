@@ -19,9 +19,9 @@ namespace Alarma.City.Editor
         private readonly HandPose pinch;
         private readonly System.Collections.Generic.Dictionary<string, Material> materials;
 
-        public City25FuelStation()
+        public City25FuelStation(CityBusinessUniforms businessUniforms)
         {
-            wardrobe = City25Staff.Load(new[] { new ShopLayout { staff = new[] { uniform } } });
+            wardrobe = City25Staff.Load(new[] { new ShopLayout { staff = new[] { uniform } } }, businessUniforms);
             const string checkoutPath = "Assets/Party/Art/Props/Prop_Checkout.fbx";
             checkout = AssetDatabase.LoadAssetAtPath<GameObject>(checkoutPath);
             bill = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Party/Art/Props/ShopObjects/Billete_Alarma.fbx");
@@ -115,7 +115,7 @@ namespace Alarma.City.Editor
             worker.GetComponent<UnityEngine.AI.NavMeshAgent>().enabled = false;
             Vector3 towardPump = Vector3.ProjectOnPlane(dock - post, Vector3.up);
             worker.transform.SetPositionAndRotation(post, Quaternion.LookRotation(towardPump));
-            wardrobe.DressPost(worker.gameObject, template.name, uniform);
+            wardrobe.DressPost(worker.gameObject, template.name, uniform, "gasolinera");
             var animator = worker.GetComponentInChildren<Animator>();
             animator.applyRootMotion = false;
             animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;

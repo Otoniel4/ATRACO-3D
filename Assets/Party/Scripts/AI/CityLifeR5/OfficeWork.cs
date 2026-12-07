@@ -3,7 +3,7 @@ using UnityEngine;
 namespace Alarma.AI.CityLife
 {
     [DefaultExecutionOrder(130)]
-    public sealed class OfficeWork : MonoBehaviour
+    public sealed class OfficeWork : MonoBehaviour, IShopWorker
     {
         private const float TapSeconds = .44f;
         private static readonly float[] FingerAngles = { 4f, 9f, 18f, 20f, 22f };

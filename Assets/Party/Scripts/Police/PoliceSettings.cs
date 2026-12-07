@@ -1,12 +1,15 @@
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace Alarma.Police
 {
     // Cómo responde la policía a pie (GDD 10 y Task 19): cuánto tarda, cuántos llegan, cómo persiguen, disparan y
-    // arrestan, y cuánto quedan en el suelo al ser derribados. Un asset (Data/Police/Policia.asset) para el Inspector.
+    // arrestan, cuánto queda el cuerpo de un agente muerto y cuántos refuerzos llegan. Un asset (Data/Police/Policia.asset) para el Inspector.
     [CreateAssetMenu(menuName = "Alarma/Policía/Ajustes de policía a pie", fileName = "Policia")]
     public sealed class PoliceSettings : ScriptableObject
     {
+        public const float CloseContact = .48f;
+
         [field: Header("Respuesta")]
         [field: SerializeField, Tooltip("Cuenta regresiva desde la denuncia hasta que aparecen los agentes.")]
         public float ResponseSeconds { get; private set; } = 20f;
@@ -39,20 +42,34 @@ namespace Alarma.Police
         [field: SerializeField, Tooltip("Hasta dónde se oye el disparo (asusta a los civiles).")]
         public float GunshotRadius { get; private set; } = 35f;
 
+        [field: Header("Contacto cercano")]
+        [field: SerializeField, Min(0f)] public float CloseRange { get; private set; } = .95f;
+        [field: SerializeField, Min(.3f)] public float CloseSeconds { get; private set; } = .8f;
+        [field: SerializeField, Min(0f)] public float CloseDamage { get; private set; } = 8f;
+
         [field: Header("Arresto")]
         [field: SerializeField, Tooltip("Distancia al derribado para esposarlo.")]
         public float ArrestDistance { get; private set; } = 1.2f;
-        [field: SerializeField, Tooltip("Duración del clip Esposar (build_npc_reaction_clips.py).")]
+        [field: SerializeField, Min(.3f), Tooltip("Tiempo que tarda el agente en esposar al sospechoso.")]
         public float ArrestSeconds { get; private set; } = 2.4f;
 
         [field: Header("Caída")]
-        [field: SerializeField, Tooltip("Segundos en el suelo tras recibir un disparo (al azar entre los dos).")]
-        public Vector2 StunSeconds { get; private set; } = new Vector2(10f, 10f);
+        [field: SerializeField, FormerlySerializedAs("<StunSeconds>k__BackingField"),
+                Tooltip("Segundos que el cuerpo queda en el suelo tras morir de un disparo, antes de volver a la reserva.")]
+        public Vector2 CorpseSeconds { get; private set; } = new Vector2(10f, 10f);
         [field: SerializeField, Tooltip("Empujón del disparo (impulso, kg·m/s): exagerado a propósito, la caída es cómica.")]
         public float HitImpulse { get; private set; } = 150f;
         [field: SerializeField, Tooltip("Cuánto del empujón va hacia arriba.")]
         public float HitLift { get; private set; } = .55f;
         [field: SerializeField, Tooltip("Duración del clip de levantarse.")]
         public float GetUpSeconds { get; private set; } = 2.2f;
+
+        [field: Header("Refuerzos")]
+        [field: SerializeField, Min(0), Tooltip("Agentes nuevos que manda la central por cada agente muerto.")]
+        public int ReinforcementsPerKill { get; private set; } = 2;
+        [field: SerializeField, Min(1), Tooltip("Máximo de agentes vivos a la vez en la zona (con los refuerzos).")]
+        public int MaxOfficers { get; private set; } = 10;
+        [field: SerializeField, Min(0f), Tooltip("Segundos desde la muerte de un agente hasta que llegan sus refuerzos.")]
+        public float ReinforcementSeconds { get; private set; } = 6f;
     }
 }

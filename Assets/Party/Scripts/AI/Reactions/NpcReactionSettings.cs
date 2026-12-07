@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace Alarma.AI.Reactions
 {
@@ -36,7 +37,7 @@ namespace Alarma.AI.Reactions
         [field: SerializeField, Tooltip("Distancia mínima a la amenaza para animarse a grabar; si la amenaza se acerca a la mitad, corta y huye.")]
         public float WitnessMinDistance { get; private set; } = 7f;
         [field: SerializeField, Tooltip("Segundos que tarda la llamada a la policía (la barra sobre el testigo).")]
-        public float CallSeconds { get; private set; } = 8f;
+        public float CallSeconds { get; private set; } = 6f;
         [field: SerializeField, Range(0f, 1f), Tooltip("Parte de la llamada que pasa grabando con el celular en alto; el resto lo tiene en la oreja.")]
         public float FilmShare { get; private set; } = .45f;
         [field: SerializeField, Tooltip("Dentro de un local, si el camino a la salida mide más que esto (está al fondo), no corre: se queda agachado.")]
@@ -53,11 +54,12 @@ namespace Alarma.AI.Reactions
         public float SurrenderSeconds { get; private set; } = 10f;
         [field: SerializeField, Tooltip("Lo mismo cuando quien le apuntaba ya guardó el arma: escapa antes.")]
         public float SurrenderSecondsUnarmed { get; private set; } = 6f;
-        [field: SerializeField, Tooltip("Segundos aturdido en el suelo tras un disparo.")]
-        public Vector2 StunSeconds { get; private set; } = new Vector2(6f, 9f);
+        [field: SerializeField, FormerlySerializedAs("<StunSeconds>k__BackingField"),
+                Tooltip("Segundos que el cuerpo queda en el suelo tras morir de un disparo, antes de desaparecer.")]
+        public Vector2 CorpseSeconds { get; private set; } = new Vector2(6f, 9f);
         [field: SerializeField, Tooltip("Segundos aturdido tras el táser.")]
         public Vector2 TaserSeconds { get; private set; } = new Vector2(4f, 6f);
-        [field: SerializeField, Tooltip("Duración del clip de levantarse (build_npc_reaction_clips.py).")]
+        [field: SerializeField, Tooltip("Duración de la animación de recuperación.")]
         public float GetUpSeconds { get; private set; } = 2.2f;
         [field: SerializeField, Tooltip("Empujón del disparo sobre el cuerpo (impulso, kg·m/s).")]
         public float HitImpulse { get; private set; } = 60f;

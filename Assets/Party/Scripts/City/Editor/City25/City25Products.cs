@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Alarma.AI.CityLife;
@@ -27,15 +28,15 @@ namespace Alarma.City.Editor
             public bool twoHands, tryOn;
         }
         [Serializable] private sealed class Finish { public string name; public Color color; public float metallic, roughness; }
-        // Poses de dedos hechas en Blender (build_hand_poses.py) y qué pose usa cada objeto.
-        private const string HandPoses = "Assets/Party/Art/Characters/Animations/hand_poses.json";
+        internal const string HandPoses = "Assets/Party/Art/Characters/Animations/hand_poses.json";
         [Serializable] private sealed class HandCatalog { public Grip[] poses; public GripUse[] objects; }
         [Serializable] private sealed class Grip
         {
             public string id;
             public float[] thumb, index, middle, ring, pinky;
-            public bool authoredContact;
+            public bool authoredContact, palmSupport, verifyGrip, surfaceGrip;
             public float thumbLift;
+            public Vector3 beltPalm;
         }
         [Serializable] private sealed class GripUse { public string id, pose; }
 
@@ -43,7 +44,7 @@ namespace Alarma.City.Editor
         {
             var catalog = ReadCatalog("catalog");
             CreateFinishes(catalog);
-            var hands = LoadHandPoses();
+            var hands = LoadHandPoses(out _);
             var products = catalog.items.Where(e => e.shop == business).Select(e => Prepare(e, catalog, hands));
             if (!(business is "supermercado" or "minimarket" or "joyeria")) return products.ToArray();
             string family = business == "joyeria" ? "joyeria" : "mercaderia";
@@ -56,7 +57,7 @@ namespace Alarma.City.Editor
         {
             var food = ReadCatalog("restaurant_menus");
             CreateFinishes(food);
-            var hands = LoadHandPoses();
+            var hands = LoadHandPoses(out _);
             var products = food.items.Select(entry => Prepare(entry, food, hands)).ToList();
             var original = ReadCatalog("catalog");
             CreateFinishes(original);
@@ -95,14 +96,14 @@ namespace Alarma.City.Editor
 
         // Un asset por pose (ShopObjects/HandPoses) y, por objeto, la pose que le toca. Sin el archivo, los objetos
         // quedan con el cierre parejo de siempre.
-        private static System.Collections.Generic.Dictionary<string, HandPose> LoadHandPoses()
+        internal static Dictionary<string, HandPose> LoadHandPoses(out Dictionary<string, HandPose> poses)
         {
-            var uses = new System.Collections.Generic.Dictionary<string, HandPose>();
+            var uses = new Dictionary<string, HandPose>();
+            poses = new Dictionary<string, HandPose>();
             var source = AssetDatabase.LoadAssetAtPath<TextAsset>(HandPoses);
             if (source == null) { Debug.LogWarning("Falta " + HandPoses + ": las manos usan el cierre parejo."); return uses; }
             var data = JsonUtility.FromJson<HandCatalog>(source.text);
             EnsureFolder(Root + "/HandPoses");
-            var poses = new System.Collections.Generic.Dictionary<string, HandPose>();
             foreach (var grip in data.poses)
             {
                 string path = Root + "/HandPoses/" + grip.id + ".asset";
@@ -110,7 +111,11 @@ namespace Alarma.City.Editor
                 if (pose == null) { pose = ScriptableObject.CreateInstance<HandPose>(); AssetDatabase.CreateAsset(pose, path); }
                 pose.Id = grip.id;
                 pose.AuthoredContact = grip.authoredContact;
+                pose.PalmSupport = grip.palmSupport;
+                pose.VerifyGrip = grip.verifyGrip;
+                pose.SurfaceGrip = grip.surfaceGrip;
                 pose.ThumbLift = grip.thumbLift;
+                pose.BeltPalm = grip.beltPalm;
                 pose.Thumb = Angles(grip.thumb); pose.Index = Angles(grip.index); pose.Middle = Angles(grip.middle);
                 pose.Ring = Angles(grip.ring); pose.Pinky = Angles(grip.pinky);
                 EditorUtility.SetDirty(pose);
@@ -221,7 +226,40 @@ namespace Alarma.City.Editor
                 definition.RightGrip.x = definition.Support.x + .0525f * side;
                 definition.LeftGrip.x = definition.Support.x - .0525f * side;
             }
+            if (definition.Hand?.SurfaceGrip == true)
+            {
+                bool scarf = definition.Id == "Chalina";
+                float edge = scarf ? .036f : .039f;
+                float height = scarf ? .006f : .005f;
+                float palmTilt = scarf ? .33f : .35f;
+                definition.RightGrip += new Vector3(-edge * side, height, 0f);
+                definition.LeftGrip += new Vector3(edge * side, height, 0f);
+                definition.Fingers.y = definition.LeftFingers.y = scarf ? .04f : .03f;
+                definition.Fingers.Normalize();
+                definition.LeftFingers.Normalize();
+                definition.PalmNormal = new Vector3(Mathf.Sign(definition.PalmNormal.x) * palmTilt, .96f, definition.PalmNormal.z).normalized;
+                definition.LeftNormal = new Vector3(Mathf.Sign(definition.LeftNormal.x) * palmTilt, .96f, definition.LeftNormal.z).normalized;
+            }
+            if (definition.Id == "Cinturon" && definition.Hand?.AuthoredContact == true)
+            {
+                // La pinza toma el borde del rollo por el lado opuesto al cierre metálico.
+                definition.RightGrip = definition.LeftGrip = definition.Hand.BeltPalm;
+                definition.Fingers = new Vector3(.33192f, -.22506f, .91606f);
+                definition.PalmNormal = new Vector3(-.90045f, -.365f, .23659f);
+            }
             if (definition.Business == "joyeria") definition.RightGrip = definition.Support - Vector3.up * .004f;
+            if (definition.Hand?.PalmSupport == true)
+            {
+                // El apoyo es bajo la pieza, aunque el FBX tenga los ejes del agarre lateral original.
+                definition.PalmNormal = Vector3.up;
+                definition.Fingers = Vector3.forward;
+                definition.RightGrip = definition.Support - Vector3.up * (definition.Id switch
+                {
+                    "BrocheAurora" => .010f,
+                    "GemelosOnix" => .012f,
+                    _ => .008f
+                });
+            }
         }
 
         private static void EnsureFolder(string path)

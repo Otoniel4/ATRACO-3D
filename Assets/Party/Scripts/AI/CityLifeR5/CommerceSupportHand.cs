@@ -15,6 +15,9 @@ namespace Alarma.AI.CityLife
         private float surfaceError = float.PositiveInfinity;
         private int surfaceFrame;
         private bool adjusted, tracking;
+        private bool limitGripBend;
+        private bool surfaceGrip;
+        private float thumbSpread;
         private float[] angles;
         private string package;
         private Bounds[] productParts;
@@ -27,13 +30,19 @@ namespace Alarma.AI.CityLife
         private Vector3 movingGripOffset;
         public bool Touches(Vector3 point, float tolerance = .025f)
             => palm != null && weight > .9f && Vector3.Distance(palm.Position, point) <= tolerance;
+
+        internal bool MatchesProductGrip(Vector3 forward, Vector3 outward, Vector3 origin, Quaternion frame, Bounds[] parts,
+            bool requireSupport = false)
+            => palm != null && parts != null && Quaternion.Angle(palm.Frame, Quaternion.LookRotation(forward, outward)) <= 32f
+                && palm.ClearsProduct(origin, frame, parts) && fingers.ClearsTool(origin, frame, parts)
+                && (!requireSupport || fingers.CanSupportCloth(origin, frame, parts));
         // Cuánto le falta al brazo izquierdo para llegar (0 si llega) y con qué peso está actuando; datos de diagnóstico.
         public float Shortfall { get; private set; }
         public float Weight => weight;
         public bool HasSurfaceContact => movingSurface != null && Time.frameCount - surfaceFrame <= 1 && surfaceError <= .008f;
 
         internal void SetPackageFrame(string id, Vector3 origin, Quaternion orientation, Bounds[] parts,
-            Vector3? offset, Transform grip)
+            Vector3? offset, Transform grip, bool verifyGrip = false, bool fitToSurface = false, float surfaceThumbSpread = 0f)
         {
             package = id;
             packageBase = origin;
@@ -41,6 +50,9 @@ namespace Alarma.AI.CityLife
             productParts = parts;
             packageOffset = offset;
             packageGrip = grip;
+            limitGripBend = verifyGrip;
+            surfaceGrip = fitToSurface;
+            thumbSpread = surfaceThumbSpread;
         }
 
         public void Follow(Vector3 point, Vector3 forward, Vector3 outward, float fingerCurl, float[] fingerAngles = null,
@@ -143,7 +155,25 @@ namespace Alarma.AI.CityLife
         {
             upperPose = upper.localRotation; lowerPose = lower.localRotation; wristPose = wrist.localRotation; adjusted = true;
             Quaternion rotation = palm.ObjectRotation(direction, normal);
-            Vector3 point = palm.WristTarget(smoothed, rotation);
+            Quaternion before = wrist.rotation;
+            SolvePosition(palm.WristTarget(smoothed, rotation));
+            if (active && limitGripBend)
+            {
+                rotation = palm.LimitBend(rotation, (wrist.position - lower.position).normalized, 56f);
+                upper.localRotation = upperPose;
+                lower.localRotation = lowerPose;
+                SolvePosition(palm.WristTarget(smoothed, rotation));
+            }
+            wrist.rotation = Quaternion.Slerp(before, rotation, weight);
+            Vector3 origin = packageOffset.HasValue && packageGrip != null
+                ? packageGrip.position + packageOffset.Value : packageBase;
+            fingers.Apply(weight, active ? curl : 0f, active ? angles : null,
+                active ? package : null, origin, packageOrientation, active ? productParts : null,
+                surfaceGrip: active && surfaceGrip, surfaceThumbSpread: thumbSpread);
+        }
+
+        private void SolvePosition(Vector3 point)
+        {
             Vector3 first = lower.position - upper.position, reach = point - upper.position;
             float a = first.magnitude, b = Vector3.Distance(lower.position, wrist.position);
             if (a < .001f || b < .001f || reach.sqrMagnitude < .000001f) return;
@@ -155,14 +185,8 @@ namespace Alarma.AI.CityLife
             Vector3 bend = Vector3.ProjectOnPlane(Vector3.down - transform.right * .45f - transform.forward * .25f, axis);
             if (bend.sqrMagnitude < .0001f) bend = Vector3.ProjectOnPlane(Vector3.down - transform.right * .45f, axis);
             Vector3 elbow = upper.position + axis * along + bend.normalized * Mathf.Sqrt(Mathf.Max(0f, a * a - along * along));
-            Quaternion before = wrist.rotation;
             upper.rotation = Quaternion.Slerp(upper.rotation, Quaternion.FromToRotation(first, elbow - upper.position) * upper.rotation, weight);
             lower.rotation = Quaternion.Slerp(lower.rotation, Quaternion.FromToRotation(wrist.position - lower.position, point - lower.position) * lower.rotation, weight);
-            wrist.rotation = Quaternion.Slerp(before, rotation, weight);
-            Vector3 origin = packageOffset.HasValue && packageGrip != null
-                ? packageGrip.position + packageOffset.Value : packageBase;
-            fingers.Apply(weight, active ? curl : 0f, active ? angles : null,
-                active ? package : null, origin, packageOrientation, active ? productParts : null);
         }
     }
 }

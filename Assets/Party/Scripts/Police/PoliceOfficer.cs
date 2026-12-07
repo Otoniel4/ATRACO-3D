@@ -35,8 +35,11 @@ namespace Alarma.Police
         public IArrestable Arrestable { get; private set; }
         public bool SuspectVisible { get; private set; }
         public Vector3 LastKnown { get; private set; }
-        // Terminó su trabajo (arrestó o se cansó de buscar): la central lo devuelve a la reserva.
+        // Terminó su trabajo (arrestó, se cansó de buscar o su cuerpo ya se retira): la central lo devuelve a la reserva.
         public event Action<PoliceOfficer> Finished;
+        // Lo mató un disparo: la central manda refuerzos.
+        public event Action<PoliceOfficer> Killed;
+        public bool Dead => state is DeadState;
 
         public void Configure(PoliceSettings policeSettings, NpcFleeMotor movement, PoliceAnimator poses, NpcRagdoll fall, PoliceSidearm pistol, SuspectSet set)
         {
@@ -46,6 +49,7 @@ namespace Alarma.Police
         // Sale hacia el lugar de la denuncia.
         public void Dispatch(Vector3 reported)
         {
+            ragdoll.Restore(); // puede venir de la reserva después de morir
             SetSuspect(null);
             LastKnown = reported;
             Change(new ArriveState());
@@ -70,11 +74,12 @@ namespace Alarma.Police
             Finished?.Invoke(this);
         }
 
-        // Un disparo lo tumba (caída cómica) desde cualquier estado; en el suelo no recibe más.
+        // Un disparo lo mata desde cualquier estado; muerto no recibe más.
         public void TakeDamage(float amount, GameObject instigator)
         {
-            if (state == null || state is DownState) return;
-            Change(new DownState(instigator != null ? instigator.transform.position : transform.position - transform.forward));
+            if (state == null || Dead) return;
+            Change(new DeadState(instigator != null ? instigator.transform.position : transform.position - transform.forward));
+            Killed?.Invoke(this);
         }
 
         private void Update()
@@ -126,6 +131,16 @@ namespace Alarma.Police
 
         // Sigue habiendo a quién buscar (no arrestado) y, si persigue a alguien, todavía se lo puede detectar.
         public bool SuspectAtLarge => detectable != null && Suspect != null && detectable.IsDetectable;
+
+        internal IDamageable CloseTarget()
+        {
+            if (!body.HasCloseControl || !SuspectAtLarge || !SuspectVisible ||
+                (Arrestable != null && Arrestable.CanBeArrested)) return null;
+            Vector3 target = Suspect.transform.position;
+            if (DistanceTo(target) > settings.CloseRange || Mathf.Abs(target.y - transform.position.y) > .5f) return null;
+            return Physics.Linecast(transform.position + Vector3.up * 1.3f, detectable.DetectionPoint.position,
+                WorldMask, QueryTriggerInteraction.Ignore) ? null : Suspect.GetComponent<IDamageable>();
+        }
         public bool AnyoneAtLarge
         {
             get

@@ -13,7 +13,7 @@ namespace Alarma.City.Editor
         [Serializable]
         private sealed class Evidence
         {
-            public int objects, groundSectors, places, stationDisplayCarsRemoved, staffedFuelStations, fuelQueueSpaces;
+            public int objects, groundSectors, places, stationDisplayCarsRemoved, treesInRoadRemoved, staffedFuelStations, fuelQueueSpaces;
             public float spawnGroundHeight;
             public Vector3 spawnPosition;
             public bool spawnFree, play_tested;
@@ -21,7 +21,7 @@ namespace Alarma.City.Editor
 
         public static string Validate(Scene scene, City25World.Result world, CityObjects city, ReviewPlayerMotor player)
         {
-            int expected = city.objects.Count(o => o.kit != "Lot" && o.kit != "Sewer") - world.StationDisplayCars;
+            int expected = city.objects.Count(o => o.kit != "Lot" && o.kit != "Sewer") - world.StationDisplayCars - world.TreesInRoad;
             if (world.Placed != expected) throw new InvalidOperationException($"Se colocaron {world.Placed} de {expected} objetos del plano.");
             if (world.Ground.Any(g => !g.GetComponentsInChildren<MeshCollider>(true).Any(c => c.sharedMesh != null))) throw new InvalidOperationException("Hay sectores de suelo sin colisión.");
             Physics.SyncTransforms();
@@ -47,7 +47,7 @@ namespace Alarma.City.Editor
             }
             var (stations, spaces) = ValidateFuelStations(scene, FuelNames(world));
             return JsonUtility.ToJson(new Evidence { objects = world.Placed, groundSectors = world.Ground.Count, places = world.Places.Count,
-                stationDisplayCarsRemoved = world.StationDisplayCars, staffedFuelStations = stations, fuelQueueSpaces = spaces,
+                stationDisplayCarsRemoved = world.StationDisplayCars, treesInRoadRemoved = world.TreesInRoad, staffedFuelStations = stations, fuelQueueSpaces = spaces,
                 spawnGroundHeight = hit.point.y, spawnPosition = grounded, spawnFree = free, play_tested = false }, true);
         }
 

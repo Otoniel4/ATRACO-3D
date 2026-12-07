@@ -8,13 +8,17 @@ namespace Alarma.AI.Reactions
     // En cada civil de la población (peatones, clientes y personal): oye los disparos y nota cuando le apuntan, le
     // disparan o le dan con el táser. Al primer motivo lo reemplaza en el mismo lugar, con la misma pose, por su doble
     // de reacción (NpcReactions) y le pasa el motivo. La población sigue con su lógica sin cambios: el civil original
-    // queda oculto hasta que ella lo recicle, y el doble no desaparece a mitad de la reacción.
-    public sealed class NpcReactionTrigger : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget
+    // queda oculto hasta que ella lo recicle, y el doble no desaparece a mitad de la reacción. Mientras el doble exista
+    // (huyendo o como cadáver) el original sigue reservado (IReplacedBody): después la población lo hace aparecer en
+    // otra acera, de pie y con su pose normal, porque el original nunca cayó; el que cayó fue el doble.
+    public sealed class NpcReactionTrigger : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IReplacedBody
     {
         [SerializeField] private NpcReactions doublePrefab;
         [SerializeField] private NoiseChannel noise;
         [SerializeField, Tooltip("Cuerpo animado del civil (de ahí se copia la pose).")] private Transform visual;
         private NpcReactions spawned;
+
+        public bool Replaced => spawned != null; // el doble destruido cuenta como null
 
         public void Configure(NpcReactions reactionDouble, NoiseChannel channel, Transform body)
         {
@@ -44,7 +48,7 @@ namespace Alarma.AI.Reactions
             reaction.name = doublePrefab.name + " (reacción)";
             if (visual != null) reaction.CopyPose(visual);
             // El personal está en su puesto: no corre, se agacha ahí mismo.
-            if (GetComponent<StaffWork>() != null || GetComponent<OfficeWork>() != null) reaction.MarkStaff();
+            if (GetComponent<IShopWorker>() != null) reaction.MarkStaff();
             gameObject.SetActive(false);
             spawned = reaction;
             return reaction;

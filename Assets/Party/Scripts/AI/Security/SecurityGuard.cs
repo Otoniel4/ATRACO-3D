@@ -25,6 +25,8 @@ namespace Alarma.AI.Security
         private GuardState state;
         private IDetectable detectable;
         private float nextLook;
+        private Renderer[] hiddenRenderers = System.Array.Empty<Renderer>();
+        private Collider[] hiddenColliders = System.Array.Empty<Collider>();
 
         public GuardSettings Settings => settings;
         public NpcFleeMotor Motor => motor;
@@ -36,6 +38,7 @@ namespace Alarma.AI.Security
         public GameObject Suspect { get; private set; }
         public IDamageable Victim { get; private set; }
         public IArrestable Arrestable { get; private set; }
+        public IKnockable Knockable { get; private set; }
 
         public void Configure(GuardSettings guardSettings, NpcFleeMotor movement, GuardBody visual, NpcRagdoll fall, SentryLook look,
             SuspectSet set, NoiseChannel noiseChannel, CrimeReportChannel crimeReports)
@@ -67,13 +70,36 @@ namespace Alarma.AI.Security
             state.Tick(this, Time.deltaTime);
         }
 
-        // Un disparo lo deja inconsciente; en el suelo no recibe más.
+        // Un disparo lo mata; muerto no recibe más.
+
+        // El cuerpo desaparece: se pone de pie en su puesto, oculto y sin chocar con nada, hasta Reappear.
+        public void Vanish()
+        {
+            ragdoll.Restore();
+            motor.Stop();
+            transform.SetPositionAndRotation(Post, PostFacing);
+            Suspect = null; detectable = null; Victim = null; Arrestable = null; Knockable = null;
+            hiddenRenderers = System.Array.FindAll(GetComponentsInChildren<Renderer>(), r => r.enabled);
+            hiddenColliders = System.Array.FindAll(GetComponentsInChildren<Collider>(), c => c.enabled);
+            foreach (var shown in hiddenRenderers) shown.enabled = false;
+            foreach (var solid in hiddenColliders) solid.enabled = false;
+        }
+
+        // Llega el guardia nuevo: vuelve a verse y a ocupar lugar tal como estaba antes de Vanish.
+        public void Reappear()
+        {
+            foreach (var shown in hiddenRenderers) if (shown != null) shown.enabled = true;
+            foreach (var solid in hiddenColliders) if (solid != null) solid.enabled = true;
+            hiddenRenderers = System.Array.Empty<Renderer>();
+            hiddenColliders = System.Array.Empty<Collider>();
+        }
+
         public void TakeDamage(float amount, GameObject instigator)
         {
-            if (state == null || state is GuardDownState) return;
+            if (state == null || state is GuardDeadState) return;
             if (instigator != null && instigator.GetComponent<IDetectable>() != null) Engage(instigator);
             if (reports != null) reports.Raise(transform.position, gameObject, CrimeReportSource.Guard); // el radio avisa: guardia caído
-            Change(new GuardDownState(instigator != null ? instigator.transform.position : transform.position - transform.forward));
+            Change(new GuardDeadState(instigator != null ? instigator.transform.position : transform.position - transform.forward));
         }
 
         // ---- Percepción ----
@@ -91,7 +117,7 @@ namespace Alarma.AI.Security
                 Vector3 eye = transform.position + Vector3.up * EyeHeight, point = seen.DetectionPoint.position;
                 if ((point - eye).sqrMagnitude > settings.SightRange * settings.SightRange || !Sightline.Clear(eye, point)) continue;
                 Engage(candidate);
-                Change(new GuardChaseState());
+                Change(new GuardDrawState());
                 return;
             }
         }
@@ -104,7 +130,7 @@ namespace Alarma.AI.Security
             var seen = sound.Source.GetComponent<IDetectable>();
             if (seen == null || !seen.IsDetectable) return; // un agente de policía disparando no es un sospechoso
             Engage(sound.Source);
-            Change(new GuardChaseState());
+            Change(new GuardDrawState());
         }
 
         private void Engage(GameObject suspect)
@@ -113,12 +139,22 @@ namespace Alarma.AI.Security
             detectable = suspect.GetComponent<IDetectable>();
             Victim = suspect.GetComponent<IDamageable>();
             Arrestable = suspect.GetComponent<IArrestable>();
+            Knockable = suspect.GetComponent<IKnockable>();
         }
 
         // Sigue habiendo a quién enfrentar: detectable, de pie y sin haberse ido demasiado lejos del local.
         public bool SuspectActive
             => Suspect != null && detectable != null && detectable.IsDetectable && !(Arrestable != null && Arrestable.CanBeArrested)
                && (Suspect.transform.position - Post).sqrMagnitude <= settings.LeashDistance * settings.LeashDistance;
+
+        internal bool CanStrike(float reach)
+        {
+            if (!SuspectActive || DistanceTo(Suspect.transform.position) > reach ||
+                Mathf.Abs(Suspect.transform.position.y - transform.position.y) > .5f) return false;
+            const int solids = ~((1 << 29) | (1 << 30) | (1 << 31));
+            return !Physics.Linecast(transform.position + Vector3.up * 1.3f, detectable.DetectionPoint.position,
+                solids, QueryTriggerInteraction.Ignore);
+        }
 
         // ---- Ayudas para los estados ----
 

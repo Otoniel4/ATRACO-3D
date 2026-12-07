@@ -504,14 +504,15 @@ namespace Alarma.AI.CityLife
                 chosen[i] = remaining[index];
                 remaining.RemoveAt(index);
             }
-            int preferredUpper = upperStations > 0 && random.Next(10) < (tasks.IsWithdrawal ? 5 : 4)
+            int preferredStation = upperStations > 0 && random.Next(10) < (tasks.IsWithdrawal ? 5 : 4)
                 ? browsePoints.Length - upperStations + random.Next(upperStations) : -1;
+            if (buys && tasks.VaryPurchaseStation) preferredStation = random.Next(browsePoints.Length);
             return new PedestrianPlan{Walk=walk,Entry=Points(entryRoute),BrowseStations=Points(browsePoints),Queues=QueuePoints(),Counters=CounterPoints(),Exit=exit,
                 BrowseSeconds=settings.BrowseSeconds * Mathf.Lerp(.68f, 1.28f, (float)random.NextDouble()),
                 TravelTimeout=settings.TravelTimeout,QueueTimeout=QueuePatience(settings, random, oneVisit),
                 Timing=tasks.Animation != null ? tasks.Animation.Timing : CounterTiming.Standard,
                 FirstUpperStation=upperStations > 0 ? browsePoints.Length - upperStations : -1,
-                FirstUpperCheckout=firstUpperCheckout,PreferredStation=preferredUpper,Looks=chosen,Buys=buys,
+                FirstUpperCheckout=firstUpperCheckout,PreferredStation=preferredStation,Looks=chosen,Buys=buys,
                 VisitsShop=visits,OneVisit=oneVisit,WalletCents=spendingMoney};
         }
 

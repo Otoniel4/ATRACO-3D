@@ -25,6 +25,7 @@ namespace Alarma.AI.Security
         [SerializeField] private Segment[] segments = Array.Empty<Segment>();
         [SerializeField] private Transform[] bones = Array.Empty<Transform>();
         [SerializeField] private Quaternion[] relaxed = Array.Empty<Quaternion>();
+        [SerializeField] private bool native;
         private Quaternion[] accepted;
         private readonly Collider[] nearby = new Collider[32];
         private Vector3[] previousStarts, previousEnds;
@@ -43,46 +44,74 @@ namespace Alarma.AI.Security
         }
 
         public Collider[] Configure(Animator rig, CapsuleCollider capsule)
+            => Configure(rig, capsule, null);
+
+        public Collider[] Configure(Animator rig, CapsuleCollider capsule, Transform vestFront)
         {
             animator = rig;
             standing = capsule;
+            native = rig.isHuman && vestFront != null;
             var hierarchy = rig.GetComponentsInChildren<Transform>(true);
             Transform Joint(string name) => hierarchy.FirstOrDefault(t => t.name == name)
                 ?? throw new InvalidOperationException($"Falta {name} en el guardia {rig.name}.");
-            torso = Joint("Torso");
-            torsoBase = torso.InverseTransformPoint(transform.TransformPoint(new Vector3(0f, 1.12f, .033f)));
-            torsoTop = torso.InverseTransformPoint(transform.TransformPoint(new Vector3(0f, 1.36f, .043f)));
+            // El guardia Humanoid no usa la cápsula de tronco: su choque brazo-cuerpo lo resuelve ArmBodyClearance con
+            // el volumen medido del chaleco. La cápsula queda para el modelo antiguo sin esqueleto Humanoid.
+            torso = native ? null : Joint("Torso");
+            if (!native)
+            {
+                torsoBase = torso.InverseTransformPoint(transform.TransformPoint(new Vector3(0f, 1.12f, .033f)));
+                torsoTop = torso.InverseTransformPoint(transform.TransformPoint(new Vector3(0f, 1.36f, .043f)));
+            }
 
             var volumes = new List<Segment>(10);
             foreach (string side in new[] { ".L", ".R" })
             {
-                Add("UpperArm", "LowerArm", .111f, 0f, 0f);
-                Add("LowerArm", "Wrist", .079f, 0f, .040f);
-                Add("Wrist", "Middle2", .071f, .024f, .027f);
-                Add("Index4", "Pinky4", .041f, 0f, .010f);
-                Add("Middle3", "Middle4", .026f, .025f, .010f);
-
-                void Add(string from, string to, float radius, float extension, float selfRadius)
+                if (native)
                 {
-                    var volume = new GameObject("Colisión " + from + side) { layer = gameObject.layer };
+                    bool left = side == ".L";
+                    Transform Bone(HumanBodyBones a, HumanBodyBones b) => rig.GetBoneTransform(left ? a : b);
+                    var upper = Bone(HumanBodyBones.LeftUpperArm, HumanBodyBones.RightUpperArm);
+                    var forearm = Bone(HumanBodyBones.LeftLowerArm, HumanBodyBones.RightLowerArm);
+                    var wrist = Bone(HumanBodyBones.LeftHand, HumanBodyBones.RightHand);
+                    var palm = Bone(HumanBodyBones.LeftMiddleProximal, HumanBodyBones.RightMiddleProximal);
+                    var distal = Bone(HumanBodyBones.LeftMiddleDistal, HumanBodyBones.RightMiddleDistal);
+                    Add(upper, forearm, .065f, 0f, 0f);
+                    Add(forearm, wrist, .046f, 0f, .026f);
+                    Add(wrist, palm, .035f, 0f, .019f);
+                    Add(palm, distal, .029f, .012f, .013f);
+                }
+                else
+                {
+                    Add(Joint("UpperArm" + side), Joint("LowerArm" + side), .111f, 0f, 0f);
+                    Add(Joint("LowerArm" + side), Joint("Wrist" + side), .079f, 0f, .040f);
+                    Add(Joint("Wrist" + side), Joint("Middle2" + side), .071f, .024f, .027f);
+                    Add(Joint("Index4" + side), Joint("Pinky4" + side), .041f, 0f, .010f);
+                    Add(Joint("Middle3" + side), Joint("Middle4" + side), .026f, .025f, .010f);
+                }
+
+                void Add(Transform from, Transform to, float radius, float extension, float selfRadius)
+                {
+                    if (!from || !to) throw new InvalidOperationException($"Faltan anclas de colisión de brazos en {rig.name}.");
+                    var volume = new GameObject("Colisión " + from.name) { layer = gameObject.layer };
                     volume.transform.SetParent(transform, false);
                     var shape = volume.AddComponent<CapsuleCollider>();
                     shape.radius = radius;
                     shape.height = 2f * radius;
                     shape.enabled = false;
-                    volumes.Add(new Segment { Start = Joint(from + side), End = Joint(to + side), Shape = shape,
+                    volumes.Add(new Segment { Start = from, End = to, Shape = shape,
                         Radius = radius, Extension = extension, SelfRadius = selfRadius });
                 }
             }
             segments = volumes.ToArray();
             string[] prefixes = { "Shoulder", "UpperArm", "LowerArm", "Wrist", "Thumb", "Index", "Middle", "Ring", "Pinky" };
-            bones = hierarchy.Where(t => (t.name.EndsWith(".L", StringComparison.Ordinal) || t.name.EndsWith(".R", StringComparison.Ordinal))
+            bones = native ? volumes.SelectMany(segment => new[] { segment.Start, segment.End }).Distinct().ToArray()
+              : hierarchy.Where(t => (t.name.EndsWith(".L", StringComparison.Ordinal) || t.name.EndsWith(".R", StringComparison.Ordinal))
                 && prefixes.Any(prefix => t.name.StartsWith(prefix, StringComparison.Ordinal))).ToArray();
             relaxed = bones.Select(t => t.localRotation).ToArray();
             return segments.Select(segment => (Collider)segment.Shape).ToArray();
         }
 
-        private bool Active => standing != null && standing.enabled && animator != null && animator.isActiveAndEnabled;
+        private bool Active => standing != null && standing.enabled && animator != null && (native || animator.isActiveAndEnabled);
 
         private void Awake()
         {
@@ -179,7 +208,7 @@ namespace Alarma.AI.Security
             return true;
         }
 
-        // Protege la pose de vigilancia y su entrada. El volumen interior sigue la columna del rig.
+        // Protege la pose de vigilancia del modelo antiguo. El volumen interior sigue la columna del rig.
         private bool TorsoClear()
         {
             if (torso == null || animator.GetInteger(GuardParameter) != (int)GuardPose.Quieto) return true;

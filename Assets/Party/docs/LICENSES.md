@@ -1,5 +1,31 @@
 # Origen de recursos de Alarma
 
+## Capturas de la reacción y el celular — 2026-12-04
+
+`Data/NPC/WitnessPhoneCapture.json` contiene trayectorias de mano, codo y orientación de palma recortadas de tres FBX de [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox/tree/0943055db6ec570bcef9f2c8b41c9e5467c808f9/Assets/Animations): `m_cell_phone_textmessage.max.fbx`, `m_cell_phone_talk_01.max.fbx` y `f_cell_phone_talk_01.max.fbx`. De las dos llamadas también se extraen los movimientos de cabeza y mano libre. Licencia [MIT](https://github.com/microsoft/Microsoft-Rocketbox/blob/0943055db6ec570bcef9f2c8b41c9e5467c808f9/LICENSE.md), copyright Microsoft. Se muestrearon con Three.js y se adaptaron a las proporciones de Renderpeople en Unity.
+
+`Data/NPC/WitnessFaceCapture.json` contiene coeficientes de expresión derivados de [CREMA-D](https://github.com/CheyneyComputerScience/CREMA-D/tree/1658cd342dff90010aa843eaeebd53610a08b1dc) de Cao et al. con [MediaPipe Face Landmarker](https://developers.google.com/edge/mediapipe/solutions/vision/face_landmarker). Los archivos especifican las tomas y su huella. La base usa [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) y su contenido usa [DbCL 1.0](https://opendatacommons.org/licenses/dbcl/1-0/). Se publica la tabla derivada con la atribución y ODbL 1.0. Los vídeos originales se usan localmente para extraer los movimientos y no forman parte del juego. Recetas reproducibles en `Assets/Party/Tools~/WitnessMocap`.
+
+La llamada usa dos fragmentos de actuación de CREMA-D, `1001_IEO_FEA_MD.flv` y `1001_IEO_NEU_XX.flv`, con una pausa de escucha. Las tablas incluyen apertura de la mandíbula, labios, cejas, mirada y parpadeo.
+
+## Protagonistas Microsoft Rocketbox — 2026-12-04
+
+El ladrón (`Male_Adult_04`), el hacker (`Male_Adult_12`), la distractora (`Female_Adult_09`) y el músculo (`Male_Adult_11`) usan mallas vestidas, esqueletos y mapas de color, normales y opacidad de [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox/tree/0943055db6ec570bcef9f2c8b41c9e5467c808f9). Autor Microsoft, 2020. Licencia [MIT](https://github.com/microsoft/Microsoft-Rocketbox/blob/0943055db6ec570bcef9f2c8b41c9e5467c808f9/LICENSE.md). La copia íntegra de la licencia acompaña los FBX en `Art/Characters/Rocketbox/LICENSE-Microsoft-Rocketbox.txt`. Para Alarma se ajustó la jerarquía y se horneó la pose T en Blender, se redujeron los mapas a 1.024 × 1.024 y se asignaron materiales URP. Los cuatro esqueletos sin mallas en `Art/Characters/PlayerAnimationDrivers` conservan los clips ya registrados de la base Quaternius. La locomoción visible comparte la marcha UAL y la carrera Mixamo local documentadas abajo.
+
+## Eric, Claudia y Carla, muestra Renderpeople — 2026-12-02
+
+`rp_eric_rigged_001`, `rp_claudia_rigged_002` y `rp_carla_rigged_001` son modelos escaneados de Renderpeople GmbH. Descargar la edición **Rigged People → Unity** desde la [página oficial](https://renderpeople.com/free-3d-people/). Se usan como civiles con sus FBX, avatares Humanoid, mapas de color y normales. Desde el 2026-12-06 policías y guardias de seguridad son solo hombres: todos usan el cuerpo de Eric (Alain). El uniforme y los accesorios 3D se generan en Unity para Alarma. Las variantes de color se generan con las máscaras del paquete y el script `Art/Characters/Wardrobe~/build_renderpeople_wardrobe.py`, con la opción `--uniforms` para los dos cuerpos de servicio. Los [términos de Renderpeople](https://renderpeople.com/general-terms-and-conditions/) permiten el uso en videojuegos y restringen la redistribución del material fuente. Los archivos originales y las texturas derivadas se guardan en `Assets/Party/Generated/RenderpeoplePilot`, excluido del repositorio público.
+
+La opción `--businesses` del mismo script genera los atlas de las ocho variantes civiles añadidas y los uniformes de los negocios a partir del catálogo `Art/Characters/Wardrobe~/wardrobe.json`. Las gorras, gorros, lentes, cofias y credenciales se ajustan al esqueleto en Unity. Los delantales reutilizan la malla original de Alarma de `Art/City/Shops/RestaurantInteriors/DelantalComida.fbx`.
+
+## Civil Bomber — 2026-11-26
+
+Malla base «Midnight Courier» generada con [Meshy 6 Lite](https://docs.meshy.ai/en/webapp/image-to-3d) a partir de la lámina propia de Alarma. Descarga `Meshy-AI-Midnight-Courier-20261126-generate.fbx`. Licencia [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) según las [condiciones del plan gratuito de Meshy](https://help.meshy.ai/en/articles/15696428-what-is-included-on-the-free-plan).
+
+Alarma adaptó la escala, las proporciones, las manos, la topología, los pesos y las UV en Blender. Los tres mapas PBR son propios. El esqueleto y los clips siguen siendo los del elenco documentado abajo. Crédito en el menú de pausa.
+
+La revisión artística previa al rig usa el mismo «Midnight Courier» con mapas PBR generados en Meshy a partir de la referencia de Alarma. Se conserva la forma del original. Alarma añadió tres capas de color en Mixos Paint para piel, ojos y chaqueta. El GLB de base y el proyecto editable de Mixos están en `Art/BlenderScripts/MeshyCivil~/RevisionPBR_SinRig/`.
+
 ## Personajes V2 — 2026-10-31
 
 Referencias: 14 láminas aportadas por Alain desde su carpeta `NPC_referencias`; el LEEME original indica que se generaron con la herramienta integrada de imágenes. Se conservan como referencias, no como texturas del juego.
@@ -106,3 +132,17 @@ El pack Universal Base Characters y los personajes construidos sobre él ya no s
 ## Poses de dedos para sujetar objetos — 2026-11-11
 
 `Art/Characters/Animations/hand_poses.json` (cinco poses: Cilindro, Caja, Pinza, Plano, Asa) es propio. Lo genera `Art/BlenderScripts/build_hand_poses.py` con bpy sobre la mano de los modelos del elenco, cerrando cada articulación contra un objeto de prueba; no usa clips, modelos ni bibliotecas externas. Capturas: `docs/Capturas/Manos/`.
+
+## Civil de evaluación en Character Creator 5.2 — 2026-11-27
+
+Prueba local con la base Outfits Caleb, los recursos Country Style y Punk Leather Jacket y la marcha Walk_M de Reallusion. El proyecto editable, FBX, mapas y capturas se guardan en `Assets/Party/Generated/CC5Review`, excluidos de Git. El ensayo usa los recursos de la versión de prueba para evaluación. [Character Creator 5 Trial](https://www.reallusion.com/character-creator/download.html).
+
+La prueba del CC5 en la ciudad usa un ciclo de la marcha Walk_M de Reallusion. `Art/BlenderScripts/build_cc5_player_locomotion.py` guarda las muestras de reposo y carrera propios del CC5 en `Civil_CC5_Poses.json`, dentro de la carpeta local de evaluación.
+
+`Art/BlenderScripts/fit_cc5_clothes.py` guarda en `Civil_CC5_Prendas.json` un ajuste de separación entre la chaqueta, la camiseta y la piel de la misma exportación local.
+
+El 30 de noviembre de 2026, Alain aportó `X Bot@Running.fbx` desde Adobe Mixamo. El clip Running se guarda localmente como `Assets/Party/Generated/CC5Review/Carrera_Mixamo.fbx` y se aplica al rig Humanoid del CC5. Adobe permite usar sus animaciones en videojuegos sin regalías. [Preguntas frecuentes de Mixamo](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html)
+
+El comprador de gorro de la prueba local deriva de la malla vestida de Caleb. Comparte los mapas PBR de F1, lleva un gorro propio y utiliza el esqueleto de NPC01 de Quaternius para los gestos de comercio y la carrera de Mixamo. La piel y la carrera se guardan en un FBX en la misma carpeta de evaluación excluida de Git.
+
+La compradora NPC02 usa la plantilla vestida CC4 Camila 1 instalada con Character Creator y sus propios mapas de piel, pelo, camiseta, shorts y zapatillas. La exportación de origen, la adaptación al esqueleto femenino de Quaternius y los mapas quedan en la carpeta local de evaluación CC5Review.

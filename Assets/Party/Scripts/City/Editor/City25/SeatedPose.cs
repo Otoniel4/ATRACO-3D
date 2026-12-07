@@ -17,14 +17,21 @@ namespace Alarma.City.Editor
         public static void Apply(Transform character, Transform car, Transform seat, bool driving, Bounds? floor = null)
         {
             var bones = character.GetComponentsInChildren<Transform>(true);
-            Transform Bone(string name) => bones.FirstOrDefault(t => t.name == name) ?? throw new InvalidOperationException($"{character.name}: falta el hueso {name}.");
+            var animator = character.GetComponentInChildren<Animator>(true);
+            bool humanoid = animator && animator.avatar && animator.avatar.isValid && animator.isHuman;
+            Transform Bone(string name, HumanBodyBones human) =>
+                (humanoid ? animator.GetBoneTransform(human) : bones.FirstOrDefault(t => t.name == name))
+                ?? throw new InvalidOperationException($"{character.name}: falta el hueso {name}.");
             float restFloor = floor.HasValue ? MeasureRestFloor(character) : 0f;
-            Aim(character, Bone("Abdomen"), Bone("Torso").position, Abdomen);
-            character.position += seat.position + car.up * .04f - car.forward * .08f - Bone("Hips").position;
+            Aim(character, Bone("Abdomen", HumanBodyBones.Spine), Bone("Torso", HumanBodyBones.Chest).position, Abdomen);
+            character.position += seat.position + car.up * .04f - car.forward * .08f - Bone("Hips", HumanBodyBones.Hips).position;
             foreach (var (side, mirror) in new[] { ("L", 1f), ("R", -1f) })
             {
+                bool left = side == "L";
                 Vector3 Side(Vector3 v) => new Vector3(v.x * mirror, v.y, v.z);
-                Transform upper = Bone("UpperLeg." + side), lower = Bone("LowerLeg." + side), foot = Bone("Foot." + side);
+                Transform upper = Bone("UpperLeg." + side, left ? HumanBodyBones.LeftUpperLeg : HumanBodyBones.RightUpperLeg);
+                Transform lower = Bone("LowerLeg." + side, left ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.RightLowerLeg);
+                Transform foot = Bone("Foot." + side, left ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot);
                 if (floor.HasValue) FitLeg(character, car, floor.Value, restFloor, upper, lower, foot);
                 else
                 {
@@ -33,9 +40,11 @@ namespace Alarma.City.Editor
                     Aim(character, lower, lower.TransformPoint(ankle), ChairShin);
                     foot.position = lower.TransformPoint(ankle);
                 }
-                Transform arm = Bone("UpperArm." + side), forearm = Bone("LowerArm." + side);
+                Transform arm = Bone("UpperArm." + side, left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm);
+                Transform forearm = Bone("LowerArm." + side, left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
                 Aim(character, arm, forearm.position, Side(driving ? DriveUpperArm : RideUpperArm));
-                Aim(character, forearm, Bone("Wrist." + side).position, Side(driving ? DriveLowerArm : RideLowerArm));
+                Aim(character, forearm, Bone("Wrist." + side, left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand).position,
+                    Side(driving ? DriveLowerArm : RideLowerArm));
             }
         }
 

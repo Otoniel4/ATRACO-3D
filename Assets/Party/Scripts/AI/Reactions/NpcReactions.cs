@@ -6,7 +6,7 @@ using Alarma.AI.CityLife;
 
 namespace Alarma.AI.Reactions
 {
-    public enum ReactionState { Cowering, Surrendered, OfferingWrists, Tied, Fleeing, Recording, Stunned, GettingUp, Leaving, Startled, SneakRecording }
+    public enum ReactionState { Cowering, Surrendered, OfferingWrists, Tied, Fleeing, Recording, Stunned, GettingUp, Leaving, Startled, SneakRecording, Dead }
 
     // Cerebro del doble de reacción de un civil (Task 13 y parte de Task 18), con una máquina de estados:
     // - Oye un disparo o el grito de alguien a quien le apuntan: pierde valentía; si queda con poca se agacha pidiendo
@@ -20,7 +20,9 @@ namespace Alarma.AI.Reactions
     //   apuntarle, a los pocos segundos se levanta y escapa; antes si quien le apuntaba guardó el arma.
     // - Arrodillado o agachado acepta las bridas: junta las muñecas en la espalda, quien lo amarra se pone detrás y
     //   queda amarrado.
-    // - Un disparo o el táser lo tumban con física (NpcRagdoll); aturdido un rato, se levanta y se va.
+    // - El táser lo tumba con física (NpcRagdoll); aturdido un rato, se levanta y se va.
+    // - Un disparo lo mata: cae con física, el cuerpo queda unos segundos y desaparece. El civil original ya estaba
+    //   oculto, así que la población lo recicla y aparece otro en su ruta, lejos de aquí.
     // - Huir: siempre por un camino que rodea muebles y paredes (NpcFleeMotor con GridPathfinder). Dentro de un local va
     //   primero a la acera frente a su puerta (ShopEscape da el lugar) y recién ahí se aleja. Si no hay camino, está al
     //   fondo o la amenaza le tapa la salida, no corre: se queda agachado hasta que la amenaza se vaya.
@@ -79,6 +81,7 @@ namespace Alarma.AI.Reactions
             foreach (var t in original.GetComponentsInChildren<Transform>(true)) source[t.name] = t;
             foreach (var t in body.Body.GetComponentsInChildren<Transform>(true))
                 if (t != body.Body.transform && source.TryGetValue(t.name, out var match)) t.SetPositionAndRotation(match.position, match.rotation);
+            original.GetComponentInParent<CommercialUniform>()?.CopyTo(body.Body);
         }
 
         // ---- Percepción ----
@@ -87,7 +90,8 @@ namespace Alarma.AI.Reactions
         {
             float distance = Vector3.Distance(sound.Position, transform.position);
             float radius = NoiseReach.RadiusAt(sound, transform.position); // con una pared en medio llega menos o nada
-            if (distance > radius || State == ReactionState.Tied || State == ReactionState.Stunned || State == ReactionState.GettingUp) return;
+            if (distance > radius || State == ReactionState.Dead || State == ReactionState.Tied || State == ReactionState.Stunned
+                || State == ReactionState.GettingUp) return;
             bravery.Frighten(NpcBravery.FearAt(distance, radius, sound.Kind == NoiseKind.Scream ? settings.AimFear : settings.GunshotFear));
             threatPoint = sound.Position;
             if (sound.Source != null) threat = sound.Source.transform;
@@ -113,7 +117,7 @@ namespace Alarma.AI.Reactions
 
         public void BeginIntimidation(GameObject instigator)
         {
-            if (instigator == null || !aimers.Add(instigator)) return;
+            if (instigator == null || State == ReactionState.Dead || !aimers.Add(instigator)) return;
             threat = instigator.transform;
             threatPoint = threat.position;
             armedThreat = instigator.GetComponentInParent<IArmed>();
@@ -140,10 +144,17 @@ namespace Alarma.AI.Reactions
             if (State == ReactionState.Surrendered) timer = settings.SurrenderSeconds;
         }
 
-        public void TakeDamage(float amount, GameObject instigator) => Stun(instigator, settings.HitImpulse, settings.StunSeconds);
+        public void TakeDamage(float amount, GameObject instigator)
+        {
+            if (State == ReactionState.Dead) return;
+            Knock(instigator, settings.HitImpulse);
+            State = ReactionState.Dead;
+            timer = Random.Range(settings.CorpseSeconds.x, settings.CorpseSeconds.y);
+        }
 
         public bool Accepts(string itemId)
-            => itemId == Taser ? State != ReactionState.Stunned
+            => State == ReactionState.Dead ? false
+             : itemId == Taser ? State != ReactionState.Stunned
              : itemId == ZipTies && (State == ReactionState.Surrendered || State == ReactionState.Cowering || State == ReactionState.OfferingWrists);
 
         public string UseItem(string itemId, GameObject user)
@@ -169,17 +180,23 @@ namespace Alarma.AI.Reactions
         private void Stun(GameObject instigator, float impulse, Vector2 seconds)
         {
             if (State != ReactionState.Stunned) tiedBeforeFall = State == ReactionState.Tied;
+            Knock(instigator, impulse);
+            State = ReactionState.Stunned;
+            timer = Random.Range(seconds.x, seconds.y);
+        }
+
+        // Lo tumba con física empujado desde quien lo golpeó; suelta el celular y olvida a quien le apuntaba.
+        private void Knock(GameObject instigator, float impulse)
+        {
             Vector3 from = instigator != null ? instigator.transform.position : transform.position - transform.forward;
             Vector3 push = transform.position - from;
             push.y = 0f;
             Vector3 hit = transform.position + Vector3.up * 1.2f;
             motor.Stop();
-            if (phone != null) phone.Hide();
+            if (phone != null) phone.Drop(transform.right * .42f + push.normalized * Mathf.Min(1f, impulse * .18f));
             ragdoll.Fall((push.sqrMagnitude > .001f ? push.normalized : -transform.forward) * impulse + Vector3.up * impulse * .15f, hit);
             if (instigator != null) threat = instigator.transform;
             aimers.Clear();
-            State = ReactionState.Stunned;
-            timer = Random.Range(seconds.x, seconds.y);
         }
 
         // Empieza a correr: dentro de un local, primero por un camino hasta la calle.
@@ -187,10 +204,13 @@ namespace Alarma.AI.Reactions
         {
             if (ShopEscape.TryFind(transform.position, ThreatPosition, out var route, out _))
             {
-                motor.MoveThrough(route, ThreatPosition, settings.RunSpeed, settings.MaxEscapePath, settings.ExitClearance);
+                motor.MoveThrough(route, ThreatPosition, FleeSpeed, settings.MaxEscapePath, settings.ExitClearance);
             }
-            else motor.MoveAwayFrom(ThreatPosition, settings.RunSpeed);
+            else motor.MoveAwayFrom(ThreatPosition, FleeSpeed);
         }
+
+        private float FleeSpeed => phone != null && !Near(settings.WitnessMinDistance * .5f)
+            ? Mathf.Lerp(settings.WalkSpeed, settings.RunSpeed, phone.RunBlend) : settings.RunSpeed;
 
         private void Face(Vector3 point, float dt)
         {
@@ -199,10 +219,10 @@ namespace Alarma.AI.Reactions
             if (to.sqrMagnitude > .01f) transform.rotation = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(to), 240f * dt);
         }
 
-        private void Enter(ReactionState next)
+        private void Enter(ReactionState next, bool completedCall = false)
         {
             bool filming = State == ReactionState.Recording || State == ReactionState.SneakRecording;
-            if (filming && next != State && phone != null) phone.Hide();
+            if (filming && next != State && phone != null) phone.Stow(completedCall);
             State = next;
             switch (next)
             {
@@ -268,17 +288,24 @@ namespace Alarma.AI.Reactions
                     Enter(ReactionState.Cowering);
                     break;
                 case ReactionState.Surrendered:
-                    if (aimers.Count > 0) break;
+                    if (aimers.Count > 0)
+                    {
+                        aimers.RemoveWhere(aimer => !aimer || !aimer.activeInHierarchy);
+                        if (aimers.Count > 0) break;
+                        timer = settings.SurrenderSeconds;
+                    }
                     bravery.Recover(settings.BraveryRecovery * dt);
                     // Ya no le apuntan: espera y escapa. Si el arma ya no está a la vista, le basta con menos espera.
                     bool armed = armedThreat != null && armedThreat.WeaponDrawn;
-                    if (timer <= (armed ? 0f : settings.SurrenderSeconds - settings.SurrenderSecondsUnarmed)) Enter(ReactionState.Fleeing);
+                    // El personal no huye: vuelve a agacharse en su puesto.
+                    if (timer <= (armed ? 0f : settings.SurrenderSeconds - settings.SurrenderSecondsUnarmed))
+                        Enter(staff ? ReactionState.Cowering : ReactionState.Fleeing);
                     break;
                 case ReactionState.OfferingWrists:
                     if (timer <= 0f) Enter(ReactionState.Surrendered); // nadie lo amarró
                     break;
                 case ReactionState.Fleeing:
-                    motor.MoveAwayFrom(ThreatPosition, settings.RunSpeed);
+                    motor.MoveAwayFrom(ThreatPosition, FleeSpeed);
                     // Sin salida (encerrado, al fondo o con la amenaza en la puerta): no corre contra los muebles, se agacha.
                     if (motor.Blocked) { trapped = true; Enter(ReactionState.Cowering); break; }
                     // Salió del local y ya está lejos, con la amenaza a la vista: se detiene a grabar y llamar.
@@ -298,10 +325,10 @@ namespace Alarma.AI.Reactions
                     if (phone != null) phone.Show(call, call >= settings.FilmShare);
                     // Primero graba con el celular en alto; después se lo lleva a la oreja y habla con la policía.
                     body.Show(call < settings.FilmShare ? ReactionPose.Grabar : ReactionPose.Llamar);
-                    if (call < 1f) break;
+                    if (call < 1f) break; // la denuncia sale solo con la barra llena: si lo matan antes, no llama
                     reported = true;
                     if (reports != null) reports.Raise(ThreatPosition, gameObject);
-                    Enter(ReactionState.Fleeing);
+                    Enter(staff ? ReactionState.Cowering : ReactionState.Fleeing, completedCall: true);
                     break;
                 case ReactionState.Stunned:
                     if (timer > 0f) break;
@@ -315,6 +342,9 @@ namespace Alarma.AI.Reactions
                 case ReactionState.Leaving:
                     if (motor.Blocked) { trapped = true; Enter(ReactionState.Cowering); break; }
                     if (timer <= 0f || !Near(settings.DespawnDistance)) Destroy(gameObject);
+                    break;
+                case ReactionState.Dead:
+                    if (timer <= 0f) Destroy(gameObject);
                     break;
                 case ReactionState.Tied:
                     if (!Near(settings.DespawnDistance * 1.5f)) Destroy(gameObject);

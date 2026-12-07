@@ -34,7 +34,7 @@ namespace Alarma.City.Editor
         };
 
         public static ShopActivity[] Build(string folder, City25World.Result world, IReadOnlyDictionary<string, GameObject> prefabs,
-            PedestrianActor[] civilians)
+            PedestrianActor[] civilians, CityBusinessUniforms wardrobe)
         {
             var result = new List<ShopActivity>();
             foreach (var (data, instance) in world.Places)
@@ -48,7 +48,7 @@ namespace Alarma.City.Editor
                     hall.localPosition = profile.Offset;
                 }
                 var door = hall.GetComponent<ShopDoor>() ?? throw new InvalidOperationException(site.name + ": falta la puerta de atención.");
-                var activity = BuildActivity(folder, data.place.name, site, hall, door, profile, civilians, result.Count);
+                var activity = BuildActivity(folder, data.place.name, site, hall, door, profile, civilians, result.Count, data.place.kind, wardrobe);
                 result.Add(activity);
             }
             Debug.Log($"Servicios de ciudad: {result.Count} locales con {Employees} empleados y {Visitors} puestos de cliente por local.");
@@ -56,7 +56,7 @@ namespace Alarma.City.Editor
         }
 
         private static ShopActivity BuildActivity(string folder, string id, Transform site, Transform hall, ShopDoor door,
-            Profile profile, PedestrianActor[] civilians, int index)
+            Profile profile, PedestrianActor[] civilians, int index, string business, CityBusinessUniforms wardrobe)
         {
             var root = new GameObject("Rutina de servicio").transform;
             root.SetParent(site, false);
@@ -97,7 +97,7 @@ namespace Alarma.City.Editor
             activity.ConfigureTraffic(traffic);
             var employees = new StaffWork[Employees];
             for (int i = 0; i < Employees; i++)
-                employees[i] = PlaceEmployee(root, hall, civilians[(index * 3 + i * 5) % civilians.Length], i);
+                employees[i] = PlaceEmployee(root, hall, civilians[City25Staff.CastIndex(civilians.Length, index, i)], i, business, wardrobe);
             activity.ConfigureService(walk, new[] { outsideDoor, inside }, new[] { outsideDoor }, stands, contacts, displays, employees, door, settings);
             if (profile.Barter) activity.ConfigureBarter(BuildBarter(root, graph, employees));
             LightHall(root, hall);
@@ -226,7 +226,8 @@ namespace Alarma.City.Editor
             return walk;
         }
 
-        private static StaffWork PlaceEmployee(Transform root, Transform hall, PedestrianActor prefab, int index)
+        private static StaffWork PlaceEmployee(Transform root, Transform hall, PedestrianActor prefab, int index,
+            string business, CityBusinessUniforms wardrobe)
         {
             Transform stand = Part(hall, $"ServiceStaff_{index:00}");
             Transform look = Part(hall, $"StaffLook_{index:00}");
@@ -237,6 +238,7 @@ namespace Alarma.City.Editor
             var facing = Quaternion.LookRotation(look.position - stand.position);
             person.transform.SetPositionAndRotation(stand.position, facing);
             person.GetComponent<PedestrianPresentation>().WalkOnly(0f);
+            wardrobe.Dress(person.gameObject, business, "atención");
             person.ConfigureReach();
             return City25Staff.AddWork(person, root.GetComponent<ShopActivity>(), look);
         }

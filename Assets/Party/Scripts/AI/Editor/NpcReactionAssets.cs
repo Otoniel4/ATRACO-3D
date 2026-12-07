@@ -2,67 +2,245 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using UnityEditor;
-using UnityEngine;
+using Alarma.AI.CityLife;
 using Alarma.AI.Reactions;
 using Alarma.Core.Editor;
+using Alarma.Core.Events;
+using UnityEditor;
+using UnityEngine;
 
 namespace Alarma.AI.Editor
 {
-    // Prepara las reacciones de los civiles (Task 13): para cada personaje arma su doble de reacción (Prefabs/Reaccion_<id>)
-    // con Animator propio (reposo, caminar y correr del personaje más los clips de build_npc_reaction_clips.py), cuerpo
-    // con física para caer (NpcRagdoll, armado sobre la pose de reposo) y cerebro (NpcReactions); y agrega a cada
-    // prefab de civil el disparador que lo reemplaza por su doble (NpcReactionTrigger). Los peatones son variantes de esos
-    // prefabs y lo heredan. No modifica el código de la población.
     public static class NpcReactionAssets
     {
-        private const string Folder = "Assets/Party/Art/Characters/Animations";
-        private const string ManifestPath = Folder + "/npc_reaction_clips.json";
         private const string SettingsPath = "Assets/Party/Data/NPC/ReaccionesCiviles.asset";
-        private const int NpcLayer = 29;
-        private const string PhoneFolder = "Assets/Party/Art/Props";
-        // Agarres del celular (mismos valores que GRIPS en build_npc_reaction_clips.py): centro desde la muñeca hacia los
-        // dedos, fuera de la palma y hacia el índice. Al grabar va de pie entre los dedos y el pulgar; al hablar, a lo
-        // largo de la palma. Las manos del elenco son grandes: se agranda un poco.
-        private static readonly Vector3 FilmGrip = new Vector3(.128f, .055f, .045f), CallGrip = new Vector3(.13f, .028f, .03f);
-        private const float PhoneScale = 1.15f;
+        private const string PhonePath = "Assets/Party/Art/Props/Prop_NpcPhone";
 
-        public static void Prepare(string output, IEnumerable<GameObject> civilianPrefabs)
+        [Serializable] private sealed class PhoneManifest { public PhoneMaterial[] materials; }
+        [Serializable] private sealed class PhoneMaterial { public string name, color; public bool unlit; }
+
+        private readonly struct PhoneArt
         {
-            if (!File.Exists(ManifestPath))
+            internal readonly GameObject Model;
+            internal readonly Material Back, Fill;
+            internal readonly Dictionary<string, Material> Materials;
+            internal readonly HandPose Grip, RunningFist;
+            internal readonly TextAsset Capture;
+            internal readonly TextAsset Expressions;
+
+            internal PhoneArt(string output)
             {
-                Debug.LogWarning("Faltan los clips de reacción de los civiles (build_npc_reaction_clips.py): los civiles no reaccionarán.");
-                return;
+                Model = AssetDatabase.LoadAssetAtPath<GameObject>(PhonePath + ".fbx")
+                    ?? throw new FileNotFoundException("Falta el celular de los testigos.");
+                Capture = AssetDatabase.LoadAssetAtPath<TextAsset>(PhoneCapture.Path)
+                    ?? throw new FileNotFoundException("Falta la captura de celular de Rocketbox.", PhoneCapture.Path);
+                Expressions = AssetDatabase.LoadAssetAtPath<TextAsset>(FaceCapture.Path)
+                    ?? throw new FileNotFoundException("Falta la captura facial de CREMA-D.", FaceCapture.Path);
+                var manifest = JsonUtility.FromJson<PhoneManifest>(File.ReadAllText(PhonePath + ".json"));
+                Materials = new Dictionary<string, Material>();
+                foreach (var entry in manifest.materials)
+                {
+                    if (!ColorUtility.TryParseHtmlString("#" + entry.color, out var color))
+                        throw new InvalidDataException("Color inválido del celular: " + entry.name);
+                    Materials.Add(entry.name, SolidMaterial(output, entry.name, color, entry.unlit));
+                }
+                Back = SolidMaterial(output, "AvisoFondo", new Color(.10f, .12f, .15f), true);
+                Fill = SolidMaterial(output, "AvisoProgreso", new Color(.44f, .82f, .87f), true);
+                Grip = ScriptableObject.CreateInstance<HandPose>();
+                Grip.Id = "Celular";
+                Grip.Thumb = new Vector3(3f, 9f, 8f);
+                Grip.Index = new Vector3(5f, 10f, 7f);
+                Grip.Middle = new Vector3(5f, 12f, 8f);
+                Grip.Ring = new Vector3(7f, 14f, 9f);
+                Grip.Pinky = new Vector3(10f, 16f, 12f);
+                AssetDatabase.CreateAsset(Grip, $"{output}/Controllers/AgarreCelular.asset");
+                RunningFist = ScriptableObject.CreateInstance<HandPose>();
+                RunningFist.Id = "PunoCarrera";
+                RunningFist.Thumb = new Vector3(14f, 22f, 15f);
+                RunningFist.ThumbLift = 20f;
+                RunningFist.Index = new Vector3(64f, 78f, 34f);
+                RunningFist.Middle = new Vector3(69f, 82f, 35f);
+                RunningFist.Ring = new Vector3(73f, 86f, 37f);
+                RunningFist.Pinky = new Vector3(75f, 88f, 39f);
+                AssetDatabase.CreateAsset(RunningFist, $"{output}/Controllers/PunoCarrera.asset");
             }
-            var manifest = JsonUtility.FromJson<ClipManifest>(File.ReadAllText(ManifestPath));
-            foreach (var file in manifest.files) ClipRemapper.ConfigureImport(Folder + "/" + file.file, name => manifest.clips.Any(c => c.id == name && c.loop));
+        }
+
+        public static void PrepareNative(string output, IEnumerable<(GameObject prefab, GameObject model)> civilians)
+        {
             var settings = LoadOrCreateSettings();
             var noise = EventAssets.Noise();
             var reports = EventAssets.CrimeReports();
-            var doubles = new Dictionary<string, NpcReactions>();
-            foreach (var prefab in civilianPrefabs)
+            var phone = new PhoneArt(output);
+            var libraries = new Dictionary<Avatar, NativeReactionLibrary>();
+            var doubles = new Dictionary<GameObject, NpcReactions>();
+            foreach (var (prefab, model) in civilians)
             {
                 string path = AssetDatabase.GetAssetPath(prefab);
                 var contents = PrefabUtility.LoadPrefabContents(path);
                 try
                 {
-                    var animator = contents.GetComponentInChildren<Animator>(true) ?? throw new InvalidOperationException(path + " no tiene Animator.");
-                    string id = CharacterId(animator);
-                    if (!doubles.TryGetValue(id, out var reaction)) doubles[id] = reaction = MakeDouble(output, id, manifest, settings, noise, reports);
-                    var trigger = contents.GetComponent<NpcReactionTrigger>() ?? contents.AddComponent<NpcReactionTrigger>();
-                    trigger.Configure(reaction, noise, animator.transform);
-                    PrefabUtility.SaveAsPrefabAsset(contents, path);
+                    var avatar = contents.GetComponentsInChildren<Animator>(true).Single();
+                    if (!doubles.TryGetValue(model, out var reaction))
+                    {
+                        reaction = MakeDouble(output, model, settings, noise, reports, libraries, phone);
+                        doubles.Add(model, reaction);
+                    }
+                    contents.AddComponent<NpcReactionTrigger>().Configure(reaction, noise, avatar.transform);
+                    if (!PrefabUtility.SaveAsPrefabAsset(contents, path))
+                        throw new IOException("No se guardó la reacción en " + path);
                 }
                 finally { PrefabUtility.UnloadPrefabContents(contents); }
             }
-            AssetDatabase.SaveAssets();
         }
 
-        private static string CharacterId(Animator animator)
+        private static NpcReactions MakeDouble(string output, GameObject model, NpcReactionSettings settings,
+            NoiseChannel noise, CrimeReportChannel reports, Dictionary<Avatar, NativeReactionLibrary> libraries,
+            PhoneArt phone)
         {
-            var root = ClipRemapper.RootBone(animator.transform) ?? throw new InvalidOperationException(animator.name + " no tiene el esqueleto del pack.");
-            string rig = root.parent != null ? root.parent.name : animator.name;
-            return rig.EndsWith("_Rig", StringComparison.Ordinal) ? rig.Substring(0, rig.Length - 4) : rig;
+            var root = new GameObject("Reaccion_" + model.name) { layer = 29 };
+            try
+            {
+                var visual = (GameObject)PrefabUtility.InstantiatePrefab(model, root.transform);
+                foreach (var part in visual.GetComponentsInChildren<Transform>(true))
+                {
+                    part.gameObject.layer = root.layer;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(part.gameObject);
+                }
+                var avatar = visual.GetComponentsInChildren<Animator>(true).Single();
+                var face = visual.GetComponent<HumanoidFace>();
+                if (!face) throw new InvalidOperationException($"{model.name}: falta el rig de expresión facial.");
+                face.UseCapture(phone.Expressions);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(face);
+                var motion = visual.GetComponent<CivilianLocomotion>()
+                    ?? throw new InvalidOperationException($"{model.name}: falta la carrera del Avatar importado.");
+                if (!libraries.TryGetValue(avatar.avatar, out var gestures))
+                {
+                    string path = $"{output}/Controllers/Reacciones_{model.name}.asset";
+                    gestures = NativeNpcGestures.Create(avatar, motion, path);
+                    libraries.Add(avatar.avatar, gestures);
+                }
+                var capsule = root.AddComponent<CapsuleCollider>();
+                capsule.height = 1.7f;
+                capsule.radius = .23f;
+                capsule.center = new Vector3(0f, .85f, 0f);
+
+                var ragdoll = root.AddComponent<NpcRagdoll>();
+                ragdoll.BuildNative(avatar, capsule);
+                var poses = root.AddComponent<NpcReactionAnimator>();
+                poses.ConfigureNative(avatar, motion, gestures, ragdoll, settings.GetUpSeconds, phone.RunningFist);
+                var motor = root.AddComponent<NpcFleeMotor>();
+                var witnessPhone = MakePhone(root, avatar, phone);
+                root.AddComponent<NpcReactions>().Configure(settings, noise, poses, motor, ragdoll, reports, witnessPhone);
+                var prefab = PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/" + root.name + ".prefab")
+                    ?? throw new IOException("No se guardó el prefab " + root.name);
+                return prefab.GetComponent<NpcReactions>();
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        private static WitnessPhone MakePhone(GameObject root, Animator avatar, PhoneArt art)
+        {
+            var wrist = avatar.GetBoneTransform(HumanBodyBones.RightHand);
+            bool claudia = root.name.IndexOf("claudia", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool carla = root.name.IndexOf("carla", StringComparison.OrdinalIgnoreCase) >= 0;
+            bool lowElbow = claudia || root.name.IndexOf("eric", StringComparison.OrdinalIgnoreCase) >= 0;
+            // La misma palma sostiene el celular desde que lo saca hasta que lo guarda.
+            var grip = HandsetGripCalibration.Fit(avatar, wrist, art.Grip, lowElbow ? .071f : 0f, claudia ? -18f : 0f);
+            var phone = new GameObject("Celular") { layer = root.layer };
+            phone.transform.SetParent(wrist, true);
+            var prop = (GameObject)PrefabUtility.InstantiatePrefab(art.Model, phone.transform);
+            foreach (var part in prop.GetComponentsInChildren<Transform>(true)) part.gameObject.layer = root.layer;
+            foreach (var surface in prop.GetComponentsInChildren<Renderer>(true))
+            {
+                surface.sharedMaterials = surface.sharedMaterials.Select(source => source &&
+                    art.Materials.TryGetValue(source.name.Split('.')[0], out var material) ? material : source).ToArray();
+                PrefabUtility.RecordPrefabInstancePropertyModifications(surface);
+            }
+            phone.transform.SetLocalPositionAndRotation(grip.position, grip.rotation);
+            phone.AddComponent<BoxCollider>().size = new Vector3(.0774f, .152f, .014f);
+            var handset = phone.AddComponent<Rigidbody>();
+            handset.mass = .185f;
+            handset.isKinematic = true;
+            handset.detectCollisions = false;
+            var bar = new GameObject("Progreso del aviso") { layer = root.layer };
+            bar.transform.SetParent(root.transform, false);
+            bar.transform.position = avatar.GetBoneTransform(HumanBodyBones.Head).position + root.transform.up * .35f;
+            const float width = .38f;
+            Quad("Fondo", art.Back, new Vector3(width + .025f, .065f, 1f));
+            var progress = Quad("Avance", art.Fill, new Vector3(width, .04f, 1f));
+            phone.SetActive(false);
+            bar.SetActive(false);
+            var witness = root.AddComponent<WitnessPhone>();
+            witness.Configure(phone, bar.transform, progress, width, grip, grip);
+            var (ear, profile) = HeadContact(avatar);
+            witness.ConfigureContact(avatar, ear, profile, handset, art.Grip);
+            witness.ConfigureCapture(art.Capture, claudia || carla, lowElbow);
+            return witness;
+
+            Transform Quad(string name, Material material, Vector3 scale)
+            {
+                var panel = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                panel.name = name;
+                panel.layer = root.layer;
+                UnityEngine.Object.DestroyImmediate(panel.GetComponent<Collider>());
+                panel.GetComponent<Renderer>().sharedMaterial = material;
+                panel.transform.SetParent(bar.transform, false);
+                panel.transform.localScale = scale;
+                return panel.transform;
+            }
+        }
+
+        private static (Vector3 ear, Vector3[] profile) HeadContact(Animator avatar)
+        {
+            // Mide la oreja y el lado derecho de la cara sobre la malla escaneada.
+            var frame = avatar.transform;
+            var head = avatar.GetBoneTransform(HumanBodyBones.Head);
+            var eye = avatar.GetBoneTransform(HumanBodyBones.RightEye)
+                ?? head.GetComponentsInChildren<Transform>(true).FirstOrDefault(bone => bone.name == "eye_r");
+            float height = eye != null ? Vector3.Dot(eye.position - head.position, frame.up) - .016f : .08f;
+            var ear = head.position + frame.right * .077f + frame.up * height + frame.forward * .011f;
+            var skin = avatar.GetComponentsInChildren<SkinnedMeshRenderer>(true).Single();
+            var mesh = new Mesh();
+            try
+            {
+                skin.BakeMesh(mesh);
+                var profile = new Dictionary<Vector2Int, (float side, Vector3 point)>();
+                float best = float.NegativeInfinity;
+                foreach (Vector3 vertex in mesh.vertices)
+                {
+                    Vector3 point = skin.transform.TransformPoint(vertex);
+                    Vector3 direction = point - head.position;
+                    float side = Vector3.Dot(direction, frame.right);
+                    float y = Vector3.Dot(direction, frame.up);
+                    float z = Vector3.Dot(direction, frame.forward);
+                    if (side >= .015f && y >= -.062f && y <= .21f && Mathf.Abs(z) <= .15f)
+                    {
+                        var cell = new Vector2Int(Mathf.RoundToInt(y / .006f), Mathf.RoundToInt(z / .006f));
+                        if (!profile.TryGetValue(cell, out var old) || side > old.side)
+                            profile[cell] = (side, head.InverseTransformPoint(point));
+                    }
+                    float above = Mathf.Abs(y - height);
+                    float depth = Mathf.Abs(z - .011f);
+                    if (side < .048f || side > .12f || above > .014f || depth > .038f) continue;
+                    float score = side - .75f * above - .38f * depth;
+                    if (score <= best) continue;
+                    best = score;
+                    ear = point;
+                }
+                return (ear, profile.Values.Select(sample => sample.point).ToArray());
+            }
+            finally { UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
+        private static Material SolidMaterial(string output, string id, Color color, bool unlit)
+        {
+            var shader = Shader.Find(unlit ? "Universal Render Pipeline/Unlit" : "Universal Render Pipeline/Lit")
+                ?? throw new InvalidOperationException("Falta el shader del celular.");
+            var material = new Material(shader);
+            material.SetColor("_BaseColor", color);
+            AssetDatabase.CreateAsset(material, $"{output}/Materials/{id}.mat");
+            return material;
         }
 
         private static NpcReactionSettings LoadOrCreateSettings()
@@ -74,156 +252,5 @@ namespace Alarma.AI.Editor
             AssetDatabase.CreateAsset(settings, SettingsPath);
             return settings;
         }
-
-        private static NpcReactions MakeDouble(string output, string id, ClipManifest manifest, NpcReactionSettings settings, Alarma.Core.Events.NoiseChannel noise,
-            Alarma.Core.Events.CrimeReportChannel reports)
-        {
-            string modelPath = output + "/Art/Characters/" + id + ".fbx";
-            var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath) ?? throw new FileNotFoundException("Falta el modelo del civil", modelPath);
-            var root = new GameObject("Reaccion_" + id) { layer = NpcLayer };
-            try
-            {
-                var capsule = root.AddComponent<CapsuleCollider>();
-                capsule.height = 1.7f; capsule.radius = .23f; capsule.center = new Vector3(0f, .85f, 0f);
-                var visual = (GameObject)PrefabUtility.InstantiatePrefab(model);
-                visual.transform.SetParent(root.transform, false);
-                foreach (var t in visual.GetComponentsInChildren<Transform>(true))
-                {
-                    t.gameObject.layer = NpcLayer;
-                    if (t.name.StartsWith("ShoppingBag_", StringComparison.Ordinal)) t.gameObject.SetActive(false);
-                }
-                var animator = visual.GetComponentInChildren<Animator>() ?? visual.AddComponent<Animator>();
-                animator.applyRootMotion = false; animator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
-                var own = AssetDatabase.LoadAllAssetsAtPath(modelPath).OfType<AnimationClip>().ToDictionary(c => c.name, c => c);
-                AnimationClip Own(string name) => own.TryGetValue(name, out var clip) ? clip : throw new InvalidOperationException("Falta el clip " + name + " en " + modelPath);
-                string folder = output + "/Controllers/Reacciones/" + id;
-                Directory.CreateDirectory(folder);
-                var rootBone = ClipRemapper.RootBone(animator.transform);
-                string pack = manifest.roles.FirstOrDefault(r => r.id == id)?.pack ?? "Men";
-                string source = Folder + "/" + manifest.files.First(f => f.pack == pack).file;
-                var packClips = AssetDatabase.LoadAllAssetsAtPath(source).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal)).ToDictionary(c => c.name);
-                // Reposo, caminar y correr: los de la Universal Animation Library si están; si no, los del modelo.
-                var better = LocomotionClips.For(animator, folder + "/Locomocion");
-                Motion Move(string mode, string own) => better?.Invoke(mode) ?? Own(own);
-                var motions = new Dictionary<ReactionPose, Motion> { [ReactionPose.Quieto] = Move("Idle", "Idle"), [ReactionPose.Caminar] = Move("Walk", "Walk"), [ReactionPose.Correr] = Move("Sprint", "Run") };
-                foreach (var entry in manifest.clips)
-                {
-                    if (!Enum.TryParse(entry.id, out ReactionPose pose)) continue;
-                    var clip = packClips.TryGetValue(entry.id, out var found) ? found : throw new InvalidOperationException("Falta el clip " + entry.id + " en " + source);
-                    motions[pose] = ClipRemapper.Remap(clip, animator.transform, rootBone, folder + "/" + entry.id + ".anim", entry.loop);
-                }
-                // Levantarse entra sin transición: la mezcla desde la caída la hace NpcRagdoll.
-                animator.runtimeAnimatorController = PoseController.Create(folder + "/Reaccion_" + id + ".controller", NpcReactionAnimator.Parameter, motions,
-                    ReactionPose.Quieto, pose => pose == ReactionPose.LevantarseEspalda || pose == ReactionPose.LevantarseBoca);
-                // Cuerpo con física armado sobre el reposo: las articulaciones nacen con el cuerpo de pie y los brazos abajo.
-                Own("Idle").SampleAnimation(animator.gameObject, 0f);
-                var ragdoll = root.AddComponent<NpcRagdoll>();
-                ragdoll.Build(animator, capsule);
-                var poses = root.AddComponent<NpcReactionAnimator>();
-                poses.Configure(animator);
-                var motor = root.AddComponent<NpcFleeMotor>();
-                var reactions = root.AddComponent<NpcReactions>();
-                reactions.Configure(settings, noise, poses, motor, ragdoll, reports, MakePhone(root, animator, rootBone, id));
-                return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/Reaccion_" + id + ".prefab").GetComponent<NpcReactions>();
-            }
-            finally { UnityEngine.Object.DestroyImmediate(root); }
-        }
-
-        // Celular en la mano derecha (modelo de build_npc_phone.py, con la funda de un color por personaje) y barra de la
-        // llamada sobre la cabeza del testigo, apagados hasta que grabe (WitnessPhone). Sus dos agarres siguen la misma
-        // regla que los clips Grabar y Llamar (build_npc_reaction_clips.py): los ejes de la mano salen de la muñeca y los
-        // nudillos, y los dedos de los clips cierran alrededor de ese lugar.
-        private static WitnessPhone MakePhone(GameObject root, Animator animator, Transform rootBone, string id)
-        {
-            Transform Bone(string name) => rootBone.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name)
-                                           ?? throw new InvalidOperationException("Falta el hueso " + name + " en " + animator.name);
-            Transform wrist = Bone("Wrist.R");
-            // Los huesos «2» de cada dedo nacen en los nudillos.
-            Vector3 along = (Bone("Middle2.R").position - wrist.position).normalized;
-            Vector3 across = (Bone("Index2.R").position - Bone("Pinky2.R").position).normalized;
-            Vector3 palm = Vector3.Cross(along, across).normalized;
-            if (Vector3.Dot(palm, -animator.transform.right) < 0f) palm = -palm; // en reposo la palma derecha mira al cuerpo
-            var manifest = JsonUtility.FromJson<PhoneManifest>(File.ReadAllText(PhoneFolder + "/Prop_NpcPhone.json"));
-            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(PhoneFolder + "/" + manifest.model) ?? throw new FileNotFoundException("Falta el celular (build_npc_phone.py)", manifest.model);
-            var phone = new GameObject("Celular") { layer = NpcLayer };
-            phone.transform.SetParent(wrist, true);
-            // Lugar del celular respecto de la muñeca: pantalla (+Z del modelo) hacia «screen» y borde de arriba (+Y) hacia «up».
-            Pose Grip(Vector3 offset, Vector3 screen, Vector3 up)
-            {
-                phone.transform.SetPositionAndRotation(wrist.position + along * offset.x + palm * offset.y + across * offset.z, Quaternion.LookRotation(screen, up));
-                return new Pose(phone.transform.localPosition, phone.transform.localRotation);
-            }
-            Pose call = Grip(CallGrip, palm, along);    // hablar: sobre la palma, a lo largo de la mano
-            Pose film = Grip(FilmGrip, -along, across); // grabar: de pie, pantalla hacia la muñeca, arriba hacia el índice
-            Vector3 scale = wrist.lossyScale;
-            phone.transform.localScale = new Vector3(PhoneScale / scale.x, PhoneScale / scale.y, PhoneScale / scale.z);
-            var model = (GameObject)PrefabUtility.InstantiatePrefab(asset);
-            model.transform.SetParent(phone.transform, false);
-            int tint = (id.Aggregate(17, (hash, letter) => unchecked(hash * 31 + letter)) & int.MaxValue) % Math.Max(1, manifest.cases.Length);
-            foreach (var renderer in model.GetComponentsInChildren<MeshRenderer>(true))
-            {
-                renderer.gameObject.layer = NpcLayer;
-                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                renderer.sharedMaterials = renderer.sharedMaterials.Select(source =>
-                {
-                    var entry = manifest.materials.FirstOrDefault(m => source != null && m.name == source.name);
-                    if (entry == null) return source;
-                    bool isCase = entry.name == manifest.caseMaterial && manifest.cases.Length > 0;
-                    return Flat(isCase ? entry.name + "_" + tint : entry.name, Hex(isCase ? manifest.cases[tint] : entry.color), entry.unlit);
-                }).ToArray();
-            }
-            GameObject Quad(string name, Material material)
-            {
-                var shape = GameObject.CreatePrimitive(PrimitiveType.Quad);
-                shape.name = name;
-                UnityEngine.Object.DestroyImmediate(shape.GetComponent<Collider>());
-                var renderer = shape.GetComponent<MeshRenderer>();
-                renderer.sharedMaterial = material;
-                renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                return shape;
-            }
-            const float width = .5f;
-            var bar = new GameObject("Llamada");
-            bar.transform.SetParent(root.transform, false);
-            bar.transform.localPosition = new Vector3(0f, 2.05f, 0f);
-            var back = Quad("Fondo", Flat("Testigo_Celular", new Color(.08f, .09f, .11f)));
-            back.transform.SetParent(bar.transform, false);
-            back.transform.localScale = new Vector3(width + .04f, .09f, 1f);
-            var fill = Quad("Avance", Flat("Testigo_Barra", new Color(.95f, .2f, .15f)));
-            fill.transform.SetParent(bar.transform, false);
-            fill.transform.localScale = new Vector3(0f, .055f, 1f);
-            phone.SetActive(false);
-            bar.SetActive(false);
-            var view = root.AddComponent<WitnessPhone>();
-            view.Configure(phone, bar.transform, fill.transform, width, film, call);
-            return view;
-        }
-
-        private static Color Hex(string value) => ColorUtility.TryParseHtmlString("#" + value, out var color) ? color : Color.magenta;
-
-        // Material de color plano (Data/NPC), sin luz o con ella: se crea una vez y lo comparten todos los dobles.
-        private static Material Flat(string name, Color color, bool unlit = true)
-        {
-            string path = "Assets/Party/Data/NPC/" + name + ".mat";
-            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
-            if (material == null)
-            {
-                material = new Material(Shader.Find(unlit ? "Universal Render Pipeline/Unlit" : "Universal Render Pipeline/Lit"));
-                if (!unlit) material.SetFloat("_Smoothness", .25f);
-                AssetDatabase.CreateAsset(material, path);
-            }
-            if (material.color != color) { material.color = color; EditorUtility.SetDirty(material); } // sigue al json del modelo
-            return material;
-        }
-
-        // Forma de Prop_NpcPhone.json.
-        [Serializable] private sealed class PhoneManifest { public string model = "", caseMaterial = ""; public string[] cases = Array.Empty<string>(); public PhoneMaterial[] materials = Array.Empty<PhoneMaterial>(); }
-        [Serializable] private sealed class PhoneMaterial { public string name = "", color = ""; public bool unlit; }
-
-        // Forma de npc_reaction_clips.json.
-        [Serializable] private sealed class ClipManifest { public FileEntry[] files = Array.Empty<FileEntry>(); public RoleEntry[] roles = Array.Empty<RoleEntry>(); public ClipEntry[] clips = Array.Empty<ClipEntry>(); }
-        [Serializable] private sealed class FileEntry { public string pack, file; }
-        [Serializable] private sealed class RoleEntry { public string id, pack; }
-        [Serializable] private sealed class ClipEntry { public string id; public bool loop; }
     }
 }

@@ -1,11 +1,9 @@
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace Alarma.AI.CityLife
 {
-    // Una forma de cerrar la mano para sujetar algo (cilindro, caja, pinza, plano, asa). Los ángulos salen de Blender
-    // (Art/BlenderScripts/build_hand_poses.py), ajustados sobre la mano del elenco contra un objeto de prueba. Cada
-    // vector trae la flexión en grados de las tres articulaciones del dedo, de la base a la punta. Una pose nueva es
-    // un asset nuevo: el código que cierra los dedos no cambia.
+    // Cada vector trae la flexión en grados de las tres articulaciones del dedo, de la base a la punta.
     [CreateAssetMenu(menuName = "Alarma/Ciudad/Pose de mano")]
     public sealed class HandPose : ScriptableObject
     {
@@ -13,7 +11,11 @@ namespace Alarma.AI.CityLife
         public string Id;
         public Vector3 Thumb, Index, Middle, Ring, Pinky;
         public bool AuthoredContact;
+        public bool PalmSupport;
+        public bool VerifyGrip;
+        public bool SurfaceGrip;
         public float ThumbLift;
+        [FormerlySerializedAs("BucklePalm")] public Vector3 BeltPalm;
         private float[] angles;
 
         // Los quince ángulos en el orden pulgar, índice, medio, anular y meñique (el que usa CommerceFingerPose).

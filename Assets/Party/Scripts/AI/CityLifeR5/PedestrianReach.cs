@@ -100,8 +100,8 @@ namespace Alarma.AI.CityLife
 
         internal bool FingersClearOf(Transform paper) => clearedPaper == paper;
 
-        internal bool ClearsKitchenTool(Vector3 position, Quaternion orientation, Bounds[] parts)
-            => purchaseFingers != null && purchaseFingers.ClearsTool(position, orientation, parts);
+        internal bool ClearsKitchenTool(Vector3 position, Quaternion orientation, Bounds[] parts, string package = null)
+            => purchaseFingers != null && purchaseFingers.ClearsTool(position, orientation, parts, package);
 
         private void PoseFingers(float strength, Vector3 palm)
         {
@@ -119,8 +119,11 @@ namespace Alarma.AI.CityLife
                 support = trackedPackage.position + trackedPackage.rotation * trackedSupport;
                 frame = trackedPackage.rotation * trackedFrame;
             }
+            var calibration = posed ? GripCalibration : null;
             purchaseFingers?.Apply(strength, posed ? objectCurl : UprightHose ? .68f : 1f, posed ? objectFingerAngles : null,
-                posed ? objectPackage : null, support, frame, posed ? productParts : null);
+                posed ? objectPackage : null, support, frame, posed ? productParts : null,
+                calibration?.ScaleFor(objectPackage) ?? 1f, calibration?.CupFingerPadding ?? .011f,
+                calibration?.CupThumbSpread ?? 0f, posed && surfaceGrip, objectThumbSpread);
             clearedPaper = posed && trackedPackage != null && objectPackage == "Billete_Alarma"
                 && purchaseFingers != null && purchaseFingers.ClearsPaper(support, frame, productParts[0]) ? trackedPackage : null;
         }
@@ -136,6 +139,9 @@ namespace Alarma.AI.CityLife
         private bool UprightHose => holding && Time.time < uprightHoseUntil;
         private bool alignClothingElbow;
         private HandPose authoredGrip;
+        private bool verifyGrip;
+        private bool surfaceGrip;
+        private float objectThumbSpread;
         private float gripClosure;
         private Transform shelfProduct;
         private int shelfReachFrame = -1;
@@ -162,29 +168,57 @@ namespace Alarma.AI.CityLife
         }
 
         public void SetObjectPose(Vector3 fingers, Vector3 normal, float curl, float[] fingerAngles = null, string package = null,
-            bool alignClothingElbow = false, HandPose gripProfile = null, float closure = 0f)
+            bool alignClothingElbow = false, HandPose gripProfile = null, float closure = 0f, bool verifyProductGrip = false,
+            bool fitToSurface = false, float surfaceThumbSpread = 0f)
         {
             authoredGrip = gripProfile;
+            verifyGrip = verifyProductGrip;
+            surfaceGrip = fitToSurface;
+            objectThumbSpread = surfaceThumbSpread;
             gripClosure = closure;
             objectFingerAngles = fingerAngles;
             // Quien entrega elige el sentido de los dedos según hacia dónde mira el cuerpo. Con el objeto casi de costado
             // ese sentido cambiaba de un cuadro al siguiente y la muñeca daba media vuelta ida y vuelta (el brazo se
             // doblaba y parpadeaba). Mientras se sigue sujetando, se conserva el sentido ya elegido.
             bool sameGrip = Time.time < objectPoseUntil + .25f;
-            if (gripProfile == null && sameGrip && Vector3.Dot(fingers, objectFingers) < 0f
+            if (gripProfile == null && !verifyGrip && sameGrip && Vector3.Dot(fingers, objectFingers) < 0f
                 && Mathf.Abs(Vector3.Dot(fingers.normalized, transform.forward)) < .5f) fingers = -fingers;
             objectFingers = fingers; objectNormal = normal; objectCurl = curl;
             objectPackage = package;
             this.alignClothingElbow = alignClothingElbow;
             objectPoseUntil = Time.time + .08f;
         }
+
+        internal bool MatchesProductGrip(Vector3 fingers, Vector3 normal, Vector3 origin, Quaternion frame, Bounds[] parts,
+            string package = null, bool requireSupport = false)
+            => surfaceHand != null && parts != null && Quaternion.Angle(HandFrame, Quaternion.LookRotation(fingers, normal)) <= 32f
+                && surfaceHand.ClearsProduct(origin, frame, parts, package)
+                && purchaseFingers?.ClearsTool(origin, frame, parts, package) == true
+                && (!requireSupport || purchaseFingers.CanSupportCloth(origin, frame, parts));
         private Transform freeArm;
         private Quaternion freeArmPose;
         [SerializeField] private Transform purchaseGrip;
         private CommerceFingerPose purchaseFingers;
+        private ProductGripCalibration gripCalibration;
+        private bool calibratedGripSearched;
+        internal ProductGripCalibration GripCalibration
+        {
+            get
+            {
+                if (!calibratedGripSearched)
+                {
+                    var owner = GetComponentInParent<PedestrianActor>();
+                    gripCalibration = owner != null ? owner.GetComponentInChildren<ProductGripCalibration>(true)
+                        : GetComponentInParent<ProductGripCalibration>();
+                    calibratedGripSearched = true;
+                }
+                return gripCalibration;
+            }
+        }
         private CommerceSupportHand supportHand;
         internal void RegisterSupportHand(CommerceSupportHand support) => supportHand = support;
         public Transform PurchaseGrip => purchaseGrip != null ? purchaseGrip : grip;
+        internal bool DrivingHand => weight > .01f || RelaxedCarry;
         // Llevar relajado: mientras camina con algo en la mano y no hay nada que alcanzar, el brazo lo mueve el clip
         // (balanceo natural) y acá solo se cierran los dedos sobre el objeto. Antes la mano iba fija a un punto frente
         // al pecho y el brazo quedaba duro durante todo el camino.
@@ -246,8 +280,7 @@ namespace Alarma.AI.CityLife
             shoulderHeight = upper.position.y - transform.position.y;
             shoulderAhead = Vector3.Dot(upper.position - transform.position, transform.forward);
             BuildLeanChain();
-            foreach (var bone in transform.GetComponentsInChildren<Transform>(true))
-                if (bone.name == "UpperArm.L" || bone.name == "LeftUpperArm") { freeArm = bone; break; }
+            freeArm = RigBones.Find(transform, HumanBodyBones.LeftUpperArm);
             var wrist = RigBones.Find(transform, HumanBodyBones.RightHand);
             surfaceHand = wrist != null ? new SurfaceHandPose(wrist, grip) : null;
             armLength = Vector3.Distance(upper.position, lower.position) + Vector3.Distance(lower.position, (wrist != null ? wrist : grip).position);
@@ -260,20 +293,23 @@ namespace Alarma.AI.CityLife
             }
         }
 
-        // Busca por nombre en los dos esqueletos del elenco (el propio de Blender y los modulares). La cadera entra solo
-        // si las piernas no cuelgan de ella: si no, se inclinarían con el tronco.
+        // La cadera entra solo si las piernas no cuelgan de ella: si no, se inclinarían con el tronco.
         private void BuildLeanChain()
         {
+            var animator = spine.GetComponentInParent<Animator>();
             var bones = transform.GetComponentsInChildren<Transform>(true);
-            Transform hips = Named(bones, "Hips"), leg = Named(bones, "UpperLeg.L", "LeftUpperLeg");
-            Transform middle = Named(bones, "Torso", "Chest");
+            Transform Joint(HumanBodyBones human, params string[] names) => animator && animator.isHuman
+                ? animator.GetBoneTransform(human) : Named(bones, names);
+            Transform hips = Joint(HumanBodyBones.Hips, "Hips");
+            Transform leg = Joint(HumanBodyBones.LeftUpperLeg, "UpperLeg.L", "LeftUpperLeg");
+            Transform middle = Joint(HumanBodyBones.Chest, "Torso", "Chest");
             bool hinge = hips != null && Under(spine, hips) && !(leg != null && Under(leg, hips));
             bool curve = middle != null && Under(middle, spine) && Under(upper, middle);
             if (hinge && curve) { leanChain = new[] { hips, spine, middle }; leanShare = new[] { .45f, .30f, .25f }; }
             else if (hinge) { leanChain = new[] { hips, spine }; leanShare = new[] { .6f, .4f }; }
             else if (curve) { leanChain = new[] { spine, middle }; leanShare = new[] { .55f, .45f }; }
             else { leanChain = new[] { spine }; leanShare = new[] { 1f }; }
-            neck = Named(bones, "Neck");
+            neck = Joint(HumanBodyBones.Neck, "Neck");
             if (neck != null && !Under(neck, leanChain[leanChain.Length - 1])) neck = null;
             bent = new Transform[leanChain.Length + (neck != null ? 1 : 0)];
             leanChain.CopyTo(bent, 0);
@@ -425,10 +461,11 @@ namespace Alarma.AI.CityLife
                 Quaternion before = surfaceHand.Wrist.rotation;
                 Quaternion rotation = surface ? surfaceHand.Rotation(target.forward) : ObjectRotation();
                 SolveArm(surfaceHand.WristTarget(target.position, rotation), surfaceHand.Wrist);
-                if (kitchenReach || UprightPayment || UprightHose || (holding && Time.time < objectPoseUntil && (objectPackage == "LataCola" || objectPackage == "Aceite" || objectPackage == "Cereal")))
+                bool checkedGrip = holding && Time.time < objectPoseUntil && verifyGrip;
+                if (checkedGrip || kitchenReach || UprightPayment || UprightHose || (holding && Time.time < objectPoseUntil && (objectPackage == "LataCola" || objectPackage == "Aceite" || objectPackage == "Cereal")))
                 {
                     Vector3 forearm = (surfaceHand.Wrist.position - lower.position).normalized;
-                    float maxBend = UprightPayment ? 28f : kitchenReach ? 38f : 35f;
+                    float maxBend = UprightPayment ? 28f : kitchenReach ? 38f : checkedGrip ? 56f : 35f;
                     rotation = surfaceHand.LimitBend(rotation, forearm, maxBend);
                     SolveArm(surfaceHand.WristTarget(target.position, rotation), surfaceHand.Wrist);
                     rotation = surfaceHand.LimitBend(rotation, (surfaceHand.Wrist.position - lower.position).normalized,
@@ -531,6 +568,12 @@ namespace Alarma.AI.CityLife
         }
 
         private void SolveArm(Vector3 point, Transform endpoint)
+            => SolveArm(upper, lower, endpoint, point, weight);
+
+        internal void AlignVisualWrist(Transform arm, Transform forearm, Transform wrist, Vector3 point)
+            => SolveArm(arm, forearm, wrist, point, 1f);
+
+        private void SolveArm(Transform upper, Transform lower, Transform endpoint, Vector3 point, float weight)
         {
             Vector3 shoulder = upper.position;
             Vector3 upperBone = lower.position - shoulder;
@@ -554,7 +597,7 @@ namespace Alarma.AI.CityLife
                 // Acomoda el codo para conservar el contacto calibrado de la palma.
                 Vector3 aligned = Vector3.ProjectOnPlane(-objectFingers, direction);
                 float agreement = Vector3.Dot((point - elbow).normalized, objectFingers.normalized);
-                float correction = .52f * Mathf.Clamp((.743f - agreement) / .243f, 0f, 1f);
+                float correction = (verifyGrip ? .24f : .52f) * Mathf.Clamp((.743f - agreement) / .243f, 0f, 1f);
                 if (aligned.sqrMagnitude > .001f && correction > 0f)
                     elbow = pivot + (bend.normalized * (1f - correction) + aligned.normalized * correction).normalized * radius;
             }

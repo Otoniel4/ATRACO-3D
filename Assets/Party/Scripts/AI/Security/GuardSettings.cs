@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Serialization;
 
 namespace Alarma.AI.Security
 {
@@ -28,11 +29,20 @@ namespace Alarma.AI.Security
         public float StrikeSeconds { get; private set; } = .9f;
         [field: SerializeField, Range(0f, 1f), Tooltip("Momento del golpe en que la porra pega (parte de su duración).")]
         public float HitAt { get; private set; } = .45f;
+        [field: SerializeField, Min(.2f), Tooltip("Sacar la porra del cinturón antes de correr.")]
+        public float DrawSeconds { get; private set; } = .7f;
+        [field: SerializeField, Min(.2f), Tooltip("Guardar la porra en el cinturón antes de volver al puesto.")]
+        public float HolsterSeconds { get; private set; } = .8f;
         [field: SerializeField] public float Damage { get; private set; } = 18f;
+        [field: SerializeField, Min(0f), Tooltip("Velocidad del empujón del porrazo (m/s): aleja al jugador y se frena solo.")]
+        public float PushSpeed { get; private set; } = 4.5f;
 
         [field: Header("Caída")]
-        [field: SerializeField, Tooltip("Segundos inconsciente tras recibir un disparo (al azar entre los dos).")]
-        public Vector2 StunSeconds { get; private set; } = new Vector2(10f, 10f);
+        [field: SerializeField, FormerlySerializedAs("<StunSeconds>k__BackingField"),
+                Tooltip("Segundos que el cuerpo queda en el suelo tras morir de un disparo, antes de desaparecer.")]
+        public Vector2 CorpseSeconds { get; private set; } = new Vector2(10f, 10f);
+        [field: SerializeField, Min(0f), Tooltip("Segundos sin guardia hasta que llega uno nuevo a su puesto.")]
+        public float RespawnSeconds { get; private set; } = 45f;
         [field: SerializeField, Tooltip("Empujón del disparo (impulso, kg·m/s).")]
         public float HitImpulse { get; private set; } = 70f;
         [field: SerializeField, Tooltip("Duración del clip de levantarse.")]

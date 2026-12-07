@@ -9,6 +9,7 @@ namespace Alarma.AI.CityLife
         [Min(0)] public int InitialStock=60;
         [Min(0)] public int CustomerWalletCents=10000;
         public bool IsWithdrawal;
+        public bool VaryPurchaseStation;
         [Tooltip("Duración del turno de servicio. Cero conserva el ciclo de compra.")]
         public Vector2 ServiceSeconds;
         public bool RequiresServiceContact;

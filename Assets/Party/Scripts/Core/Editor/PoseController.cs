@@ -10,7 +10,8 @@ namespace Alarma.Core.Editor
     public static class PoseController
     {
         // «instant»: posturas que entran sin transición (levantarse: la mezcla desde la caída la hace NpcRagdoll).
-        public static AnimatorController Create<TPose>(string path, string parameter, IReadOnlyDictionary<TPose, Motion> motions, TPose rest, Func<TPose, bool> instant)
+        public static AnimatorController Create<TPose>(string path, string parameter, IReadOnlyDictionary<TPose, Motion> motions, TPose rest, Func<TPose, bool> instant,
+            Func<TPose, float> playbackRate = null)
             where TPose : struct, Enum
         {
             var controller = AnimatorController.CreateAnimatorControllerAtPath(path);
@@ -21,6 +22,7 @@ namespace Alarma.Core.Editor
                 if (!motions.TryGetValue(pose, out var motion)) throw new InvalidOperationException("Falta el clip de la postura " + pose);
                 var state = machine.AddState(pose.ToString());
                 state.motion = motion;
+                state.speed = playbackRate?.Invoke(pose) ?? 1f;
                 if (EqualityComparer<TPose>.Default.Equals(pose, rest)) machine.defaultState = state;
                 var enter = machine.AddAnyStateTransition(state);
                 enter.hasExitTime = false; enter.duration = instant(pose) ? 0f : .2f; enter.canTransitionToSelf = false;

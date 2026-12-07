@@ -7,5 +7,6 @@ namespace Alarma.AI.CityLife
     {
         public ShopProductDefinition Definition;
         internal DiningOrderBody PickupBody;
+        internal DiningOrderBody CarryBody;
     }
 }

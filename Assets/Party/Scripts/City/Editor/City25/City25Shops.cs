@@ -14,11 +14,12 @@ namespace Alarma.City.Editor
     {
         private const float Step = .5f, Clearance = .3f, BodyRadius = .23f;
 
-        public static (ShopActivity[] shops, ShopDoor[] doors) Build(string folder, City25World.Result world, ShopLayouts layouts, PedestrianActor[] civilians)
+        public static (ShopActivity[] shops, ShopDoor[] doors) Build(string folder, City25World.Result world, ShopLayouts layouts,
+            PedestrianActor[] civilians, CityBusinessUniforms wardrobe)
         {
             var shops = new List<ShopActivity>(); var doors = new List<ShopDoor>();
             Physics.SyncTransforms();
-            var staff = City25Staff.Load(layouts.shops);
+            var staff = City25Staff.Load(layouts.shops, wardrobe);
             var (menus, dishes) = City25Products.LoadRestaurantMenus();
             var restaurantInteriors = City25RestaurantMenu.Prepare();
             var extensions = City25UpperShops.Load().ToDictionary(plan => plan.kind);
@@ -104,6 +105,7 @@ namespace Alarma.City.Editor
             var tasks = ScriptableObject.CreateInstance<ShopTaskSettings>();
             tasks.ShopId = id; tasks.ProductName = layout.product_name; tasks.PriceCents = layout.price_cents; tasks.CustomerWalletCents = Math.Max(200000, layout.price_cents * 3); tasks.InitialStock = 500;
             tasks.IsWithdrawal = layout.kind == "banco";
+            tasks.VaryPurchaseStation = layout.kind == "minimarket";
             tasks.Animation = AssetDatabase.LoadAssetAtPath<ShopAnimationProfile>("Assets/Party/Data/ShopAnimations/" + layout.kind + ".asset")
                 ?? throw new InvalidOperationException("Falta el perfil de atención de " + layout.kind);
             if (tasks.IsWithdrawal) tasks.ProductName = "Retiro de efectivo";
@@ -111,6 +113,8 @@ namespace Alarma.City.Editor
             if (food && menu == null) throw new InvalidOperationException($"Falta la carta de {id}.");
             tasks.Products = food ? menu.products.Select(product => dishes.Single(dish => dish.Id == product)).ToArray()
                 : City25Products.Load(layout.kind);
+            if (layout.kind == "minimarket")
+                tasks.Products = tasks.Products.Append(dishes.Single(dish => dish.Id == "CafeTapa")).ToArray();
             if (!tasks.IsWithdrawal)
             {
                 tasks.MoneyPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Party/Art/Props/ShopObjects/Billete_Alarma.fbx")
@@ -137,7 +141,8 @@ namespace Alarma.City.Editor
             if (fitting) ConfigureFitting(activity, root, shop, layout, graph, team.ShirtSlots());
             if (!tasks.IsWithdrawal && !food) root.gameObject.AddComponent<ShopStockDisplay>();
             // Cajero de la caja principal: un civil del elenco detrás del mostrador mirando hacia el escáner.
-            int variant = (index * 3 + 4) % civilians.Length;
+            int primaryPost = Array.FindIndex(layout.staff, post => post.role == City25Staff.CashierRole);
+            int variant = City25Staff.CastIndex(civilians.Length, index, Mathf.Max(0, primaryPost));
             if (layout.kind == "ropa") variant = CivilianIndex(civilians, "NPC02_Denim", variant);
             var cashier = Cashier(root, shop, civilians[variant], shop.TransformPoint(Stand(tasks.Animation, false)), shop.TransformPoint(tasks.Animation.CounterCenter));
             activity.ConfigureStaff(variant, door, Grip(cashier));
@@ -150,7 +155,7 @@ namespace Alarma.City.Editor
             foreach (var (k, shift) in LaneOffsets(layout))
             {
                 var post = layout.staff[k];
-                int candidate = (index * 3 + 4 + k * 3) % civilians.Length;
+                int candidate = City25Staff.CastIndex(civilians.Length, index, k);
                 if (layout.kind == "ropa") candidate = CivilianIndex(civilians, "NPC04_Lavender", candidate);
                 var person = civilians[candidate];
                 Vector3 offset = new Vector3(shift.x, 0f, shift.y);
@@ -175,13 +180,13 @@ namespace Alarma.City.Editor
                     for (int c = root.childCount - 1; c >= before; c--) UnityEngine.Object.DestroyImmediate(root.GetChild(c).gameObject);
                     var idle = Cashier(root, shop, person, shop.TransformPoint(new Vector3(post.x, .1f, post.z)), shop.TransformPoint(Points(layout.scan, 3)[0] + offset));
                     idle.name = "Apoyo de atención · " + person.name;
-                    team.DressPost(idle.gameObject, person.name, post, food);
+                    team.DressPost(idle.gameObject, person.name, post, layout.kind);
                     City25Staff.AddWork(idle, activity);
                     continue;
                 }
                 var lanePerson = Cashier(root, shop, person, shop.TransformPoint(Stand(tasks.Animation, false) + offset), shop.TransformPoint(tasks.Animation.CounterCenter + offset));
                 station.cashierGrip = Grip(lanePerson);
-                team.DressPost(lanePerson.gameObject, person.name, post, food);
+                team.DressPost(lanePerson.gameObject, person.name, post, layout.kind);
                 if (tasks.IsWithdrawal) EquipBankTeller(shop, root, activity, lanePerson, lane, tasks.Animation.CounterCenter + offset);
                 extra.Add(station);
                 extraCashiers.Add(lanePerson);
@@ -553,8 +558,7 @@ namespace Alarma.City.Editor
             return stand;
         }
 
-        private static Transform Grip(PedestrianActor person)
-            => person.GetComponentsInChildren<Transform>(true).First(t => t.name.StartsWith("Grip_R6_", StringComparison.Ordinal));
+        private static Transform Grip(PedestrianActor person) => person.Grip;
 
         // Cuadrícula caminable: interior sin obstáculos, el paso de la puerta y una franja de acera enfrente.
         private static TrafficCell[] Cells(Transform shop, ShopLayout layout, float[] stairFootprint = null)

@@ -3,7 +3,7 @@ using UnityEngine;
 namespace Alarma.AI.CityLife
 {
     // Atiende a quien está en la planta y vuelve a mirar su puesto al quedar libre.
-    public sealed class StaffWork : MonoBehaviour
+    public sealed class StaffWork : MonoBehaviour, IShopWorker
     {
         [SerializeField] private ShopActivity shop;
         [SerializeField] private Transform head, workstation;

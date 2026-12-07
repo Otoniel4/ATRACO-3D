@@ -46,14 +46,18 @@ namespace Alarma.City.Playtest.Editor
         // Clip de caída («Death») del modelo de un rol; null si no lo trae (entonces queda quieto sin caer).
         private static AnimationClip DownClip(GameObject role)
         {
-            var skin=role!=null?role.GetComponentInChildren<SkinnedMeshRenderer>(true):null;
-            string model=skin!=null && skin.sharedMesh!=null?AssetDatabase.GetAssetPath(skin.sharedMesh):null;
+            if (role == null) return null;
+            var animator = role.GetComponentInChildren<Animator>(true);
+            var skin = role.GetComponentInChildren<SkinnedMeshRenderer>(true);
+            string model = animator != null && animator.avatar != null ? AssetDatabase.GetAssetPath(animator.avatar)
+                : skin != null && skin.sharedMesh != null ? AssetDatabase.GetAssetPath(skin.sharedMesh) : null;
             return string.IsNullOrEmpty(model)?null:AssetDatabase.LoadAllAssetsAtPath(model).OfType<AnimationClip>().FirstOrDefault(c=>c.name=="Death" || c.name.EndsWith("|Death",System.StringComparison.Ordinal));
         }
-        public static ReviewInterface CreateInterface(Parts rig,IPlayableWorld world,ReviewDoorInteraction doors,CityMapDefinition map,GameSettings settings)
+        public static ReviewInterface CreateInterface(Parts rig, IPlayableWorld world, ReviewDoorInteraction doors,
+            CityMapDefinition map, GameSettings settings, string artCredit = null)
         {
             new GameObject("Ajustes del juego").AddComponent<GameSettingsApplier>().Configure(settings);
-            var pause=new GameObject("Menú de pausa").AddComponent<PauseMenuScreen>();pause.Configure(settings);
+            var pause=new GameObject("Menú de pausa").AddComponent<PauseMenuScreen>();pause.Configure(settings, artCredit);
             var mapObject=new GameObject("Mapa y minimapa");
             var screen=mapObject.AddComponent<CityMapScreen>();screen.Configure(map,rig.Player.transform);
             var minimap=mapObject.AddComponent<CityMinimap>();minimap.Configure(map,rig.Player.transform);

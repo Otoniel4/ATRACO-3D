@@ -19,6 +19,7 @@ namespace Alarma.City.Editor
             public List<(CityObject data, GameObject instance)> Signals = new List<(CityObject, GameObject)>();
             public int Placed;
             public int StationDisplayCars;
+            public int TreesInRoad;      // árboles del plano que caían sobre la calzada (omitidos)
         }
 
         // Lotes y alcantarillas ya forman parte del suelo exportado desde Blender.
@@ -49,11 +50,12 @@ namespace Alarma.City.Editor
             result.Sectors = sectors.ToArray();
             var objects = city.objects;
             var fuelStations = objects.Where(item => item.kit == "Lugar_Gasolinera").ToArray();
+            var clearance = new City25Clearance(City25Paths.Plan + "/city_plan.json");
             for (int n = 0; n < objects.Length; n++)
             {
                 var o = objects[n];
                 if (n % 250 == 0 && EditorUtility.DisplayCancelableProgressBar(City25Paths.DisplayName, $"Colocando objetos {n}/{objects.Length}", .55f + .3f * n / objects.Length)) throw new OperationCanceledException();
-                if (GroundOnly.Contains(o.kit)) continue;
+                if (GroundOnly.Contains(o.kit) || !clearance.Allows(o)) continue;
                 if (o.parked && o.kit.StartsWith("Car_", StringComparison.Ordinal)
                     && fuelStations.Any(station => IsStationDisplayCar(station, o)))
                 {
@@ -75,6 +77,8 @@ namespace Alarma.City.Editor
                 if (o.signal >= 0) result.Signals.Add((o, instance));
                 result.Placed++;
             }
+            result.TreesInRoad = clearance.TreesInRoad;
+            Debug.Log($"Plano revisado: {result.TreesInRoad} árboles sobre la calzada omitidos.");
             return result;
         }
 

@@ -13,15 +13,17 @@ namespace Alarma.Police
         [SerializeField] private RoadNetwork roads;
         [SerializeField] private MonoBehaviour signalSource;
         [SerializeField] private TrafficCar prefab;
+        [SerializeField] private TrafficCar[] variants;
         [SerializeField] private Transform observer;
         [SerializeField] private Vector3 station;
-        private ObjectPool<TrafficCar> pool;
+        private readonly Dictionary<int, ObjectPool<TrafficCar>> pools = new Dictionary<int, ObjectPool<TrafficCar>>();
         private readonly List<Trip> trips = new List<Trip>();
 
         private sealed class Trip
         {
             public TrafficCar Car;
             public PolicePatrolCrew Crew;
+            public int Appearance;
             public float EstimateAt, RetryAt, DoorsAt, LeaveAt;
             public bool Departed;
         }
@@ -37,25 +39,31 @@ namespace Alarma.Police
             }
         }
 
-        public void Configure(RoadNetwork network, MonoBehaviour signals, TrafficCar patrol, Transform player, Vector3 origin)
+        public void Configure(RoadNetwork network, MonoBehaviour signals, TrafficCar[] patrols, Transform player, Vector3 origin)
         {
-            roads = network; signalSource = signals; prefab = patrol; observer = player; station = origin;
+            roads = network; signalSource = signals; variants = patrols; observer = player; station = origin;
         }
 
-        public bool TryDispatch(Vector3 target)
+        public bool TryDispatch(Vector3 target, int appearance)
         {
-            if (trips.Count >= 6 || roads == null || prefab == null) return false;
+            int slot = variants != null && variants.Length > 0 ? appearance % variants.Length : 0;
+            var patrol = variants != null && variants.Length > 0 ? variants[slot] : prefab;
+            if (trips.Count >= 6 || roads == null || patrol == null) return false;
             Physics.SyncTransforms();
             var route = PoliceRoadRoute.Find(roads, station, target, CanSpawn);
             if (route == null) return false;
-            pool ??= new ObjectPool<TrafficCar>(() => Instantiate(prefab, transform),
-                member => member.gameObject.SetActive(true), member => member.gameObject.SetActive(false),
-                member => Destroy(member.gameObject), defaultCapacity: 2, maxSize: 6);
+            if (!pools.TryGetValue(slot, out var pool))
+            {
+                pool = new ObjectPool<TrafficCar>(() => Instantiate(patrol, transform),
+                    member => member.gameObject.SetActive(true), member => member.gameObject.SetActive(false),
+                    member => Destroy(member.gameObject), defaultCapacity: 1, maxSize: 4);
+                pools.Add(slot, pool);
+            }
             var car = pool.Get();
             var crew = car.GetComponent<PolicePatrolCrew>();
             car.BeginPatrol(roads, signalSource as ITrafficSignals, route.Links, route.Start, route.Stop, 117);
             crew.SetDispatch();
-            trips.Add(new Trip { Car = car, Crew = crew, EstimateAt = Time.time + route.Seconds });
+            trips.Add(new Trip { Car = car, Crew = crew, Appearance = slot, EstimateAt = Time.time + route.Seconds });
             Debug.Log($"[Patrulla] Sale de Comisaría Centro. {route.Links.Length} tramos, destino cerca de {target}.", car);
             return true;
         }
@@ -63,9 +71,10 @@ namespace Alarma.Police
         private static bool CanSpawn(Vector3 point, Quaternion rotation) => !Physics.CheckBox(point + Vector3.up * .82f,
             new Vector3(1.15f, .58f, 3.4f), rotation, Solid, QueryTriggerInteraction.Ignore);
 
-        public bool TryUnload(out Vector3 exit)
+        public bool TryUnload(out Vector3 exit, out int appearance)
         {
             exit = Vector3.zero;
+            appearance = 0;
             foreach (var trip in trips)
             {
                 if (trip.LeaveAt > 0f || !trip.Car.PatrolArrived || Time.time < trip.RetryAt) continue;
@@ -80,6 +89,7 @@ namespace Alarma.Police
                 }
                 if (Time.time < trip.DoorsAt) continue;
                 trip.Crew.CrewOutside();
+                appearance = trip.Appearance;
                 trip.LeaveAt = Time.time + 2.4f;
                 Debug.Log("[Patrulla] Bajó un agente. El conductor queda al volante.", trip.Car);
                 return true;
@@ -122,7 +132,7 @@ namespace Alarma.Police
                     trip.Departed = true;
                 }
                 if (observer != null && (observer.position - trip.Car.transform.position).sqrMagnitude < 160f * 160f) continue;
-                pool.Release(trip.Car);
+                pools[trip.Appearance].Release(trip.Car);
                 trips.RemoveAt(i);
             }
         }

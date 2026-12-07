@@ -18,11 +18,16 @@ namespace Alarma.AI.Reactions
         [SerializeField] private Collider[] standingContacts = Array.Empty<Collider>();
         [SerializeField] private Rigidbody[] bodies = Array.Empty<Rigidbody>();
         [SerializeField] private Transform pelvis, head, chest;
+        [SerializeField] private bool nativeRecovery;
         [SerializeField, Tooltip("Frente del cuerpo en ejes del pecho (para saber si cayó boca arriba).")] private Vector3 chestFront = Vector3.forward;
         private Transform[] bones = Array.Empty<Transform>();
         private Vector3[] fromPosition = Array.Empty<Vector3>();
         private Quaternion[] fromRotation = Array.Empty<Quaternion>();
         private bool[] moves = Array.Empty<bool>();
+        private Pose[] idlePose;
+        private Pose[] restPose = Array.Empty<Pose>();
+        private bool animatorWasEnabled;
+        private bool[] contactsWereEnabled = Array.Empty<bool>();
         private float blend = -1f;
 
         public bool Fallen { get; private set; }
@@ -30,9 +35,18 @@ namespace Alarma.AI.Reactions
         private void Awake()
         {
             bones = animator != null ? animator.GetComponentsInChildren<Transform>(true) : Array.Empty<Transform>();
-            moves = bones.Select(b => b.name == "Body" || b.name == "Foot.L" || b.name == "Foot.R").ToArray();
+            var leftFoot = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.LeftFoot) : null;
+            var rightFoot = animator != null && animator.isHuman ? animator.GetBoneTransform(HumanBodyBones.RightFoot) : null;
+            moves = bones.Select(b => b == pelvis || b == leftFoot || b == rightFoot || b.name == "Foot.L" || b.name == "Foot.R").ToArray();
+            if (nativeRecovery || animator != null && animator.isHuman && animator.runtimeAnimatorController != null
+                && animator.runtimeAnimatorController.animationClips.Length == 0)
+                idlePose = bones.Select(b => new Pose(b.localPosition, b.localRotation)).ToArray();
             fromPosition = new Vector3[bones.Length];
             fromRotation = new Quaternion[bones.Length];
+            // Pose de pie y estado inicial: Restore los devuelve cuando el cuerpo se reutiliza (reaparece).
+            restPose = bones.Select(b => new Pose(b.localPosition, b.localRotation)).ToArray();
+            animatorWasEnabled = animator != null && animator.enabled;
+            contactsWereEnabled = standingContacts.Select(c => c != null && c.enabled).ToArray();
         }
 
         // Cae empujado por «impulse» en «point» (si el golpe vino de lejos, casi no empuja).
@@ -77,15 +91,42 @@ namespace Alarma.AI.Reactions
             return faceUp;
         }
 
+        // Deja el cuerpo de pie como nació, sin física: lo usa quien reaparece desde una reserva tras morir.
+        public void Restore()
+        {
+            blend = -1f;
+            foreach (var body in bodies)
+            {
+                if (!body.isKinematic) { body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero; }
+                body.isKinematic = true;
+                body.interpolation = RigidbodyInterpolation.None;
+                body.GetComponent<Collider>().enabled = false;
+            }
+            for (int i = 0; i < bones.Length && i < restPose.Length; i++)
+                bones[i].SetLocalPositionAndRotation(restPose[i].position, restPose[i].rotation);
+            if (animator != null) animator.enabled = animatorWasEnabled;
+            if (standing != null) standing.enabled = true;
+            for (int i = 0; i < standingContacts.Length && i < contactsWereEnabled.Length; i++)
+                if (standingContacts[i] != null) standingContacts[i].enabled = contactsWereEnabled[i];
+            Fallen = false;
+        }
+
         // Mezcla de la pose caída (guardada en el mundo) a la del clip, de padre a hijo, en BlendSeconds.
         private void LateUpdate()
         {
             if (blend < 0f) return;
             blend += Time.deltaTime / BlendSeconds;
             float t = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(blend));
+            if (idlePose != null)
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    if (!nativeRecovery) bones[i].SetLocalPositionAndRotation(idlePose[i].position, idlePose[i].rotation);
+                    else if (bones[i] != pelvis) bones[i].localPosition = idlePose[i].position;
+                }
             for (int i = 0; i < bones.Length; i++)
             {
-                if (moves[i]) bones[i].position = Vector3.Lerp(fromPosition[i], bones[i].position, t);
+                if (nativeRecovery ? bones[i] == pelvis : moves[i])
+                    bones[i].position = Vector3.Lerp(fromPosition[i], bones[i].position, t);
                 bones[i].rotation = Quaternion.Slerp(fromRotation[i], bones[i].rotation, t);
             }
             if (blend < 1f) return;
@@ -96,15 +137,22 @@ namespace Alarma.AI.Reactions
         // Lo llama el editor sobre la pose de reposo: una parte con peso, forma y articulación por zona del cuerpo
         // (pelvis, abdomen, pecho, cabeza, brazos, antebrazos, muslos, piernas y pies), todas quietas hasta caer.
         public void Build(Animator body, Collider capsule, Collider[] poseContacts = null)
+            => Build(body, capsule, poseContacts, false);
+
+        public void BuildNative(Animator body, Collider capsule, Collider[] poseContacts = null) => Build(body, capsule, poseContacts, true);
+
+        private void Build(Animator body, Collider capsule, Collider[] poseContacts, bool useNativeRecovery)
         {
             animator = body; standing = capsule; standingContacts = poseContacts ?? Array.Empty<Collider>();
-            Transform Bone(string name) => body.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == name)
-                                           ?? throw new InvalidOperationException("Falta el hueso " + name + " en " + body.name);
+            nativeRecovery = useNativeRecovery;
+            var hierarchy = body.GetComponentsInChildren<Transform>(true);
+            Transform Bone(string name, HumanBodyBones human) => (body.isHuman ? body.GetBoneTransform(human)
+                : hierarchy.FirstOrDefault(t => t.name == name))
+                ?? throw new InvalidOperationException("Falta el hueso " + human + " en " + body.name);
             Vector3 right = body.transform.right;
             var parts = new List<Rigidbody>();
-            Rigidbody Part(string bone, string tip, float radius, float mass, Rigidbody parent, Vector2 twist, float swing, Vector3 twistAxis)
+            Rigidbody Part(Transform t, Transform tip, float radius, float mass, Rigidbody parent, Vector2 twist, float swing, Vector3 twistAxis)
             {
-                var t = Bone(bone);
                 var rigid = t.gameObject.AddComponent<Rigidbody>();
                 rigid.mass = mass; rigid.isKinematic = true; rigid.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
                 float scale = Mathf.Max(.0001f, t.lossyScale.x);
@@ -115,7 +163,7 @@ namespace Alarma.AI.Reactions
                 }
                 else
                 {
-                    Vector3 end = t.InverseTransformPoint(Bone(tip).position);
+                    Vector3 end = t.InverseTransformPoint(tip.position);
                     int axis = Mathf.Abs(end.x) > Mathf.Abs(end.y) ? (Mathf.Abs(end.x) > Mathf.Abs(end.z) ? 0 : 2) : (Mathf.Abs(end.y) > Mathf.Abs(end.z) ? 1 : 2);
                     var shape = t.gameObject.AddComponent<CapsuleCollider>();
                     shape.direction = axis; shape.center = end * .5f; shape.radius = radius / scale;
@@ -136,20 +184,31 @@ namespace Alarma.AI.Reactions
                 return rigid;
             }
             // Rodillas: doblar es girar positivo sobre el eje derecho del cuerpo; codos, negativo (regla de la mano izquierda).
-            var hips = Part("Body", "Abdomen", .14f, 10f, null, Vector2.zero, 0f, right);
-            var belly = Part("Abdomen", "Chest", .13f, 8f, hips, new Vector2(-20f, 20f), 15f, right);
-            var torso = Part("Chest", "Neck", .15f, 10f, belly, new Vector2(-20f, 20f), 15f, right);
-            Part("Head", null, .11f, 4f, torso, new Vector2(-35f, 35f), 30f, right);
-            foreach (string side in new[] { "L", "R" })
+            pelvis = Bone("Body", HumanBodyBones.Hips);
+            var abdomen = Bone("Abdomen", HumanBodyBones.Spine);
+            chest = Bone("Chest", HumanBodyBones.Chest);
+            var neck = Bone("Neck", HumanBodyBones.Neck);
+            head = Bone("Head", HumanBodyBones.Head);
+            var hips = Part(pelvis, abdomen, .14f, 10f, null, Vector2.zero, 0f, right);
+            var belly = Part(abdomen, chest, .13f, 8f, hips, new Vector2(-20f, 20f), 15f, right);
+            var torso = Part(chest, neck, .15f, 10f, belly, new Vector2(-20f, 20f), 15f, right);
+            Part(head, null, .11f, 4f, torso, new Vector2(-35f, 35f), 30f, right);
+            foreach (bool left in new[] { true, false })
             {
-                var arm = Part("UpperArm." + side, "LowerArm." + side, .05f, 2f, torso, new Vector2(-60f, 60f), 75f, right);
-                Part("LowerArm." + side, "Wrist." + side, .045f, 1.5f, arm, new Vector2(-130f, 5f), 10f, right);
-                var thigh = Part("UpperLeg." + side, "LowerLeg." + side, .075f, 6f, hips, new Vector2(-40f, 90f), 35f, right);
-                var shin = Part("LowerLeg." + side, "Foot." + side, .06f, 4f, thigh, new Vector2(-5f, 130f), 5f, right);
-                Part("Foot." + side, null, .06f, 1f, shin, new Vector2(-30f, 30f), 20f, right);
+                string side = left ? ".L" : ".R";
+                var upperArm = Bone("UpperArm" + side, left ? HumanBodyBones.LeftUpperArm : HumanBodyBones.RightUpperArm);
+                var lowerArm = Bone("LowerArm" + side, left ? HumanBodyBones.LeftLowerArm : HumanBodyBones.RightLowerArm);
+                var wrist = Bone("Wrist" + side, left ? HumanBodyBones.LeftHand : HumanBodyBones.RightHand);
+                var upperLeg = Bone("UpperLeg" + side, left ? HumanBodyBones.LeftUpperLeg : HumanBodyBones.RightUpperLeg);
+                var lowerLeg = Bone("LowerLeg" + side, left ? HumanBodyBones.LeftLowerLeg : HumanBodyBones.RightLowerLeg);
+                var foot = Bone("Foot" + side, left ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot);
+                var arm = Part(upperArm, lowerArm, .05f, 2f, torso, new Vector2(-60f, 60f), 75f, right);
+                Part(lowerArm, wrist, .045f, 1.5f, arm, new Vector2(-130f, 5f), 10f, right);
+                var thigh = Part(upperLeg, lowerLeg, .075f, 6f, hips, new Vector2(-40f, 90f), 35f, right);
+                var shin = Part(lowerLeg, foot, .06f, 4f, thigh, new Vector2(-5f, 130f), 5f, right);
+                Part(foot, null, .06f, 1f, shin, new Vector2(-30f, 30f), 20f, right);
             }
             bodies = parts.ToArray();
-            pelvis = Bone("Body"); head = Bone("Head"); chest = Bone("Chest");
             chestFront = chest.InverseTransformDirection(body.transform.forward);
         }
     }

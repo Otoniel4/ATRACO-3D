@@ -30,6 +30,7 @@ namespace Alarma.AI.Street
         private SidewalkVisit visit;
         private SidewalkVisit returningFrom;
         private PedestrianActor shopper;
+        private PedestrianPresentation presentation;
         private PedestrianSettings shopSettings;
         private readonly List<int> visitPath = new List<int>();
         private VisitPhase phase;
@@ -85,6 +86,8 @@ namespace Alarma.AI.Street
         }
 
         public void Configure(Animator body) => animator = body;
+
+        private void Awake() => presentation = GetComponent<PedestrianPresentation>();
 
         public void Begin(SidewalkGraph network, ITrafficSignals lights, int node, int seed)
             => Begin(network, lights, node, seed, null, Array.Empty<SidewalkVisit>(), null, 0);
@@ -502,7 +505,11 @@ namespace Alarma.AI.Street
 
         private static readonly float[] SidestepAngles = { 35f, -35f, 70f, -70f };
 
-        private void Animate(float speed) { if (animator != null) animator.SetFloat(SpeedParameter, speed); }
+        private void Animate(float speed)
+        {
+            if (presentation != null && presentation.UsesNativeWalk) presentation.WalkOnly(speed);
+            else if (animator != null && animator.isActiveAndEnabled) animator.SetFloat(SpeedParameter, speed);
+        }
         private void Turn(Vector3 direction)
         {
             if (direction.sqrMagnitude < .0001f) return;

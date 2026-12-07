@@ -4,12 +4,14 @@ namespace Alarma.Player.Items
 {
     // Sostiene el objeto elegido de la barra rápida: lo ubica frente al pecho según su forma de sostener (HoldPoseLibrary)
     // y lleva las manos a sus puntos de agarre con IK (Grip_R siempre; Grip_L si se toma con dos manos).
-    // Se balancea al caminar, baja el arma al correr y, al cambiar de objeto, lo saca desde la cadera.
+    // El agarre acompaña la locomoción y ajusta la pose según el objeto y su acción.
     // Corre después del Animator y antes del gesto de empujar puertas (orden 100), que puede tomar la mano derecha un momento.
     [DefaultExecutionOrder(90)]
     public sealed class HeldItemView : MonoBehaviour
     {
-        private const float EquipSeconds = .28f, WalkSpeed = 1.3f, RunSpeed = 3f, StepRate = 2.1f;
+        private const float EquipSeconds = .28f, RaiseSeconds = .12f, WalkSpeed = 1.3f, RunSpeed = 3f, StepRate = 2.1f;
+        private const float CarryClearance = .045f;
+        private const float PistolCarryWidth = .085f, MaxPistolClearance = .030f;
         private static readonly Vector3 Holster = new Vector3(.22f, -.55f, .04f); // al costado de la cadera
         [SerializeField] private PlayerInventory owner;
         [SerializeField, Tooltip("Componente que implementa ICharacterRig.")] private MonoBehaviour rigSource;
@@ -18,6 +20,7 @@ namespace Alarma.Player.Items
         private Inventory inventory;
         private GameObject held;
         private Transform gripRight, gripLeft;
+        private PistolGrip pistolGrip;
         private ItemDefinition shown;
         private ItemDefinition requested;
         private HandGripPose rightHand, leftHand;
@@ -27,6 +30,9 @@ namespace Alarma.Player.Items
         private Vector3 lastPosition;
         private float aimWeight, aimPitch;
         private ActionPose action;
+        private bool usingItem;
+        private float raisedWeight, aimPresentation;
+        private HeldPropMotion propMotion;
         private bool modelHidden;
         private Quaternion spinePose;
         private Transform posedSpine;
@@ -40,7 +46,7 @@ namespace Alarma.Player.Items
         // Apuntar (0–1) eleva el arma a la altura de los ojos e inclina según la cámara (grados, positivo = abajo).
         public void SetAim(float weight, float pitch) { aimWeight = Mathf.Clamp01(weight); aimPitch = Mathf.Clamp(pitch, -60f, 60f); }
         // Movimiento de la acción en curso (retroceso, palanca, lanzamiento), sumado a la pose.
-        public void SetAction(ActionPose pose) => action = pose;
+        public void SetAction(ActionPose pose, bool active = false) { action = pose; usingItem = active; }
         public void HideModel(bool hidden) => modelHidden = hidden;
 
         public void Configure(PlayerInventory playerInventory, ICharacterRig character, HoldPoseLibrary holdPoses)
@@ -87,7 +93,8 @@ namespace Alarma.Player.Items
         {
             var item = requested;
             if (held != null) Destroy(held);
-            held = null; gripRight = gripLeft = null; shown = item; equip = 0f;
+            held = null; gripRight = gripLeft = null; pistolGrip = null; shown = item; equip = raisedWeight = aimPresentation = 0f;
+            propMotion = default;
             if (item == null || item.HandModel == null) return;
             held = Instantiate(item.HandModel, transform);
             // El FBX trae su conversión Blender→Unity en la raíz (−90° X). No sustituirla por la pose.
@@ -95,6 +102,8 @@ namespace Alarma.Player.Items
             held.name = "En la mano: " + item.DisplayName;
             gripRight = Point(held, "Grip_R");
             gripLeft = Point(held, "Grip_L");
+            if (item.Id == "pistola" && gripRight != null)
+                pistolGrip = new PistolGrip(held.transform) { UseRocketboxHands = rightHand?.UsesRocketboxRig == true };
             SetLayer(held.transform, gameObject.layer);
         }
 
@@ -104,7 +113,9 @@ namespace Alarma.Player.Items
             boundPalm = rig.RightPalm;
             rightHand = boundPalm != null ? new HandGripPose(boundPalm, true) : null;
             leftHand = rig.LeftPalm != null ? new HandGripPose(rig.LeftPalm, false) : null;
-            equip = 0f;
+            if (pistolGrip != null) pistolGrip.UseRocketboxHands = rightHand?.UsesRocketboxRig == true;
+            equip = raisedWeight = aimPresentation = 0f;
+            propMotion = default;
         }
 
         private void Update() => RestoreHands();
@@ -135,23 +146,37 @@ namespace Alarma.Player.Items
             phase += speed * dt * StepRate;
             var pose = poses.Find(shown.HoldStyle);
             float drawn = Mathf.SmoothStep(0f, 1f, equip), walking = Mathf.Clamp01(speed / WalkSpeed);
+            bool pistol = pistolGrip != null;
+            if (pistol)
+            {
+                aimPresentation = PistolGrip.AdvanceRaise(aimPresentation, aimWeight, dt);
+                propMotion.Advance(stow ? 0f : aimWeight, dt);
+            }
+            float visualAim = pistol ? propMotion.Turn : aimWeight;
             // Balanceo de los pasos: un poco de lado y arriba-abajo, más fuerte al correr.
-            Vector3 sway = new Vector3(Mathf.Sin(phase) * .6f, -Mathf.Abs(Mathf.Cos(phase)), 0f) * pose.sway * walking * (1f + run) * (1f - .7f * aimWeight);
+            Vector3 sway = new Vector3(Mathf.Sin(phase) * .6f, -Mathf.Abs(Mathf.Cos(phase)), 0f) * pose.sway * walking * (1f + run) * (1f - .7f * visualAim);
             Vector3 offset = Vector3.Lerp(pose.offset, pose.runOffset, run) + shown.HoldOffset + sway;
-            Quaternion turn = Quaternion.Slerp(Quaternion.Euler(pose.euler), Quaternion.Euler(pose.runEuler), run) * Quaternion.Euler(shown.HoldEuler);
+            Quaternion holdTurn = Quaternion.Slerp(Quaternion.Euler(pose.euler), Quaternion.Euler(pose.runEuler), run) * Quaternion.Euler(shown.HoldEuler);
             // Apuntando: el arma sube a la línea de los ojos y gira con la inclinación de la cámara, alrededor del pecho.
-            Quaternion tilt = Quaternion.Euler(aimPitch * aimWeight, 0f, 0f);
-            offset = Vector3.Lerp(offset, Quaternion.Euler(aimPitch, 0f, 0f) * pose.aimOffset + shown.HoldOffset, aimWeight);
-            turn = Quaternion.Slerp(turn, Quaternion.Euler(aimPitch, 0f, 0f) * Quaternion.Euler(pose.aimEuler) * Quaternion.Euler(shown.HoldEuler), aimWeight);
+            Quaternion tilt = Quaternion.Euler(aimPitch * visualAim, 0f, 0f);
+            Quaternion aimTurn = Quaternion.Euler(aimPitch, 0f, 0f) * Quaternion.Euler(pose.aimEuler) * Quaternion.Euler(shown.HoldEuler);
+            offset = Vector3.Lerp(offset, Quaternion.Euler(aimPitch, 0f, 0f) * pose.aimOffset + shown.HoldOffset, visualAim);
             // La acción en curso se suma: desplazamiento en ejes del cuerpo (inclinado si se apunta) y giro en ejes del objeto.
             offset += tilt * action.Offset;
-            turn *= Quaternion.Euler(action.Euler);
+            Quaternion actionTurn = Quaternion.Euler(action.Euler);
+            Quaternion turn = Quaternion.Slerp(holdTurn, aimTurn, visualAim) * actionTurn;
             Quaternion body = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
             // Torso: lo inclina la acción (palanca, lanzamiento, colocar la termita) y, al apuntar, sigue a la cámara.
-            Vector3 aimLean = new Vector3(aimPitch * .35f * aimWeight, 0f, 0f) * drawn;
+            Vector3 aimLean = new Vector3(aimPitch * .35f * visualAim, 0f, 0f) * drawn;
             Vector3 lean = action.Lean * drawn + aimLean;
             // Con clip, el Animator ya inclinó el torso, agachó el cuerpo y movió la cabeza: aquí solo se suma la mira.
             Vector3 spineLean = action.BodyFromClip ? aimLean : lean;
+            bool humanoidShoulders = rightHand.IsHumanoid && rig.RightUpperArm != null && rig.LeftUpperArm != null;
+            if (humanoidShoulders && !action.BodyFromClip)
+            {
+                spineLean.y -= (pistol ? 4f * propMotion.Torso : 7f * visualAim) * drawn;
+                if (pistol) spineLean.z += 2.5f * propMotion.Arc * drawn;
+            }
             if (rig.Spine != null && spineLean.sqrMagnitude > .0001f)
             {
                 spinePose = rig.Spine.localRotation; posedSpine = rig.Spine;
@@ -160,39 +185,119 @@ namespace Alarma.Player.Items
             }
             // Las manos acompañan el giro del torso y la mitad de su inclinación.
             body = Quaternion.AngleAxis(lean.y, Vector3.up) * body;
-            Quaternion frame = body * Quaternion.Euler(lean.x * .5f, 0f, 0f);
-            Vector3 target = rig.Chest.position + frame * Vector3.Lerp(Holster, offset, drawn);
+            // El desplazamiento de apuntado ya lleva la inclinación de cámara.
+            Quaternion frame = body * Quaternion.Euler((lean.x - aimLean.x) * .5f, 0f, 0f);
+            Vector3 anchor = rig.Chest.position;
+            float relaxed = humanoidShoulders && !action.BodyFromClip ? drawn * (1f - visualAim) : 0f;
+            if (humanoidShoulders)
+            {
+                Vector3 shoulders = (rig.LeftUpperArm.position + rig.RightUpperArm.position) * .5f;
+                anchor.y += (shoulders.y - anchor.y) * (.52f * relaxed);
+                // En el CC5, Chest queda por debajo de los hombros. El punto visual acompaña el cuerpo al girar.
+                Vector3 shoulderAnchor = Vector3.Lerp(shoulders, rig.RightUpperArm.position, .48f);
+                anchor = Vector3.Lerp(anchor, shoulderAnchor, drawn * visualAim);
+            }
+            Vector3 target = anchor + frame * Vector3.Lerp(Holster, offset, drawn);
 
             bool firearmPose = shown.HoldStyle == HoldStyle.Pistol || shown.HoldStyle == HoldStyle.Long;
-            Vector3 fingersR = firearmPose ? Vector3.forward : pose.rightFingers.normalized;
-            Vector3 fingersL = firearmPose ? Vector3.forward : pose.leftFingers.normalized;
-            Vector3 normalR = GripNormal(fingersR, -Vector3.right), normalL = GripNormal(fingersL, Vector3.right);
+            bool compactCarry = rightHand.IsHumanoid && shown.HoldStyle == HoldStyle.Pistol
+                && shown.Category == ItemCategory.Weapon;
+            // En reposo y al desplazarse, el objeto corto acompaña la mano animada y la izquierda queda libre.
+            raisedWeight = pistol ? PistolGrip.AdvanceRaise(raisedWeight, usingItem ? 1f : 0f, dt)
+                : Mathf.MoveTowards(raisedWeight, usingItem ? 1f : aimWeight, dt / RaiseSeconds);
+            float raised = Mathf.SmoothStep(0f, 1f, raisedWeight);
+            float heldPose = compactCarry ? (pistol ? Mathf.Max(propMotion.Lift, raised) : raised) : 1f;
+            float actionSupport = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.32f, .92f, raisedWeight));
+            float supportPose = pistol ? Mathf.Max(propMotion.Join, actionSupport) : heldPose;
+            float leftWeight = Mathf.Max(TwoHanded(shown.HoldStyle) ? supportPose : 0f, action.LeftHand) * drawn;
+            var rightContact = pistolGrip?.RightContact(heldPose) ?? default;
+            Vector3 fingersR = pistolGrip != null ? rightContact.Fingers : firearmPose ? Vector3.forward : pose.rightFingers.normalized;
+            Vector3 fingersL = pistolGrip != null ? pistolGrip.LeftFingers : firearmPose ? Vector3.forward : pose.leftFingers.normalized;
+            Vector3 normalR = pistolGrip != null ? rightContact.PalmNormal : GripNormal(fingersR, Vector3.left);
+            Vector3 normalL = GripNormal(fingersL, Vector3.right);
             var item = held.transform;
-            Quaternion orientation = body * Quaternion.Slerp(Quaternion.Euler(80f, 0f, 0f), turn, drawn);
-            ItemForward = orientation * Vector3.forward;
+            Quaternion stowedTurn = Quaternion.Euler(80f, 0f, 0f);
+            Quaternion orientation = body * Quaternion.Slerp(stowedTurn, turn, drawn);
+            Quaternion directionTurn = pistol
+                ? Quaternion.Slerp(stowedTurn, Quaternion.Slerp(holdTurn, aimTurn, Mathf.SmoothStep(0f, 1f, aimPresentation)) * actionTurn, drawn)
+                : Quaternion.Slerp(stowedTurn, turn, drawn);
+            ItemForward = body * directionTurn * Vector3.forward;
             item.rotation = orientation * modelBasis;
-            item.position += target - GripRight(item);
+            float fittedAim = 0f;
+            if (pistol && gripLeft != null && leftHand != null)
+            {
+                // El objeto describe un arco corto. El contacto bilateral limita la extensión al final.
+                target += body * new Vector3(.045f, .075f, -.045f) * (propMotion.Arc * drawn);
+                Vector3 supportOffset = PistolSupport(orientation) - GripRight(item, orientation, rightContact.Offset);
+                if (visualAim > 0f)
+                {
+                    Vector3 focus = (body * Quaternion.Euler(aimPitch, 0f, 0f)) * Vector3.forward;
+                    if (pistolGrip.TryAimTarget(rig, rightHand, leftHand, orientation, rightContact, focus, supportOffset, out var fitted))
+                    {
+                        fittedAim = drawn * visualAim;
+                        target = Vector3.Lerp(target, fitted + frame * (shown.HoldOffset + tilt * action.Offset), fittedAim);
+                    }
+                }
+                // Los desplazamientos visuales también tienen que quedar al alcance de las dos muñecas.
+                if (leftWeight > .5f && pistolGrip.TryFitFinalContacts(rig, rightHand, leftHand, orientation,
+                        rightContact, supportOffset, target, out var sharedTarget))
+                    target = Vector3.Lerp(target, sharedTarget, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.5f, 1f, leftWeight)));
+            }
+            item.position += target - GripRight(item, orientation, rightContact.Offset);
             Vector3 right = body * Vector3.right;
+            float elbowOut = Mathf.Lerp(.45f, .19f, relaxed);
+            elbowOut = Mathf.Lerp(elbowOut, PistolGrip.AimElbowOut, fittedAim);
             rightHand.Capture(rig.RightUpperArm, rig.RightLowerArm);
-            TwoBoneIk.SolveHand(rig.RightUpperArm, rig.RightLowerArm, rightHand.Palm, target,
-                rightHand.WristRotation(orientation, fingersR, normalR), right * .45f + Vector3.down, drawn);
-            rightHand.Curl(drawn, firearmPose);
+            float carry = drawn * (1f - heldPose);
+            if (carry > 0f && rig.RightUpperArm != null)
+            {
+                Vector3 arm = rightHand.Palm.position - rig.RightUpperArm.position;
+                // Si el balanceo ya separó la mano de la chaqueta, no abre más el hombro.
+                float clearance = pistolGrip == null ? CarryClearance
+                    : Mathf.Clamp(PistolCarryWidth - Vector3.Dot(arm, right), 0f, MaxPistolClearance);
+                rig.RightUpperArm.rotation = Quaternion.FromToRotation(arm, arm + right * (clearance * carry))
+                    * rig.RightUpperArm.rotation;
+            }
+            float rightWeight = drawn * heldPose;
+            if (rightWeight > 0f)
+                TwoBoneIk.SolveHand(rig.RightUpperArm, rig.RightLowerArm, rightHand.Palm, target,
+                    rightHand.WristRotation(orientation, fingersR, normalR), right * elbowOut + Vector3.down, rightWeight);
             // El objeto sigue a la palma real: si el brazo no llega al punto, no queda flotando.
-            item.rotation = rightHand.ItemRotation(fingersR, normalR) * modelBasis;
-            item.position += rightHand.Palm.position - GripRight(item);
-            // Mano izquierda: siempre en los objetos de dos manos; en los de una mano, solo cuando la acción la pide.
-            float leftWeight = Mathf.Max(TwoHanded(shown.HoldStyle) ? 1f : 0f, action.LeftHand) * drawn;
+            Quaternion heldOrientation = rightHand.ItemRotation(fingersR, normalR);
+            item.rotation = heldOrientation * modelBasis;
+            item.position += rightHand.Palm.position - GripRight(item, heldOrientation, rightContact.Offset);
+            if (pistolGrip != null)
+            {
+                float contactDetail = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.75f, .98f, leftWeight));
+                float extremePitch = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(24f, 35f, Mathf.Abs(aimPitch)));
+                pistolGrip.UpdateFrame(contactDetail * (1f - extremePitch));
+                rightHand.FitToPistol(drawn, pistolGrip, rightContact.IndexCurl, rightContact.FingerPadding, rightContact.IndexSplay);
+            }
+            else rightHand.Curl(drawn, firearmPose);
+            // La mano de apoyo alcanza el objeto después de que sube la derecha.
             if (gripLeft != null && leftHand != null && leftWeight > .01f)
             {
                 leftHand.Capture(rig.LeftUpperArm, rig.LeftLowerArm);
-                TwoBoneIk.SolveHand(rig.LeftUpperArm, rig.LeftLowerArm, leftHand.Palm, gripLeft.position,
-                    leftHand.WristRotation(item.rotation * Quaternion.Inverse(modelBasis), fingersL, normalL),
-                    -right * .45f + Vector3.down, leftWeight);
-                leftHand.Curl(leftWeight, false);
+                Vector3 support = pistolGrip != null ? PistolSupport(heldOrientation) : gripLeft.position;
+                if (pistol)
+                    support += body * new Vector3(-.073f, -.09f, -.028f) * (1f - leftWeight);
+                TwoBoneIk.SolveHand(rig.LeftUpperArm, rig.LeftLowerArm, leftHand.Palm, support,
+                    leftHand.WristRotation(heldOrientation, fingersL, normalL),
+                    -right * elbowOut + Vector3.down, leftWeight);
+                if (pistol)
+                {
+                    float actionFlex = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.65f, 1f, Mathf.Max(actionSupport, action.LeftHand)));
+                    float closure = Mathf.Max(propMotion.SupportFlex, actionFlex) * drawn;
+                    leftHand.FitToPistol(closure, pistolGrip, padding: leftHand.UsesRocketboxRig ? .007f : .008f);
+                }
+                else leftHand.Curl(leftWeight, false);
             }
         }
 
-        private Vector3 GripRight(Transform item) => gripRight != null ? gripRight.position : item.position;
+        private Vector3 GripRight(Transform item, Quaternion orientation, Vector3 offset)
+            => (gripRight != null ? gripRight.position : item.position) + orientation * offset;
+
+        private Vector3 PistolSupport(Quaternion orientation) => gripLeft.position + orientation * pistolGrip.LeftOffset;
 
         private static bool TwoHanded(HoldStyle style)
             => style == HoldStyle.Pistol || style == HoldStyle.Long || style == HoldStyle.TwoHandTablet || style == HoldStyle.TwoHandCanister;

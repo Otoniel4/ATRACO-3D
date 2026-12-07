@@ -8,6 +8,7 @@ namespace Alarma.Police
     // Pistola del agente: aparece en la mano al apuntar, mira siempre al punto apuntado y dispara un rayo con
     // dispersión que daña a lo que implemente IDamageable. Usa los mismos efectos y el mismo canal de ruido que las
     // armas del jugador. No decide cuándo disparar: eso es del estado del agente.
+    [DefaultExecutionOrder(210)]
     public sealed class PoliceSidearm : MonoBehaviour
     {
         private static readonly Color Flash = new Color(1f, .82f, .4f), Trail = new Color(1f, .9f, .6f);
