@@ -7,6 +7,8 @@ namespace Alarma.Player.Items
     // Usa el objeto que se tiene en la mano: clic derecho apunta las armas (y apuntarle a alguien lo intimida, GDD 8.1),
     // clic izquierdo dispara o usa la herramienta. Reproduce la acción del objeto (ItemAction) cuadro a cuadro: su
     // animación se suma a la pose de HeldItemView y su efecto ocurre en el momento indicado. Corre antes que HeldItemView.
+    // Las armas con cargador (IMagazine) gastan una bala por disparo; vacías no disparan y R (o intentar disparar sin
+    // balas) recarga desde la reserva. Las balas las guarda AmmoPouch.
     [DefaultExecutionOrder(80)]
     public sealed class ItemUser : MonoBehaviour, IArmed
     {
@@ -24,6 +26,24 @@ namespace Alarma.Player.Items
         private float time, aim;
         private bool triggered;
         private IIntimidatable intimidated;
+        private IMagazine reloading; // arma que se está recargando (null si ninguna)
+        private ItemDefinition reloadingItem;
+        private ReloadMotion reloadMotion;
+        private float reloadTime;
+
+        // Balas de cada arma del jugador.
+        public AmmoPouch Ammo { get; } = new AmmoPouch();
+        public bool Reloading => reloading != null;
+        public float ReloadProgress => reloading != null ? Mathf.Clamp01(reloadTime) : 0f;
+
+        // Balas del arma que tiene en la mano (false si no es un arma con cargador).
+        public bool TryGetHeldRounds(out int loaded, out int reserve, out int magazine)
+        {
+            var item = view != null && view.Ready ? view.HeldItem : null;
+            if (item == null || !(item.Action is IMagazine gun)) { loaded = reserve = magazine = 0; return false; }
+            loaded = Ammo.Loaded(item, gun); reserve = Ammo.Reserve(item, gun); magazine = gun.Magazine;
+            return true;
+        }
 
         public float AimWeight => aim;
         // Acción en curso (null al terminar): la escucha el componente que mueve el Animator (ItemActionAnimator).
@@ -52,15 +72,19 @@ namespace Alarma.Player.Items
             }
         }
 
-        private void OnDisable() { Stop(); SetIntimidated(null); }
+        private void OnDisable() { Stop(); SetIntimidated(null); if (reloading != null) EndReload(); }
 
         private void Update()
         {
             var item = view.HeldItem;
             var action = item != null ? item.Action : null;
             bool ready = view.Ready && action != null;
-            if (view.HeldModel != contextModel) { Stop(); contextModel = view.HeldModel; context = contextModel != null ? NewContext(item) : null; }
+            if (view.HeldModel != contextModel) { Stop(); if (reloading != null) EndReload(); contextModel = view.HeldModel; context = contextModel != null ? NewContext(item) : null; }
             if (!ready && running != null) Stop();
+
+            if (reloading != null && (!ready || item != reloadingItem)) EndReload(); // cambió de objeto: se corta la recarga
+            if (ready && reloading == null && running == null && controls.ReloadPressed && action is IMagazine magazine) StartReload(item, magazine);
+            if (reloading != null) { Reload(); return; }
 
             bool aiming = ready && action.CanAim && controls.AimHeld;
             aim = Mathf.MoveTowards(aim, aiming ? 1f : 0f, Time.deltaTime * AimSpeed);
@@ -70,7 +94,7 @@ namespace Alarma.Player.Items
             if (running == null && ready && (controls.UsePressed || (controls.UseHeld && action.RepeatWhileHeld)))
             {
                 context.Aim = AimRay();
-                if (action.CanBegin(context)) Begin(action);
+                if (action.CanBegin(context) && HasRound(item, action)) Begin(action);
             }
             if (running == null) { view.SetAction(ActionPose.None); return; }
 
@@ -85,7 +109,54 @@ namespace Alarma.Player.Items
             bool again = running.RepeatWhileHeld && controls.UseHeld && ready;
             var finished = running;
             Stop();
-            if (again) Begin(finished);
+            if (again && HasRound(item, finished)) Begin(finished);
+        }
+
+        // Al empezar un disparo se gasta la bala. Sin balas en el cargador no dispara: recarga si hay reserva.
+        private bool HasRound(ItemDefinition item, ItemAction action)
+        {
+            if (!(action is IMagazine gun)) return true;
+            if (Ammo.Spend(item, gun)) return true;
+            if (controls.UsePressed)
+            {
+                if (Ammo.CanReload(item, gun)) StartReload(item, gun);
+                else Feedback?.Invoke("Sin balas");
+            }
+            return false;
+        }
+
+        private void StartReload(ItemDefinition item, IMagazine gun)
+        {
+            if (!Ammo.CanReload(item, gun))
+            {
+                Feedback?.Invoke(Ammo.Reserve(item, gun) > 0 ? "El cargador está lleno" : "Sin balas de repuesto");
+                return;
+            }
+            reloading = gun; reloadingItem = item; reloadTime = 0f;
+            reloadMotion = context != null ? new ReloadMotion(context) : null;
+            Feedback?.Invoke("Recargando…");
+        }
+
+        // Cambia el cargador (ReloadMotion: lo saca, trae otro y tira de la corredera); al terminar pasan las balas.
+        private void Reload()
+        {
+            aim = Mathf.MoveTowards(aim, 0f, Time.deltaTime * AimSpeed);
+            view.SetAim(aim, AimPitch());
+            SetIntimidated(null);
+            reloadTime += Time.deltaTime / reloading.ReloadSeconds;
+            if (context != null) context.Forward = view.ItemForward;
+            view.SetAction(reloadMotion != null ? reloadMotion.Step(Mathf.Clamp01(reloadTime)) : ActionPose.None, active: true);
+            if (reloadTime < 1f) return;
+            Ammo.Reload(reloadingItem, reloading);
+            EndReload();
+        }
+
+        private void EndReload()
+        {
+            reloadMotion?.Release();
+            reloadMotion = null;
+            reloading = null;
+            view.SetAction(ActionPose.None);
         }
 
         private void Begin(ItemAction action) { running = action; time = 0f; triggered = false; ActionChanged?.Invoke(action); }

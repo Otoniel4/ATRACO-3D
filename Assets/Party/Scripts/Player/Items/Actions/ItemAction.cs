@@ -14,6 +14,11 @@ namespace Alarma.Player.Items
         public Vector3 Offset, Euler, Lean;
         public float LeftHand;
         public bool BodyFromClip;
+        // Mano izquierda fuera del agarre de apoyo (recarga): un punto en el espacio del modelo en la mano (LeftOnItem, con
+        // su peso), la cintura donde van los cargadores (Pouch, 0–1) y un objeto que la mano lleva (LeftHeld).
+        public Vector3 LeftOnItem;
+        public float LeftOnItemWeight, Pouch;
+        public Transform LeftHeld;
         public static readonly ActionPose None = default;
     }
 

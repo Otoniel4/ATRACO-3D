@@ -19,7 +19,16 @@ namespace Alarma.Police
             Seconds = seconds;
         }
 
+        // Ruta de una patrulla que ya circula: sale desde el punto «point» del carril «link» en que va.
+        public static PoliceRoadRoute FromLane(RoadNetwork roads, int link, int point, Vector3 incident)
+            => Find(roads, roads.Point(link, point), incident, null, link, point);
+
+        // Ruta de una patrulla nueva: aparece en el carril libre más cercano a «station» y va al lugar.
         public static PoliceRoadRoute Find(RoadNetwork roads, Vector3 station, Vector3 incident, Func<Vector3, Quaternion, bool> canSpawn)
+            => Find(roads, station, incident, canSpawn, -1, -1);
+
+        private static PoliceRoadRoute Find(RoadNetwork roads, Vector3 station, Vector3 incident, Func<Vector3, Quaternion, bool> canSpawn,
+            int fixedLink, int fixedPoint)
         {
             station.y = incident.y = RoadNetwork.Height;
             int count = roads.LinkCount;
@@ -41,7 +50,7 @@ namespace Alarma.Police
                     Vector3 forward = (roads.Point(link, point + 1) - node).normalized;
                     if (forward.sqrMagnitude < .5f) continue;
                     float spawnDistance = (node - station).sqrMagnitude;
-                    if (spawnDistance < bestStart && canSpawn(node, Quaternion.LookRotation(forward)))
+                    if (fixedLink < 0 && spawnDistance < bestStart && canSpawn(node, Quaternion.LookRotation(forward)))
                     {
                         startLink = link; startPoint = point; bestStart = spawnDistance;
                     }
@@ -53,6 +62,7 @@ namespace Alarma.Police
                 }
                 if (arrival >= 0) arrivals.Add((link, arrival, nearest));
             }
+            if (fixedLink >= 0) { startLink = fixedLink; startPoint = fixedPoint; }
             if (startLink < 0 || arrivals.Count == 0) return null;
 
             var cost = new float[count];

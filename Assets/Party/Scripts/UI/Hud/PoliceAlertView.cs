@@ -5,40 +5,66 @@ using Alarma.UI.Map;
 
 namespace Alarma.UI.Hud
 {
-    // Aviso arriba al centro de la respuesta policial: cuenta regresiva mientras viene, llegada y retirada. Solo
-    // escucha el canal: no conoce a la central ni a los agentes.
+    // Respuesta policial: un indicador fijo bajo la vida (HudLayout) con luces rojo y azul que parpadean como una sirena
+    // y la cuenta regresiva mientras viene; «en la zona» al llegar, y se apaga al retirarse. Además, una tarjeta en el
+    // panel de avisos en cada cambio. Solo escucha el canal: no conoce a la central ni a los agentes.
     public sealed class PoliceAlertView : MonoBehaviour
     {
-        private const float Seconds = 4f;
+        private const string Key = "policia";
+        private static readonly Color Siren = new Color(.45f, .7f, 1f), Calm = new Color(.45f, .9f, .55f);
+        private static readonly Color Red = new Color32(235, 64, 64, 255), Blue = new Color32(70, 140, 255, 255);
         [SerializeField] private PoliceResponseChannel response;
+        [SerializeField] private NotificationFeed feed;
+        private GameObject badge;
+        private Image left, right;
         private Text label;
-        private float until;
 
-        public void Configure(PoliceResponseChannel channel) => response = channel;
+        public void Configure(PoliceResponseChannel channel, NotificationFeed notifications) { response = channel; feed = notifications; }
 
         private void Awake()
         {
-            var canvas = MapUi.Canvas("Aviso de policía", transform, 36);
-            label = MapUi.Label("Texto", canvas.transform, "", 30, new Color(.45f, .7f, 1f, 0f), TextAnchor.MiddleCenter);
-            MapUi.Place(label.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -230), new Vector2(0, -175));
+            var canvas = MapUi.Canvas("Policía", transform, 34);
+            var corner = Vector2.one;
+            var back = MapUi.Panel("Indicador", canvas.transform, new Color(0f, 0f, 0f, .6f));
+            badge = back.gameObject;
+            MapUi.Place(back.rectTransform, corner, corner, new Vector2(-HudLayout.Right - HudLayout.Width, HudLayout.PoliceBottom),
+                new Vector2(-HudLayout.Right, HudLayout.PoliceTop));
+            left = MapUi.Panel("Luz roja", back.transform, Red);
+            MapUi.Place(left.rectTransform, Vector2.zero, new Vector2(0, 1), Vector2.zero, new Vector2(6, 0));
+            right = MapUi.Panel("Luz azul", back.transform, Blue);
+            MapUi.Place(right.rectTransform, new Vector2(1, 0), Vector2.one, new Vector2(-6, 0), Vector2.zero);
+            label = MapUi.Label("Texto", back.transform, "", 16, MapUi.Paper, TextAnchor.MiddleCenter);
+            label.fontStyle = FontStyle.Bold;
+            MapUi.Place(label.rectTransform, Vector2.zero, Vector2.one, new Vector2(14, 0), new Vector2(-14, 0));
+            badge.SetActive(false);
         }
 
         private void OnEnable() { if (response != null) response.Raised += OnResponse; }
         private void OnDisable() { if (response != null) response.Raised -= OnResponse; }
 
-        private void OnResponse(PoliceResponse state)
-        {
-            label.text = state.Phase == PoliceResponsePhase.OnTheWay
-                ? (state.SecondsToArrive > 0 ? "Policía en camino · " + state.SecondsToArrive + " s" : "Policía en camino")
-                       : state.Phase == PoliceResponsePhase.OnScene ? "¡Llegó la policía!" : "La policía se retiró";
-            until = Time.unscaledTime + (state.Phase == PoliceResponsePhase.OnTheWay ? 1.6f : Seconds);
-        }
-
         private void Update()
         {
-            var color = label.color;
-            color.a = Mathf.Clamp01((until - Time.unscaledTime) / .6f);
-            label.color = color;
+            if (!badge.activeSelf) return;
+            bool on = Mathf.Repeat(Time.unscaledTime * 3f, 1f) < .5f;
+            left.color = on ? Red : new Color(Red.r, Red.g, Red.b, .2f);
+            right.color = on ? new Color(Blue.r, Blue.g, Blue.b, .2f) : Blue;
+        }
+
+        private void OnResponse(PoliceResponse state)
+        {
+            badge.SetActive(state.Phase != PoliceResponsePhase.Withdrawn);
+            if (state.Phase == PoliceResponsePhase.OnTheWay)
+            {
+                label.text = state.SecondsToArrive > 0 ? "POLICÍA EN CAMINO · " + state.SecondsToArrive + " s" : "POLICÍA LLEGANDO";
+                feed?.Post(Key, "Policía en camino",
+                    state.SecondsToArrive > 0 ? "Llega en " + state.SecondsToArrive + " s. Míralos en el minimapa." : "Ya casi llega.", Siren, 2f);
+            }
+            else if (state.Phase == PoliceResponsePhase.OnScene)
+            {
+                label.text = "POLICÍA EN LA ZONA";
+                feed?.Post(Key, "¡Llegó la policía!", "Te buscan armados: escóndete o huye.", Siren, 5f);
+            }
+            else feed?.Post(Key, "La policía se retiró", "Por ahora estás a salvo.", Calm, 5f);
         }
     }
 }

@@ -10,6 +10,7 @@ namespace Alarma.AI.CityLife
         private Vector3 previousPosition;
         private int walkRequestFrame = -1;
         private bool requestsWalk, walkBlending;
+        private float requestedSpeed;
         // Giro de la bolsa respecto del cuerpo en la pose de reposo, cuando cuelga bien de la mano.
         [SerializeField] private Quaternion bagRest = Quaternion.identity;
         private static readonly int Speed = Animator.StringToHash("Speed");
@@ -17,6 +18,7 @@ namespace Alarma.AI.CityLife
         private static readonly int Browse = Animator.StringToHash("Browse");
         private static readonly int Carry = Animator.StringToHash("Carry");
         public bool UsesNativeWalk => nativeWalk != null;
+        private const float RunFrom = 2.6f; // desde esta velocidad (m/s) corre en vez de caminar
 
         public void Configure(Animator target, GameObject shoppingBag) => Configure(target, shoppingBag, null);
 
@@ -34,10 +36,12 @@ namespace Alarma.AI.CityLife
             if (bag != null) bag.SetActive(false);
             if (SetNativeWalk(speed)) return;
             if (animator == null || !animator.isActiveAndEnabled) return;
-            bool moving = speed > .08f;
-            float blend = moving ? 1.6f : turning ? .68f : 0f;
+            bool moving = speed > .08f, running = speed > RunFrom;
+            // Rápido (huir) usa el clip de correr del Blend Tree (umbral 3,6 m/s), no el de caminar acelerado.
+            float gait = running ? 3.6f : 1.6f;
+            float blend = moving ? gait : turning ? .68f : 0f;
             animator.SetFloat(Speed, blend);
-            animator.speed = moving ? speed / 1.6f : turning ? .74f : 1f;
+            animator.speed = moving ? speed / gait : turning ? .74f : 1f;
             animator.SetFloat(Rate, speed);
             animator.SetBool(Browse, false);
             animator.SetBool(Carry, false);
@@ -66,6 +70,7 @@ namespace Alarma.AI.CityLife
             if (!nativeWalk) return false;
             walkRequestFrame = Time.frameCount;
             requestsWalk = speed > .08f;
+            requestedSpeed = speed;
             return true;
         }
 
@@ -93,10 +98,13 @@ namespace Alarma.AI.CityLife
                 if (requested || walkBlending)
                 {
                     // La zancada sigue el desplazamiento de este cuadro, sin contar alturas ni teletransportes.
+                    // Pidió ir rápido (huye): marcha de carrera con su zancada; si no, la caminata.
+                    bool running = requested && requestedSpeed > RunFrom;
                     float distance = displacement.magnitude;
                     float speed = requested && distance <= .3f && Time.deltaTime > 0f
-                        ? Mathf.Min(2.2f, distance / Time.deltaTime) : 0f;
-                    walkBlending = nativeWalk.AdvanceWalk(speed);
+                        ? Mathf.Min(running ? 6f : 2.2f, distance / Time.deltaTime) : 0f;
+                    if (running) { nativeWalk.Travel(speed, true); walkBlending = true; }
+                    else walkBlending = nativeWalk.AdvanceWalk(speed);
                 }
             }
             if (bag == null || !bag.activeSelf || bag.transform.parent == null) return;

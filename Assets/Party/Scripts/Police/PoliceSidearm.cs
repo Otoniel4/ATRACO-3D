@@ -1,6 +1,7 @@
 using UnityEngine;
 using Alarma.Core.Contracts;
 using Alarma.Core.Events;
+using Alarma.Core.Sensing;
 using Alarma.Player.Items;
 
 namespace Alarma.Police
@@ -12,6 +13,7 @@ namespace Alarma.Police
     public sealed class PoliceSidearm : MonoBehaviour
     {
         private static readonly Color Flash = new Color(1f, .82f, .4f), Trail = new Color(1f, .9f, .6f);
+        private const float ThroughCar = .6f; // parte del daño que llega a quien va dentro de un auto
         [SerializeField, Tooltip("Pistola en la mano (hija del agarre de la mano derecha).")] private Transform holder;
         [SerializeField] private Transform muzzle;
         [SerializeField] private NoiseChannel noise;
@@ -38,7 +40,9 @@ namespace Alarma.Police
             if (direction.sqrMagnitude > .01f) holder.rotation = Quaternion.LookRotation(direction);
         }
 
-        public void Fire(GameObject shooter)
+        // «target» es a quien apunta: si va dentro de un auto, la bala que pega en la carrocería que lo envuelve entra por
+        // el vidrio y lo hiere (la chapa frena parte del golpe).
+        public void Fire(GameObject shooter, GameObject target = null)
         {
             if (muzzle == null) return;
             Vector3 from = muzzle.position;
@@ -51,9 +55,15 @@ namespace Alarma.Police
             ItemEffects.Tracer(from, hit ? impact.point : from + direction * range, Trail);
             if (hit)
             {
-                var target = impact.collider.GetComponentInParent<IDamageable>();
-                target?.TakeDamage(settings.Damage, shooter);
-                ItemEffects.Impact(impact.point, impact.normal, impact.collider.transform, target == null);
+                var struck = impact.collider.GetComponentInParent<IDamageable>();
+                float damage = settings.Damage;
+                if (struck == null && target != null && SightLine.Encloses(impact.collider, aimPoint))
+                {
+                    struck = target.GetComponent<IDamageable>();
+                    damage *= ThroughCar;
+                }
+                struck?.TakeDamage(damage, shooter);
+                ItemEffects.Impact(impact.point, impact.normal, impact.collider.transform, struck == null);
             }
             if (noise != null) noise.Raise(from, settings.GunshotRadius, NoiseKind.Gunshot, shooter);
         }

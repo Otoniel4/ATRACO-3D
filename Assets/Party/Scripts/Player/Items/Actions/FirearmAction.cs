@@ -6,9 +6,10 @@ namespace Alarma.Player.Items
 {
     // Disparo de pistola, escopeta, rifle o táser: rayo desde la mira con dispersión (menor al apuntar), fogonazo,
     // trazador e impacto. Daña lo que implementa IDamageable; el táser no daña: aturde a un IItemTarget con su dardo.
-    // La escopeta mueve su corredera después de cada tiro.
+    // La escopeta mueve su corredera después de cada tiro. Tiene cargador y reserva limitados (IMagazine): las balas las
+    // cuenta AmmoPouch y la recarga la hace ItemUser.
     [CreateAssetMenu(menuName = "Alarma/Inventario/Acción: disparar", fileName = "Action_Firearm")]
-    public sealed class FirearmAction : ItemAction
+    public sealed class FirearmAction : ItemAction, IMagazine
     {
         [SerializeField, Min(0)] private float damage = 25f;
         [SerializeField, Min(1)] private float range = 60f;
@@ -19,12 +20,23 @@ namespace Alarma.Player.Items
         [SerializeField, Tooltip("Táser: dardo con cable que aturde en vez de dañar.")] private bool stun;
         [SerializeField, Tooltip("Pieza que va y vuelve después del tiro (Pump de la escopeta).")] private string pumpPart = "";
         [SerializeField] private float pumpTravel = .07f;
+        [SerializeField, Min(1), Tooltip("Balas por cargador.")] private int magazine = 12;
+        [SerializeField, Min(0), Tooltip("Balas de repuesto con las que se empieza.")] private int startingReserve = 36;
+        [SerializeField, Min(.2f), Tooltip("Segundos que tarda en recargar.")] private float reloadSeconds = 1.6f;
 
         public override bool CanAim => true;
+        public int Magazine => magazine;
+        public int StartingReserve => startingReserve;
+        public float ReloadSeconds => reloadSeconds;
 
         public void Configure(float hit, float reach, int shots, float hip, float aimed, bool stuns, string pump, Color light, Color trail)
         {
             damage = hit; range = reach; pellets = Mathf.Max(1, shots); hipSpread = hip; aimSpread = aimed; stun = stuns; pumpPart = pump; flash = light; tracer = trail;
+        }
+
+        public void ConfigureMagazine(int rounds, int reserve, float reload)
+        {
+            magazine = Mathf.Max(1, rounds); startingReserve = Mathf.Max(0, reserve); reloadSeconds = Mathf.Max(.2f, reload);
         }
 
         public override void Trigger(ItemActionContext context)
@@ -52,7 +64,10 @@ namespace Alarma.Player.Items
                 }
                 else
                 {
-                    hit.collider.GetComponentInParent<IDamageable>()?.TakeDamage(damage / pellets, context.User);
+                    // Con zonas (cabeza, torso, piernas) el daño depende de dónde pegó.
+                    var victim = hit.collider.GetComponentInParent<IDamageable>();
+                    if (victim is IHitPointDamageable zoned) zoned.TakeDamage(damage / pellets, context.User, hit.point);
+                    else victim?.TakeDamage(damage / pellets, context.User);
                     // Las personas (tienen Animator) no guardan agujeros: al moverse quedarían flotando en el aire.
                     bool person = hit.collider.GetComponentInParent<Animator>() != null || hit.collider.GetComponentInChildren<Animator>() != null
                                   || hit.collider.GetComponentInParent<IDamageable>() != null;

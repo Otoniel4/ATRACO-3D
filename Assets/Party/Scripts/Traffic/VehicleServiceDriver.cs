@@ -36,6 +36,10 @@ namespace Alarma.Traffic
         internal bool FuelDelivered => attendant != null && attendant.FuelDelivered;
         internal bool FuelPaid { get; private set; }
         public bool Walking => phase != Phase.Seated;
+        // Cuerpos y animador del conductor, para sacarlo del auto cuando lo roban (CarjackedDriver).
+        internal GameObject SeatedBody => seated;
+        internal GameObject WalkingBody => walking;
+        internal Animator WalkingAnimator => animator;
         public bool Completed { get; private set; }
         public bool Aborted { get; private set; }
         internal string ServiceIssue { get; private set; }

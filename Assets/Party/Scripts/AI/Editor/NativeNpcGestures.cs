@@ -202,16 +202,44 @@ namespace Alarma.AI.Editor
                 arm.End.rotation = Quaternion.RotateTowards(Quaternion.identity, swing, swingLimit) * arm.End.rotation;
             }
 
+            // Porrazo de arriba hacia abajo: sube la porra por encima del hombro con el torso girado atrás, la baja en
+            // diagonal hasta la altura del pecho del blanco (el contacto, en «contactAt»), sigue de largo cruzando el cuerpo
+            // y vuelve a la guardia. La mano izquierda se adelanta para equilibrar.
             internal void SwingBaton(float phase, float contactAt)
             {
-                float load = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0f, contactAt * .56f, phase));
-                float extend = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(contactAt * .56f, contactAt, phase));
-                float settle = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(contactAt, 1f, phase));
-                spine.rotation = Quaternion.AngleAxis((15f * load - 26f * extend) * settle, frame.up) * spine.rotation;
-                Arm(rightArm, 1, Vector3.Lerp(new Vector3(.14f, -.82f, .23f),
-                    Vector3.Lerp(new Vector3(.43f, .39f, -.16f), new Vector3(.12f, -.26f, .86f), extend), load * settle),
-                    true);
-                Arm(leftArm, -1, new Vector3(.19f, -.68f, .39f - .26f * extend * settle), false);
+                float windEnd = contactAt * .6f, follow = Mathf.Min(.95f, contactAt + .14f);
+                var guard = new Vector3(.14f, -.82f, .23f);
+                var raised = new Vector3(.30f, .80f, -.08f);
+                var contact = new Vector3(.02f, -.10f, .72f); // codo algo doblado: pega de cerca
+                var through = new Vector3(-.12f, -.50f, .50f);
+                Vector3 hand;
+                float twist, lean, t;
+                if (phase < windEnd)
+                {
+                    t = Mathf.SmoothStep(0f, 1f, phase / windEnd);
+                    hand = Vector3.Lerp(guard, raised, t); twist = 20f * t; lean = -6f * t;
+                }
+                else if (phase < contactAt)
+                {
+                    t = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(windEnd, contactAt, phase));
+                    hand = Vector3.Lerp(raised, contact, t) + Vector3.up * (.14f * Mathf.Sin(t * Mathf.PI)); // en arco, no en línea recta
+                    twist = Mathf.Lerp(20f, -24f, t); lean = Mathf.Lerp(-6f, 12f, t);
+                }
+                else if (phase < follow)
+                {
+                    t = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(contactAt, follow, phase));
+                    hand = Vector3.Lerp(contact, through, t); twist = Mathf.Lerp(-24f, -30f, t); lean = Mathf.Lerp(12f, 15f, t);
+                }
+                else
+                {
+                    t = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(follow, 1f, phase));
+                    hand = Vector3.Lerp(through, guard, t); twist = Mathf.Lerp(-30f, 0f, t); lean = Mathf.Lerp(15f, 0f, t);
+                }
+                spine.rotation = Quaternion.AngleAxis(twist, frame.up) * Quaternion.AngleAxis(lean, frame.right) * spine.rotation;
+                head.rotation = Quaternion.AngleAxis(-twist * .6f, frame.up) * Quaternion.AngleAxis(-lean * .5f, frame.right) * head.rotation;
+                Arm(rightArm, 1, hand, true);
+                float brace = Mathf.Clamp01(1f - Mathf.Abs(phase - contactAt) / .35f);
+                Arm(leftArm, -1, new Vector3(.19f, -.68f + .22f * brace, .39f + .12f * brace), false);
             }
 
             internal void Pose(ReactionPose pose, float phase)

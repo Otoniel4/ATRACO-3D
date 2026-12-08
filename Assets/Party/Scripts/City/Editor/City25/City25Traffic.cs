@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Alarma.Police;
+using Alarma.Police.Editor;
+using Alarma.Core.Editor;
 using Alarma.AI.CityLife;
 using UnityEditor;
 using UnityEngine;
@@ -13,7 +15,7 @@ namespace Alarma.City.Editor
     // Tráfico: red de carriles desde city_traffic.json y autos con conductor que comparten el reloj de los semáforos.
     internal static class City25Traffic
     {
-        private const int VehicleLayer = 28;
+        internal const int VehicleLayer = 28;
 
         private const int DriversPerModel = 3; // cada modelo sale con varios conductores distintos
 
@@ -43,11 +45,10 @@ namespace Alarma.City.Editor
             population.Configure(network, signals, cars, observer, serviceBays);
             if (police != null)
             {
-                var station = world.Places.Single(p => p.data.place.kind == "comisaria").instance;
                 var patrols = policeUniforms.Select((passenger, i) => Car(folder, "Car_Police", i,
                     policeUniforms[(i + 1) % policeUniforms.Length], passenger, null, police: true)).ToArray();
                 var transport = police.AddComponent<PolicePatrolTransport>();
-                transport.Configure(network, signals, patrols, observer, City25Kit.Part(station, "PatrolOrigin").position);
+                transport.Configure(network, signals, patrols, observer, PoliceAssets.Settings().CityPatrols, PoliceAssets.Settings().ExitCarSeconds); // de ronda y en servicio (PoliceDispatcher)
                 police.GetComponent<PoliceDispatcher>().UseTransport(transport);
             }
             return population;
@@ -77,8 +78,11 @@ namespace Alarma.City.Editor
                 float radius = wheels[0].GetComponentsInChildren<Renderer>(true).Where(t => t.name.StartsWith("Tire_", StringComparison.Ordinal)).Select(t => t.bounds.extents.y).DefaultIfEmpty(.34f).Max();
                 var driver = root.AddComponent<TrafficCar>(); driver.Configure(wheels, bounds.extents, radius);
                 var seated = Seat(root, driverModel, "Seat_Driver", true);
-                if (pedestrian != null && bounds.extents.x + Mathf.Abs(bounds.center.x) <= VehicleServiceBay.MaxHalfWidth
-                    && bounds.extents.z + Mathf.Abs(bounds.center.z) <= VehicleServiceBay.MaxHalfLength)
+                // Solo los autos cuyo conductor tiene cuerpo de peatón (puede bajar y huir) se pueden robar. Todos los civiles
+                // lo tienen, también pickups, SUV y furgonetas; los que no caben en una plaza de servicio igual no van a
+                // cargar combustible ni al taller (TrafficCar.CanVisitService mide el auto).
+                bool stealable = false;
+                if (pedestrian != null && HasParts(root, "Door_FL", "FuelInlet", "DoorAccess_FL", "Seat_Driver", "SteeringGrip", "CabinFloor"))
                 {
                     var walk = UnityEngine.Object.Instantiate(pedestrian, root.transform);
                     walk.name = "Conductor a pie";
@@ -92,14 +96,28 @@ namespace Alarma.City.Editor
                     service.Configure(seated, walk.gameObject, animator, walk.ConfigureReach(),
                         City25Kit.Part(model, "Door_FL"), City25Kit.Part(model, "FuelInlet"), City25Kit.Part(model, "DoorAccess_FL"));
                     driver.ConfigureServiceDriver(service);
+                    stealable = !police;
                 }
                 var rider = Seat(root, riderModel, "Seat_Passenger", false);
+                if (stealable)
+                {
+                    // Robar y manejar (E): el conductor sale arrastrado y huye; el auto pasa a física de ruedas.
+                    root.AddComponent<CarjackedDriver>().Configure(EventAssets.CrimeReports());
+                    var steeringWheel = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name.StartsWith("SteeringWheel", StringComparison.Ordinal));
+                    root.AddComponent<DrivableCar>().Configure(DrivingSettings(), wheels, radius, City25Kit.Part(root, "Seat_Driver"),
+                        City25Kit.Part(model, "SteeringGrip"), steeringWheel, City25Kit.Part(model, "Door_FL"), City25Kit.Part(model, "DoorAccess_FL"),
+                        City25Kit.Part(root, "CabinFloor").GetComponent<Renderer>(), rider);
+                }
                 if (police)
-                    root.AddComponent<PolicePatrolCrew>().Configure(City25Kit.Part(model, "Door_FR"),
-                        City25Kit.Part(model, "DoorAccess_FR"), seated, rider,
+                    root.AddComponent<PolicePatrolCrew>().Configure(City25Kit.Part(model, "Door_FR"), City25Kit.Part(model, "DoorAccess_FR"),
+                        City25Kit.Part(model, "Door_FL"), City25Kit.Part(model, "DoorAccess_FL"), seated, rider,
                         City25Kit.Part(model, "LightBarRed").GetComponent<Renderer>(), City25Kit.Part(model, "LightBarBlue").GetComponent<Renderer>());
                 else
+                {
                     root.AddComponent<CarAppearance>().Configure(AssetDatabase.LoadAssetAtPath<CarPalette>("Assets/Party/Data/CarPalette.asset"), true, City25Kit.PaintRenderers(root, id), rider);
+                    // Disparos cerca: bocina, apuro y, si queda atascado, el conductor baja y huye.
+                    root.AddComponent<TrafficPanic>().Configure(PanicSettings(), EventAssets.Noise());
+                }
                 var amber = City25Kit.WithMaterial(root.transform, "Alarma_Indicator");
                 // El auto mira a +Z: la izquierda es -X en su espacio local.
                 root.AddComponent<CarLights>().Configure(driver, City25Kit.WithMaterial(root.transform, "Alarma_TailLight"),
@@ -108,6 +126,36 @@ namespace Alarma.City.Editor
                 return PrefabUtility.SaveAsPrefabAsset(root, folder + "/Prefabs/Trafico_" + id + "_" + variant + ".prefab").GetComponent<TrafficCar>();
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        // Ajustes de manejo de los autos robados (Data/Vehicles/Conduccion.asset); se crea con los valores por defecto.
+        internal static CarDrivingSettings DrivingSettings()
+        {
+            const string folder = "Assets/Party/Data/Vehicles", path = folder + "/Conduccion.asset";
+            var settings = AssetDatabase.LoadAssetAtPath<CarDrivingSettings>(path);
+            if (settings != null) return settings;
+            if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder("Assets/Party/Data", "Vehicles");
+            settings = ScriptableObject.CreateInstance<CarDrivingSettings>();
+            AssetDatabase.CreateAsset(settings, path);
+            return settings;
+        }
+
+        private static bool HasParts(GameObject root, params string[] names)
+        {
+            var parts = root.GetComponentsInChildren<Transform>(true);
+            return names.All(name => parts.Any(t => t.name == name || t.name.StartsWith(name + ".", StringComparison.Ordinal)));
+        }
+
+        // Ajustes del pánico del tráfico (Data/Vehicles/PanicoTrafico.asset); se crea con los valores por defecto.
+        private static TrafficPanicSettings PanicSettings()
+        {
+            const string folder = "Assets/Party/Data/Vehicles", path = folder + "/PanicoTrafico.asset";
+            var settings = AssetDatabase.LoadAssetAtPath<TrafficPanicSettings>(path);
+            if (settings != null) return settings;
+            if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder("Assets/Party/Data", "Vehicles");
+            settings = ScriptableObject.CreateInstance<TrafficPanicSettings>();
+            AssetDatabase.CreateAsset(settings, path);
+            return settings;
         }
 
         private static void ValidateFrontDoors(GameObject model)

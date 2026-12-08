@@ -7,8 +7,8 @@ using Alarma.Core.Sets;
 namespace Alarma.AI.Security
 {
     // Cámara de seguridad de un local (Task 15): barre de lado a lado y, si dentro de su cono ve a alguien con un arma
-    // en la mano (IArmed, con línea de visión), lo sigue y va llenando su sospecha; al completarse avisa por el canal de
-    // denuncias, que oyen la policía y la interfaz. La luz del cono muestra qué mira y cuánto sospecha: verde, amarillo,
+    // en la mano o una bolsa de botín (Suspicious, con línea de visión), lo sigue y va llenando su sospecha; al completarse
+    // avisa por el canal de cámaras (CameraSightingChannel): no llama a la policía, la alarma la da el personal (StaffAlarm). La luz del cono muestra qué mira y cuánto sospecha: verde, amarillo,
     // rojo. Encuentra a los sospechosos por SuspectSet, igual que guardias y policías. Con red, decide solo el host.
     public sealed class SecurityCamera : MonoBehaviour, ISuspicionSource
     {
@@ -18,7 +18,7 @@ namespace Alarma.AI.Security
         [SerializeField, Tooltip("Parte que gira (el lente mira hacia su +Z).")] private Transform head;
         [SerializeField, Tooltip("Luz del cono de visión.")] private Light beam;
         [SerializeField] private SuspectSet suspects;
-        [SerializeField] private CrimeReportChannel reports;
+        [SerializeField] private CameraSightingChannel sightings;
         private Quaternion rest;
         private Transform watched;
         private float suspicion, phase, nextLook, nextReport;
@@ -26,9 +26,9 @@ namespace Alarma.AI.Security
         // Sospecha de 0 a 1: la lee la alerta del local (ShopAlert) por ISuspicionSource.
         public float Suspicion => suspicion;
 
-        public void Configure(SecurityCameraSettings cameraSettings, Transform turningHead, Light cone, SuspectSet set, CrimeReportChannel crimeReports)
+        public void Configure(SecurityCameraSettings cameraSettings, Transform turningHead, Light cone, SuspectSet set, CameraSightingChannel cameraSightings)
         {
-            settings = cameraSettings; head = turningHead; beam = cone; suspects = set; reports = crimeReports;
+            settings = cameraSettings; head = turningHead; beam = cone; suspects = set; sightings = cameraSightings;
         }
 
         private void Awake()
@@ -51,7 +51,7 @@ namespace Alarma.AI.Security
                 if (suspicion >= 1f && Time.time >= nextReport)
                 {
                     nextReport = Time.time + settings.ReportCooldown;
-                    if (reports != null) reports.Raise(watched.position, gameObject, CrimeReportSource.Camera);
+                    if (sightings != null) sightings.Raise(head.position, watched.position);
                 }
             }
             else
@@ -71,9 +71,8 @@ namespace Alarma.AI.Security
             foreach (var candidate in suspects.Items)
             {
                 if (candidate == null) continue;
-                var armed = candidate.GetComponent<IArmed>();
                 var seen = candidate.GetComponent<IDetectable>();
-                if (armed == null || !armed.WeaponDrawn || seen == null || !seen.IsDetectable) continue;
+                if (seen == null || !seen.IsDetectable || !Suspicious.Looks(candidate)) continue;
                 Vector3 to = seen.DetectionPoint.position - head.position;
                 // Mientras lo sigue, el cono es un poco más ancho: no lo pierde por un paso al costado.
                 float angle = settings.HalfAngle * (watched != null ? 1.3f : 1f);

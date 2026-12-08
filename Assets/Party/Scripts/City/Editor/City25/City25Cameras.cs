@@ -72,7 +72,7 @@ namespace Alarma.City.Editor
             cone.transform.localPosition = new Vector3(0f, .17f, .34f); // delante del lente
             cone.type = LightType.Spot; cone.shadows = LightShadows.None; cone.intensity = 6f;
             cone.range = settings.Range; cone.spotAngle = settings.HalfAngle * 2f; cone.color = new Color(.3f, 1f, .45f);
-            root.AddComponent<SecurityCamera>().Configure(settings, head, cone, EventAssets.Suspects(), EventAssets.CrimeReports());
+            root.AddComponent<SecurityCamera>().Configure(settings, head, cone, EventAssets.Suspects(), EventAssets.CameraSightings());
         }
 
         private static SecurityCameraSettings LoadOrCreateSettings()

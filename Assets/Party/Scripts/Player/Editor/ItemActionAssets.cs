@@ -67,6 +67,7 @@ namespace Alarma.Player.Editor
                 case FirearmAction gun:
                     var f = entry.firearm;
                     gun.Configure(f.damage, f.range, f.pellets, f.hipSpread, f.aimSpread, f.stun, f.pump, ToColor(f.flash), ToColor(f.tracer));
+                    gun.ConfigureMagazine(f.magazine, f.reserve, f.reload);
                     break;
                 case ToolAction tool:
                     tool.Configure(entry.tool.range, entry.tool.consume, entry.tool.rope, entry.tool.nothing, entry.tool.requireTarget);
@@ -137,7 +138,7 @@ namespace Alarma.Player.Editor
             }
         }
 
-        [Serializable] private sealed class FirearmData { public float damage, range, hipSpread, aimSpread; public int pellets = 1; public bool stun; public string pump = ""; public float[] flash, tracer; }
+        [Serializable] private sealed class FirearmData { public float damage, range, hipSpread, aimSpread, reload = 1.6f; public int pellets = 1, magazine = 12, reserve = 36; public bool stun; public string pump = ""; public float[] flash, tracer; }
         [Serializable] private sealed class ToolData { public float range = 1.5f; public bool consume, rope, requireTarget; public string nothing = ""; }
         [Serializable] private sealed class ThrowData { public string kind = "Smoke"; public float speed = 13f, fuse = 1.5f, radius = 6f; }
         [Serializable] private sealed class ChargeData { public float reach = 2f, fuse = 3f, burn = 6f; }

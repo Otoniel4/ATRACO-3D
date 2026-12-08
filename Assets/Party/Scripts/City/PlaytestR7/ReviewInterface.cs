@@ -1,11 +1,15 @@
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Alarma.Core.Contracts;
+using Alarma.Economy;
 using Alarma.UI.Hud;
+using Alarma.UI.MainMenu;
 using Alarma.UI.Map;
 using Alarma.UI.Pause;
+using Alarma.UI.Store;
 namespace Alarma.City.Playtest
 {
-    // Interfaz de la prueba: menú de pausa (Esc), mapa (M), inventario (Tab), minimapa, barra rápida, aviso de carga y la indicación para abrir puertas.
+    // Interfaz de la prueba: menú de inicio con la ciudad de fondo, menú de pausa (Esc), mapa (M), inventario (Tab), tienda de la banda (E en la pizarra), minimapa, barra rápida, aviso de carga y la indicación para abrir puertas.
     [DefaultExecutionOrder(120)]
     public sealed class ReviewInterface:MonoBehaviour
     {
@@ -27,35 +31,115 @@ namespace Alarma.City.Playtest
         [SerializeField] private PauseMenuScreen pause;
         [SerializeField] private InventoryScreen inventory;
         [SerializeField] private HotbarView hotbar;
+        [SerializeField] private ReviewInteraction objects;
+        [SerializeField] private LootView loot;
+        [SerializeField] private StoreScreen store;
+        [SerializeField] private BandMoneyView bandMoney;
+        [SerializeField] private BandEconomy band;
+        [SerializeField] private MainMenuScreen front;
+        [SerializeField] private MenuFlyover flyover;
+        [SerializeField] private ReviewCamera cameraRig;
+        [SerializeField, Tooltip("HUD que se esconde mientras está el menú de inicio.")] private GameObject[] hud = System.Array.Empty<GameObject>();
         private GUIStyle hint;
         private DoorKeyPrompt doorKey;
+        private InteractionPrompt objectKey;
         private Camera gameplayCamera;
         public void Configure(ReviewInput controls,ReviewPlayerMotor motor,IPlayableWorld playable,ReviewDoorInteraction access,CityMapScreen screen,CityMinimap corner,PauseMenuScreen menu,InventoryScreen backpack,HotbarView quick)
         {input=controls;player=motor;world=playable;worldSource=playable as MonoBehaviour;doors=access;map=screen;minimap=corner;pause=menu;inventory=backpack;hotbar=quick;}
-        private void OnEnable(){world??=worldSource as IPlayableWorld;if(map==null || pause==null || inventory==null)return;map.PlaceSelected+=Travel;map.Toggled+=OnMenuToggled;pause.Toggled+=OnMenuToggled;inventory.Toggled+=OnMenuToggled;pause.QuitRequested+=Quit;}
+        // Tecla E sobre objetos y valor de la bolsa de botín.
+        public void ConfigureLoot(ReviewInteraction interaction, LootView bagView) { objects = interaction; loot = bagView; }
+        // Tienda de la guarida, dinero de la banda en pantalla y «Nueva partida».
+        public void ConfigureEconomy(StoreScreen storeScreen, BandMoneyView bandView, BandEconomy economy) { store = storeScreen; bandMoney = bandView; band = economy; }
+        // Menú de inicio, su fondo animado (la cámara del juego recorre la ciudad) y el HUD que se esconde mientras tanto.
+        public void ConfigureMenu(MainMenuScreen startMenu, MenuFlyover background, ReviewCamera gameplayRig, GameObject[] hudRoots)
+        { front = startMenu; flyover = background; cameraRig = gameplayRig; hud = hudRoots; }
+        private bool AtStart => front != null && front.IsOpen;
+        private void OnEnable()
+        {
+            world??=worldSource as IPlayableWorld;
+            if(map==null || pause==null || inventory==null)return;
+            map.PlaceSelected+=Travel;map.Toggled+=OnMenuToggled;pause.Toggled+=OnMenuToggled;inventory.Toggled+=OnMenuToggled;pause.QuitRequested+=Quit;
+            pause.NewGameRequested+=NewGame;
+            if(store!=null)store.Toggled+=OnMenuToggled;
+            if(front!=null)
+            {
+                front.Toggled+=OnMenuToggled;front.PlayRequested+=Play;front.OptionsRequested+=pause.OpenOptions;front.QuitRequested+=Quit;
+                front.HostRequested+=OnlineUnavailable;front.JoinRequested+=OnJoin;
+            }
+        }
         private void Start()
         {
             doorKey = new DoorKeyPrompt(transform);
+            objectKey = new InteractionPrompt(transform);
             gameplayCamera = Camera.main;
             if (pause != null && player != null && player.TryGetComponent<ReviewCharacterView>(out var character))
                 pause.AddCharacterPage(RoleLabels, character.HasRole, character.SelectRole);
+            if (front != null) { front.Open(); if (flyover != null) flyover.Play(); }
         }
-        private void OnDisable(){doorKey?.Hide();if(map==null || pause==null || inventory==null)return;map.PlaceSelected-=Travel;map.Toggled-=OnMenuToggled;pause.Toggled-=OnMenuToggled;inventory.Toggled-=OnMenuToggled;pause.QuitRequested-=Quit;}
+        private void OnDisable()
+        {
+            doorKey?.Hide();objectKey?.Hide();
+            if(map==null || pause==null || inventory==null)return;
+            map.PlaceSelected-=Travel;map.Toggled-=OnMenuToggled;pause.Toggled-=OnMenuToggled;inventory.Toggled-=OnMenuToggled;pause.QuitRequested-=Quit;
+            pause.NewGameRequested-=NewGame;
+            if(store!=null)store.Toggled-=OnMenuToggled;
+            if(front!=null)
+            {
+                front.Toggled-=OnMenuToggled;front.PlayRequested-=Play;front.OptionsRequested-=pause.OpenOptions;front.QuitRequested-=Quit;
+                front.HostRequested-=OnlineUnavailable;front.JoinRequested-=OnJoin;
+            }
+        }
         private void Update()
         {
             if(input==null)return;
-            // Esc cierra primero el mapa o el inventario; si no hay nada abierto, abre o cierra el menú de pausa.
-            if(input.PausePressed){if(map.IsOpen)map.Close();else if(inventory.IsOpen)inventory.Close();else pause.Toggle();}
-            else if(input.MapPressed && !pause.IsOpen && !inventory.IsOpen)map.Toggle();
-            else if(input.InventoryPressed && !pause.IsOpen && !map.IsOpen)inventory.Toggle();
+            // En el menú de inicio, Esc solo cierra las opciones abiertas desde él.
+            if(AtStart){if(input.PausePressed && pause.IsOpen)pause.Close();return;}
+            // Esc cierra primero la tienda, el mapa o el inventario; si no hay nada abierto, abre o cierra el menú de pausa.
+            bool shopping=store!=null && store.IsOpen;
+            if(input.PausePressed){if(shopping)store.Close();else if(map.IsOpen)map.Close();else if(inventory.IsOpen)inventory.Close();else pause.Toggle();}
+            else if(input.MapPressed && !pause.IsOpen && !inventory.IsOpen && !shopping)map.Toggle();
+            else if(input.InventoryPressed && !pause.IsOpen && !map.IsOpen && !shopping)inventory.Toggle();
         }
         private void LateUpdate()
         {
-            if (input != null && input.Active && doors != null)
+            bool active = input != null && input.Active;
+            var focus = active && objects != null ? objects.Focus : null;
+            if (focus != null) objectKey?.Show(gameplayCamera, focus.PromptPoint, objects.Prompt, objects.Ready, objects.Progress);
+            else objectKey?.Hide();
+            if (active && focus == null && doors != null)
                 doorKey?.Show(gameplayCamera, doors.PromptWorldPosition, doors.PromptPressed, Time.unscaledDeltaTime);
             else doorKey?.Hide();
         }
-        private void OnMenuToggled(bool _){bool open=map.IsOpen || pause.IsOpen || inventory.IsOpen;input.SetMenu(open);minimap.SetVisible(!open);hotbar.SetVisible(!open);}
+        private void OnMenuToggled(bool _)
+        {
+            bool open=map.IsOpen || pause.IsOpen || inventory.IsOpen || (store!=null && store.IsOpen) || AtStart;
+            foreach(var part in hud)if(part!=null)part.SetActive(!AtStart);
+            input.SetMenu(open);minimap.SetVisible(!open);hotbar.SetVisible(!open);
+            if(loot!=null)loot.SetVisible(!open);
+            if(bandMoney!=null)bandMoney.SetVisible(!open);
+        }
+        // «Jugar»: se cierra el menú, la cámara vuelve detrás del jugador y aparece el HUD.
+        private void Play()
+        {
+            front.Close();
+            if(flyover!=null)flyover.Stop();
+            if(cameraRig!=null)cameraRig.ResetView(player.transform.eulerAngles.y);
+        }
+        // La conexión online llega con el prototipo de red (Task 02).
+        private void OnlineUnavailable()=>front.ShowOnlineMessage("El juego online todavía no está disponible. Llega con la próxima actualización.");
+        private void OnJoin(string code)=>OnlineUnavailable();
+        // Borra el guardado de la banda y vuelve a cargar la escena desde cero.
+        private void NewGame()
+        {
+            if(band!=null)band.ResetProgress();
+            Time.timeScale=1f;
+            var scene=SceneManager.GetActiveScene();
+#if UNITY_EDITOR
+            UnityEditor.SceneManagement.EditorSceneManager.LoadSceneInPlayMode(scene.path,new LoadSceneParameters(LoadSceneMode.Single));
+#else
+            SceneManager.LoadScene(scene.buildIndex);
+#endif
+        }
         private static void Quit()
         {
 #if UNITY_EDITOR
@@ -67,7 +151,7 @@ namespace Alarma.City.Playtest
         private void Travel(MapPlace place){player.Teleport(place.Position);map.Close();}
         private void OnGUI()
         {
-            if(world==null || map.IsOpen || pause.IsOpen || inventory.IsOpen)return;
+            if(world==null || map.IsOpen || pause.IsOpen || inventory.IsOpen || (store!=null && store.IsOpen) || AtStart)return;
             hint??=new GUIStyle(GUI.skin.box){fontSize=20,alignment=TextAnchor.MiddleCenter};
             if(!world.ReadyAt(player.transform.position))
                 GUI.Box(new Rect(Screen.width*.5f-210,Screen.height*.5f-35,420,70),world.LoadFailed?"No se pudo cargar una parte. Revisa Console.":"Preparando la zona...\nLa primera carga puede tardar.",hint);

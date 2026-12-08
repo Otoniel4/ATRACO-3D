@@ -15,6 +15,8 @@ namespace Alarma.Core.Editor
         public static CrimeReportChannel CrimeReports() => LoadOrCreate<CrimeReportChannel>("Denuncias");
 
         // Ruido de disparos y estallidos: lo avisan las armas y lo oyen los civiles (y más adelante guardias y alerta).
+        public static CameraSightingChannel CameraSightings() => LoadOrCreate<CameraSightingChannel>("Camaras");
+
         public static NoiseChannel Noise() => LoadOrCreate<NoiseChannel>("Ruido");
 
         // Respuesta policial: cuenta regresiva, llegada y retirada.
@@ -25,6 +27,15 @@ namespace Alarma.Core.Editor
 
         // A quiénes puede buscar la policía (los jugadores se anotan solos).
         public static SuspectSet Suspects() => LoadOrCreate<SuspectSet>("Sospechosos");
+
+        // Estrellas de búsqueda: las sube WantedTracker y las leen la central y la interfaz.
+        public static WantedLevelChannel Wanted() => LoadOrCreate<WantedLevelChannel>("NivelDeBusqueda");
+
+        // Policías y patrullas en servicio que se marcan en el minimapa y el mapa.
+        public static RadarContactSet Radar() => LoadOrCreate<RadarContactSet>("Radar");
+
+        // Vidas de guardias y policías que la interfaz dibuja sobre sus cabezas.
+        public static HealthBarSet HealthBars() => LoadOrCreate<HealthBarSet>("BarrasDeVida");
 
         private static T LoadOrCreate<T>(string name) where T : ScriptableObject
         {

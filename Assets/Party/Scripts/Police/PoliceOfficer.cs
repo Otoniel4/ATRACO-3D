@@ -1,8 +1,10 @@
 using System;
 using UnityEngine;
+using Alarma.AI.Security;
 using Alarma.AI.Reactions;
 using Alarma.Core.Contracts;
 using Alarma.Core.Sets;
+using Alarma.Core.Sensing;
 
 namespace Alarma.Police
 {
@@ -11,11 +13,12 @@ namespace Alarma.Police
     // ve), el movimiento (NpcFleeMotor), la postura (PoliceAnimator), la pistola (PoliceSidearm) y la caída (NpcRagdoll).
     // Encuentra a los sospechosos por el conjunto SuspectSet y los trata por sus interfaces (IDetectable, IArrestable):
     // no conoce al jugador. Con red, todo esto corre solo en el host.
-    public sealed class PoliceOfficer : MonoBehaviour, IDamageable
+    public sealed class PoliceOfficer : MonoBehaviour, IHitPointDamageable
     {
         private const int WorldMask = ~((1 << 29) | (1 << 30) | (1 << 31)); // lo que tapa la vista: todo menos personajes e interfaz
         private const float EyeHeight = 1.6f, LookInterval = .2f;
         [SerializeField] private PoliceSettings settings;
+        [SerializeField] private NpcVitality vitality;
         [SerializeField] private NpcFleeMotor motor;
         [SerializeField] private PoliceAnimator body;
         [SerializeField] private NpcRagdoll ragdoll;
@@ -39,20 +42,32 @@ namespace Alarma.Police
         public event Action<PoliceOfficer> Finished;
         // Lo mató un disparo: la central manda refuerzos.
         public event Action<PoliceOfficer> Killed;
+        // Arrestó a su sospechoso: la central decide si el caso se cierra.
+        public event Action<PoliceOfficer> Arrested;
         public bool Dead => state is DeadState;
 
-        public void Configure(PoliceSettings policeSettings, NpcFleeMotor movement, PoliceAnimator poses, NpcRagdoll fall, PoliceSidearm pistol, SuspectSet set)
+        public void Configure(PoliceSettings policeSettings, NpcFleeMotor movement, PoliceAnimator poses, NpcRagdoll fall, PoliceSidearm pistol, SuspectSet set,
+            NpcVitality health = null)
         {
-            settings = policeSettings; motor = movement; body = poses; ragdoll = fall; sidearm = pistol; suspects = set;
+            vitality = health; settings = policeSettings; motor = movement; body = poses; ragdoll = fall; sidearm = pistol; suspects = set;
         }
 
         // Sale hacia el lugar de la denuncia.
         public void Dispatch(Vector3 reported)
         {
             ragdoll.Restore(); // puede venir de la reserva después de morir
+            if (vitality != null) vitality.Restore();
+            motor.PushesDoors = true; // de servicio siempre va apurado: empuja las puertas en vez de abrirlas con la mano
             SetSuspect(null);
             LastKnown = reported;
             Change(new ArriveState());
+        }
+
+        // Llega en patrulla: baja del asiento «seat» por la puerta hasta «exit» y después sale hacia el lugar.
+        public void DispatchFromCar(Vector3 reported, Pose seat, Vector3 exit)
+        {
+            Dispatch(reported);
+            Change(new DisembarkState(seat, exit));
         }
 
         // Otra denuncia mientras trabaja: si no está viendo a nadie, va al lugar nuevo.
@@ -65,6 +80,22 @@ namespace Alarma.Police
             state.Enter(this);
         }
 
+        // Lo da por arrestado (lo llama CoverState al cumplir el tiempo encañonándolo) y avisa a la central.
+        internal void ReportArrest()
+        {
+            if (Arrestable == null || !Arrestable.CanBeArrested) return;
+            Arrestable.Arrest(gameObject);
+            Arrested?.Invoke(this);
+        }
+
+        // Caso cerrado: deja lo que esté haciendo y se retira sin perseguir a nadie. Los que encañonan al arrestado
+        // terminan de cubrirlo por su cuenta (CoverState) y los caídos siguen su caída.
+        public void StandDown()
+        {
+            if (state == null || Dead || state is CoverState) return;
+            Change(new LeaveState(caseClosed: true));
+        }
+
         public void Finish()
         {
             state?.Exit(this);
@@ -75,9 +106,13 @@ namespace Alarma.Police
         }
 
         // Un disparo lo mata desde cualquier estado; muerto no recibe más.
-        public void TakeDamage(float amount, GameObject instigator)
+        public void TakeDamage(float amount, GameObject instigator) => TakeDamage(amount, instigator, transform.position + Vector3.up * 1.2f);
+
+        // Cada disparo resta vida según la zona (la cabeza duele más); cae recién cuando se queda sin vida.
+        public void TakeDamage(float amount, GameObject instigator, Vector3 point)
         {
             if (state == null || Dead) return;
+            if (vitality != null && !vitality.Hit(amount, point, out _)) return;
             Change(new DeadState(instigator != null ? instigator.transform.position : transform.position - transform.forward));
             Killed?.Invoke(this);
         }
@@ -118,7 +153,7 @@ namespace Alarma.Police
             if (!target.IsDetectable) return false;
             Vector3 eye = transform.position + Vector3.up * EyeHeight, point = target.DetectionPoint.position;
             return (point - eye).sqrMagnitude <= settings.SightRange * settings.SightRange
-                   && !Physics.Linecast(eye, point, WorldMask, QueryTriggerInteraction.Ignore);
+                   && SightLine.Clear(eye, point, WorldMask); // dentro de un auto se lo ve por los vidrios
         }
 
         private void SetSuspect(GameObject suspect)

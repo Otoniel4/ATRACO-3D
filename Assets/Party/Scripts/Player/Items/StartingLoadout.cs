@@ -13,14 +13,6 @@ namespace Alarma.Player.Items
 
         public void Configure(ItemStack[] items, ItemDefinition[] quick) { backpack = items; hotbar = quick; }
 
-        public bool IncludeEquipment(ItemDefinition item)
-        {
-            if (Array.Exists(backpack, stack => !stack.IsEmpty && stack.Item.Id == item.Id)) return false;
-            Array.Resize(ref backpack, backpack.Length + 1);
-            backpack[backpack.Length - 1] = new ItemStack(item, 1);
-            return true;
-        }
-
         public void ApplyTo(Inventory inventory)
         {
             foreach (var stack in backpack)

@@ -1,25 +1,30 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using Alarma.Core.Sets;
 
 namespace Alarma.UI.Map
 {
     // Minimapa en la esquina: muestra el entorno del jugador con el norte arriba y la flecha girando hacia donde va.
+    // La policía en servicio aparece como puntos rojo y azul (RadarContactSet); la que está lejos, pegada al borde.
     public sealed class CityMinimap : MonoBehaviour
     {
         private const float IconSize = 25, ArrowSize = 32;
         [SerializeField] private CityMapDefinition map;
         [SerializeField] private Transform tracked;
         [SerializeField, Min(50), Tooltip("Metros visibles desde el jugador hasta el borde horizontal.")] private float radius = 145;
+        [SerializeField] private RadarContactSet radar;
+        private RadarBlips police;
         private readonly List<(MapPlace place, RectTransform icon)> icons = new List<(MapPlace, RectTransform)>();
         private RectTransform view, arrow;
         private RawImage ground;
         private GameObject root;
 
-        public void Configure(CityMapDefinition definition, Transform subject)
+        public void Configure(CityMapDefinition definition, Transform subject, RadarContactSet contacts)
         {
             map = definition;
             tracked = subject;
+            radar = contacts;
         }
 
         public void SetVisible(bool visible)
@@ -50,6 +55,7 @@ namespace Alarma.UI.Map
                 icon.anchorMin = icon.anchorMax = centerAnchor;
                 icons.Add((place, icon));
             }
+            police = new RadarBlips(radar, view);
             arrow = MapUi.Raw("Tú", view, map.PlayerIcon, ArrowSize).rectTransform;
             arrow.anchorMin = arrow.anchorMax = centerAnchor;
             var corner = Vector2.one;
@@ -75,6 +81,8 @@ namespace Alarma.UI.Map
                 if (icon.gameObject.activeSelf != inside) icon.gameObject.SetActive(inside);
                 if (inside) icon.anchoredPosition = local;
             }
+            police.Refresh(position => (map.Normalized(position) - center) * side, halfView);
+            arrow.SetAsLastSibling();
             arrow.localEulerAngles = new Vector3(0, 0, -tracked.eulerAngles.y);
         }
     }

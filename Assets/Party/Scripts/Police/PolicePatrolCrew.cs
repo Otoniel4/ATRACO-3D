@@ -2,26 +2,29 @@ using UnityEngine;
 
 namespace Alarma.Police
 {
+    // Lo que se ve de una patrulla: conductor y acompañante sentados, puertas delanteras, luces y sirena.
+    // Asiento 0: conductor (puerta izquierda); asiento 1: acompañante (puerta derecha). Cada puerta se abre y se cierra
+    // por su cuenta; al bajar un agente su figura sentada se oculta y al volver a subir (Board) aparece otra vez.
     public sealed class PolicePatrolCrew : MonoBehaviour
     {
-        [SerializeField] private Transform rightDoor, rightExit;
+        public const int Seats = 2;
+        [SerializeField] private Transform rightDoor, rightExit, leftDoor, leftExit;
         [SerializeField] private GameObject driver, passenger;
         [SerializeField] private Renderer red, blue;
         private static AudioClip sirenClip;
         private int emission;
         private MaterialPropertyBlock lamps;
         private AudioSource siren;
-        private Quaternion rightClosed;
-        private bool flashing, doorsOpen;
-        private float openAmount;
+        private Quaternion rightClosed, leftClosed;
+        private bool flashing;
+        private readonly bool[] open = new bool[Seats];
+        private readonly float[] amount = new float[Seats];
+        private readonly float[] closeAt = { float.PositiveInfinity, float.PositiveInfinity };
 
-        public Transform Exit => rightExit;
-
-        public void Configure(Transform right, Transform passengerExit,
+        public void Configure(Transform right, Transform passengerExit, Transform left, Transform driverExit,
             GameObject driverVisual, GameObject passengerVisual, Renderer redLight, Renderer blueLight)
         {
-            rightDoor = right;
-            rightExit = passengerExit;
+            rightDoor = right; rightExit = passengerExit; leftDoor = left; leftExit = driverExit;
             driver = driverVisual; passenger = passengerVisual;
             red = redLight; blue = blueLight;
         }
@@ -31,15 +34,23 @@ namespace Alarma.Police
             emission = Shader.PropertyToID("_EmissionColor");
             lamps = new MaterialPropertyBlock();
             rightClosed = rightDoor.localRotation;
+            leftClosed = leftDoor.localRotation;
         }
 
-        public void SetDispatch()
+        // Punto junto a la puerta donde queda parado el agente al bajar.
+        public Transform Exit(int seat) => seat == 0 ? leftExit : rightExit;
+        // Dónde está sentado el agente (la figura que se ve por la ventana).
+        public Vector3 SeatPoint(int seat) => (seat == 0 ? driver : passenger).transform.position;
+        public bool Occupied(int seat) => (seat == 0 ? driver : passenger).activeSelf;
+
+        // Sale de servicio con «crew» agentes a bordo (1: solo el conductor), luces y sirena.
+        public void SetDispatch(int crew)
         {
-            doorsOpen = false;
-            openAmount = 0f;
+            for (int i = 0; i < Seats; i++) { open[i] = false; amount[i] = 0f; closeAt[i] = float.PositiveInfinity; }
             rightDoor.localRotation = rightClosed;
+            leftDoor.localRotation = leftClosed;
             driver.SetActive(true);
-            passenger.SetActive(true);
+            passenger.SetActive(crew >= 2);
             flashing = true;
             if (siren == null)
             {
@@ -55,29 +66,61 @@ namespace Alarma.Police
             siren.Play();
         }
 
-        public void OpenDoors()
+        // Patrulla de ronda por la ciudad: dos agentes, luces apagadas y sin sirena.
+        public void Cruise()
         {
-            doorsOpen = true;
+            for (int i = 0; i < Seats; i++) { open[i] = false; amount[i] = 0f; closeAt[i] = float.PositiveInfinity; }
+            rightDoor.localRotation = rightClosed;
+            leftDoor.localRotation = leftClosed;
+            driver.SetActive(true);
+            passenger.SetActive(true);
+            flashing = false;
             siren?.Stop();
         }
 
-        public void CrewOutside()
+        // Pasa a servicio con los dos que ya van a bordo: luces y sirena.
+        public void Alarm() => SetDispatch(Seats);
+
+        // Llegó: apaga la sirena (las luces siguen) y abre las puertas de quienes van a bajar.
+        public void OpenDoors()
         {
-            passenger.SetActive(false);
-            doorsOpen = false;
+            siren?.Stop();
+            for (int i = 0; i < Seats; i++) open[i] = Occupied(i);
+        }
+
+        // El agente de ese asiento empieza a bajar: su figura sentada desaparece y la puerta se cierra cuando ya salió.
+        public void Leave(int seat, float closeAfter)
+        {
+            (seat == 0 ? driver : passenger).SetActive(false);
+            closeAt[seat] = Time.time + closeAfter;
+        }
+
+        // Vuelve a subir el conductor para irse (fin del servicio).
+        public void Board()
+        {
+            driver.SetActive(true);
+            for (int i = 0; i < Seats; i++) open[i] = false;
         }
 
         public void EndLights() => flashing = false;
 
         private void LateUpdate()
         {
-            openAmount = Mathf.MoveTowards(openAmount, doorsOpen ? 1f : 0f, Time.deltaTime * 2.8f);
-            float angle = Mathf.SmoothStep(0f, 54f, openAmount);
-            if (rightDoor != null)
-                rightDoor.localRotation = Quaternion.AngleAxis(-angle, rightDoor.parent.InverseTransformDirection(Vector3.up)) * rightClosed;
+            for (int i = 0; i < Seats; i++)
+                if (Time.time >= closeAt[i]) { open[i] = false; closeAt[i] = float.PositiveInfinity; }
+            for (int i = 0; i < Seats; i++)
+                amount[i] = Mathf.MoveTowards(amount[i], open[i] ? 1f : 0f, Time.deltaTime * (open[i] ? 2.8f : 1.6f));
+            // La derecha abre girando hacia la derecha y la izquierda hacia la izquierda (bisagra adelante).
+            Swing(leftDoor, leftClosed, Mathf.SmoothStep(0f, 58f, amount[0]));
+            Swing(rightDoor, rightClosed, -Mathf.SmoothStep(0f, 58f, amount[1]));
             bool redOn = flashing && Mathf.Repeat(Time.time * 4f, 2f) < 1f;
             Lamp(red, new Color(1f, .07f, .035f), redOn ? 6f : .08f);
             Lamp(blue, new Color(.07f, .29f, 1f), flashing && !redOn ? 6f : .08f);
+        }
+
+        private static void Swing(Transform door, Quaternion closed, float angle)
+        {
+            if (door != null) door.localRotation = Quaternion.AngleAxis(angle, door.parent.InverseTransformDirection(Vector3.up)) * closed;
         }
 
         private void Lamp(Renderer lens, Color color, float level)

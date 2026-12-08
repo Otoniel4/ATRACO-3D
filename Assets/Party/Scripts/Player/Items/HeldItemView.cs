@@ -13,6 +13,7 @@ namespace Alarma.Player.Items
         private const float CarryClearance = .045f;
         private const float PistolCarryWidth = .085f, MaxPistolClearance = .030f;
         private static readonly Vector3 Holster = new Vector3(.22f, -.55f, .04f); // al costado de la cadera
+        private static readonly Vector3 PouchPoint = new Vector3(-.15f, -.46f, .1f);  // portacargadores en el cinturón, adelante a la izquierda
         [SerializeField] private PlayerInventory owner;
         [SerializeField, Tooltip("Componente que implementa ICharacterRig.")] private MonoBehaviour rigSource;
         [SerializeField] private HoldPoseLibrary poses;
@@ -48,6 +49,7 @@ namespace Alarma.Player.Items
         // Movimiento de la acción en curso (retroceso, palanca, lanzamiento), sumado a la pose.
         public void SetAction(ActionPose pose, bool active = false) { action = pose; usingItem = active; }
         public void HideModel(bool hidden) => modelHidden = hidden;
+        private bool LeftAway => action.Pouch > .01f || action.LeftOnItemWeight > .01f;
 
         public void Configure(PlayerInventory playerInventory, ICharacterRig character, HoldPoseLibrary holdPoses)
         {
@@ -238,8 +240,9 @@ namespace Alarma.Player.Items
                         target = Vector3.Lerp(target, fitted + frame * (shown.HoldOffset + tilt * action.Offset), fittedAim);
                     }
                 }
-                // Los desplazamientos visuales también tienen que quedar al alcance de las dos muñecas.
-                if (leftWeight > .5f && pistolGrip.TryFitFinalContacts(rig, rightHand, leftHand, orientation,
+                // Los desplazamientos visuales también tienen que quedar al alcance de las dos muñecas
+                // (salvo cuando la izquierda soltó el arma para recargar).
+                if (leftWeight > .5f && !LeftAway && pistolGrip.TryFitFinalContacts(rig, rightHand, leftHand, orientation,
                         rightContact, supportOffset, target, out var sharedTarget))
                     target = Vector3.Lerp(target, sharedTarget, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.5f, 1f, leftWeight)));
             }
@@ -281,10 +284,20 @@ namespace Alarma.Player.Items
                 Vector3 support = pistolGrip != null ? PistolSupport(heldOrientation) : gripLeft.position;
                 if (pistol)
                     support += body * new Vector3(-.073f, -.09f, -.028f) * (1f - leftWeight);
-                TwoBoneIk.SolveHand(rig.LeftUpperArm, rig.LeftLowerArm, leftHand.Palm, support,
-                    leftHand.WristRotation(heldOrientation, fingersL, normalL),
+                Quaternion leftWrist = leftHand.WristRotation(heldOrientation, fingersL, normalL);
+                // Recarga: la mano va a un punto del arma (empuñadura, corredera) o baja a la cintura por el cargador.
+                if (action.LeftOnItemWeight > 0f)
+                    support = Vector3.Lerp(support, item.TransformPoint(action.LeftOnItem), action.LeftOnItemWeight);
+                if (action.Pouch > 0f)
+                {
+                    support = Vector3.Lerp(support, rig.Chest.position + body * PouchPoint, action.Pouch);
+                    leftWrist = Quaternion.Slerp(leftWrist, leftHand.WristRotation(body, Vector3.down, Vector3.right), action.Pouch);
+                }
+                TwoBoneIk.SolveHand(rig.LeftUpperArm, rig.LeftLowerArm, leftHand.Palm, support, leftWrist,
                     -right * elbowOut + Vector3.down, leftWeight);
-                if (pistol)
+                if (action.LeftHeld != null) action.LeftHeld.position = leftHand.Palm.position;
+                if (pistol && action.LeftHeld != null) leftHand.Curl(leftWeight, false); // cierra la mano sobre el cargador
+                else if (pistol)
                 {
                     float actionFlex = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.65f, 1f, Mathf.Max(actionSupport, action.LeftHand)));
                     float closure = Mathf.Max(propMotion.SupportFlex, actionFlex) * drawn;

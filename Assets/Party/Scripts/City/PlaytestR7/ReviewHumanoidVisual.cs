@@ -19,7 +19,7 @@ namespace Alarma.City.Playtest
         private ReviewCc5NativeMotion nativeMotion;
         private CivilianLocomotion bakedLocomotion;
         private float bakedSpeed;
-        private int torsoLayer, bodyLayer;
+        private int torsoLayer, bodyLayer, vehicleLayer;
         private bool nativeLocomotion;
         private ReviewFootPlant footPlant;
         private Quaternion previousFootHeading;
@@ -40,6 +40,7 @@ namespace Alarma.City.Playtest
             nativeLocomotion = bakedLocomotion != null || avatar.runtimeAnimatorController != null;
             torsoLayer = source.GetLayerIndex("Acciones torso");
             bodyLayer = source.GetLayerIndex("Acciones cuerpo");
+            vehicleLayer = source.GetLayerIndex(Alarma.Core.Contracts.CarRideAnimation.Layer);
             frame = transform.parent;
             var nodes = source.GetComponentsInChildren<Transform>(true);
             Transform Old(string name) => Array.Find(nodes, bone => bone.name == name);
@@ -167,7 +168,8 @@ namespace Alarma.City.Playtest
             if (nativeMotion != null)
                 nativeMotion.Apply(motor != null ? motor.Speed : 0f,
                     visualAnimator.GetCurrentAnimatorStateInfo(0).normalizedTime, AuthoredSprintBlend());
-            float fullWeight = !nativeLocomotion || (motor != null && motor.Blocked) ? 1f : LayerWeight(bodyLayer);
+            // Los clips de cuerpo entero (uso de objetos y autos) pasan del esqueleto del pack al cuerpo que se ve.
+            float fullWeight = !nativeLocomotion || (motor != null && motor.Blocked) ? 1f : Mathf.Max(LayerWeight(bodyLayer), LayerWeight(vehicleLayer));
             float upperWeight = Mathf.Max(fullWeight, LayerWeight(torsoLayer));
             if (upperWeight <= .001f) return;
             for (int i = 0; i < bones.Count; i++) locomotionRotations[i] = bones[i].target.rotation;
@@ -210,7 +212,7 @@ namespace Alarma.City.Playtest
             CopyPose();
             if (footPlant == null) return;
             bool grounded = motor.HasGroundContact && !motor.Blocked && !motor.HoldStill && !motor.FaceView
-                && !motor.DoorHandBusy && LayerWeight(bodyLayer) < .01f;
+                && !motor.DoorHandBusy && LayerWeight(bodyLayer) < .01f && LayerWeight(vehicleLayer) < .01f;
             if (bakedLocomotion != null)
             {
                 Vector2 contact = bakedLocomotion.WalkSupport;

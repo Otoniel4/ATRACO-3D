@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
+using Alarma.Core.Sets;
 
 namespace Alarma.UI.Map
 {
@@ -14,6 +15,8 @@ namespace Alarma.UI.Map
         [SerializeField] private Transform tracked;
         private readonly List<(MapPlace place, RectTransform icon)> icons = new List<(MapPlace, RectTransform)>();
         private RectTransform root, viewport, content, arrow, scaleBar, placeCard;
+        [SerializeField] private RadarContactSet radar;
+        private RadarBlips police;
         private RawImage placeIcon;
         private Text scaleLabel, placeName, placeDetail;
         private float zoom = 1;
@@ -26,10 +29,11 @@ namespace Alarma.UI.Map
         public event Action<bool> Toggled;
         public bool IsOpen => root != null && root.gameObject.activeSelf;
 
-        public void Configure(CityMapDefinition definition, Transform subject)
+        public void Configure(CityMapDefinition definition, Transform subject, RadarContactSet contacts)
         {
             map = definition;
             tracked = subject;
+            radar = contacts;
         }
 
         private void Start()
@@ -97,6 +101,7 @@ namespace Alarma.UI.Map
                 icon.anchorMin = icon.anchorMax = map.Normalized(place.Position);
                 icons.Add((place, icon));
             }
+            police = new RadarBlips(radar, content); // policía en servicio, rojo y azul
             arrow = MapUi.Raw("Tú", content, map.PlayerIcon, ArrowSize).rectTransform;
             PlaceLabel("Norte", viewport, "N", 18, MapUi.Accent, TextAnchor.MiddleCenter,
                 Vector2.one, Vector2.one, new Vector2(-54, -46), new Vector2(-12, -8));
@@ -222,7 +227,9 @@ namespace Alarma.UI.Map
                 scaleLabel.text = $"{meters} m";
             }
             scaleBar.sizeDelta = new Vector2(pixelsPerMeter * meters, 2f);
+            police.Refresh(position => (map.Normalized(position) - Vector2.one * .5f) * side, Vector2.zero);
             if (tracked == null) return;
+            arrow.SetAsLastSibling();
             arrow.anchorMin = arrow.anchorMax = map.Normalized(tracked.position);
             arrow.localEulerAngles = new Vector3(0, 0, -tracked.eulerAngles.y);
         }

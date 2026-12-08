@@ -1,43 +1,50 @@
 using UnityEngine;
-using UnityEngine.UI;
 using Alarma.Core.Events;
-using Alarma.UI.Map;
 
 namespace Alarma.UI.Hud
 {
-    // Aviso arriba al centro cuando alguien avisa a la policía (testigo, cámara o guardia). Solo escucha el canal de
-    // denuncias: no conoce a quien avisa ni a la policía.
+    // Convierte cada denuncia (testigo, cámara, guardia o alarma) en un aviso del panel de avisos. Solo escucha el canal
+    // de denuncias: no conoce a quien avisa ni a la policía.
     public sealed class CrimeAlertView : MonoBehaviour
     {
-        private const float Seconds = 5f;
+        private const float Seconds = 6f;
+        private static readonly Color Danger = new Color(1f, .36f, .3f);
         [SerializeField] private CrimeReportChannel reports;
-        private Text label;
-        private float until;
+        [SerializeField] private NotificationFeed feed;
 
-        public void Configure(CrimeReportChannel channel) => reports = channel;
+        [SerializeField] private CameraSightingChannel cameras;
 
-        private void Awake()
+        public void Configure(CrimeReportChannel channel, CameraSightingChannel sightings, NotificationFeed notifications)
         {
-            var canvas = MapUi.Canvas("Aviso de denuncia", transform, 36);
-            label = MapUi.Label("Texto", canvas.transform, "", 34, new Color(1f, .35f, .3f, 0f), TextAnchor.MiddleCenter);
-            MapUi.Place(label.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -170), new Vector2(0, -110));
+            reports = channel; cameras = sightings; feed = notifications;
         }
 
-        private void OnEnable() { if (reports != null) reports.Raised += OnReport; }
-        private void OnDisable() { if (reports != null) reports.Raised -= OnReport; }
+        private void OnEnable()
+        {
+            if (reports != null) reports.Raised += OnReport;
+            if (cameras != null) cameras.Raised += OnCamera;
+        }
+
+        private void OnDisable()
+        {
+            if (reports != null) reports.Raised -= OnReport;
+            if (cameras != null) cameras.Raised -= OnCamera;
+        }
+
+        // Todavía no hay policía: el personal puede dar la alarma si no lo impides.
+        private void OnCamera(CameraSighting sighting)
+        {
+            if (feed != null) feed.Post("camara", "Cámara de seguridad", "Te grabó una cámara: el personal puede dar la alarma.", Danger, Seconds);
+        }
 
         private void OnReport(CrimeReport report)
         {
-            label.text = report.Source == CrimeReportSource.Camera ? "¡Una cámara te vio: avisó a la policía!"
-                       : report.Source == CrimeReportSource.Guard ? "¡Guardia caído: su radio avisó a la policía!" : "¡Un testigo llamó a la policía!";
-            until = Time.unscaledTime + Seconds;
-        }
-
-        private void Update()
-        {
-            var color = label.color;
-            color.a = Mathf.Clamp01((until - Time.unscaledTime) / .6f);
-            label.color = color;
+            if (feed == null) return;
+            switch (report.Source)
+            {
+                case CrimeReportSource.Alarm: feed.Post("denuncia-alarma", "Alarma del local", "Sonó la alarma. La policía ya lo sabe.", Danger, Seconds); break;
+                default: feed.Post("denuncia-testigo", "Testigo", "Alguien llamó a la policía.", Danger, Seconds); break;
+            }
         }
     }
 }

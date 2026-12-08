@@ -28,7 +28,7 @@ namespace Alarma.AI.Reactions
     //   fondo o la amenaza le tapa la salida, no corre: se queda agachado hasta que la amenaza se vaya.
     // Percepción (ruido, mira, golpes), decisión (aquí), movimiento (NpcFleeMotor), postura (NpcReactionAnimator) y
     // caída (NpcRagdoll) están separados.
-    public sealed class NpcReactions : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IUseAnchor
+    public sealed class NpcReactions : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IUseAnchor, IVigilant
     {
         private const string ZipTies = "bridas", Taser = "taser";
         private const float OfferSeconds = 4f, LeaveSeconds = 25f;
@@ -43,7 +43,7 @@ namespace Alarma.AI.Reactions
         private NpcBravery bravery;
         private Transform threat;
         private Vector3 threatPoint;
-        private float timer, call;
+        private float timer, call, callSeconds;
         private bool reported;
         private IArmed armedThreat;
         private bool tiedBeforeFall;
@@ -55,6 +55,8 @@ namespace Alarma.AI.Reactions
         private bool trapped;      // no encontró por dónde irse: sigue agachado mientras la amenaza ande cerca
 
         public ReactionState State { get; private set; } = ReactionState.Leaving;
+        // El doble aparece porque la persona se asustó: ya no vigila su mostrador.
+        public bool Watching => false;
 
         public void Configure(NpcReactionSettings reactionSettings, NoiseChannel channel, NpcReactionAnimator animatorDriver, NpcFleeMotor flee, NpcRagdoll fall,
             CrimeReportChannel crimeReports, WitnessPhone witnessPhone)
@@ -67,6 +69,7 @@ namespace Alarma.AI.Reactions
         {
             bravery = new NpcBravery(Random.Range(settings.BraveryRange.x, settings.BraveryRange.y), settings.CowerBelow);
             sneaky = Random.value < settings.IndoorWitnessChance;
+            callSeconds = Random.Range(settings.CallSeconds.x, settings.CallSeconds.y); // cada testigo tarda distinto
         }
 
         // Lo avisa el civil original cuando es personal de un local (NpcReactionTrigger).
@@ -257,6 +260,8 @@ namespace Alarma.AI.Reactions
             }
         }
 
+        private bool SeesThreat() => Sightline.Clear(transform.position + Vector3.up * 1.5f, ThreatPosition + Vector3.up * 1.2f);
+
         private Vector3 ThreatPosition => threat != null ? threat.position : threatPoint;
 
         private void Update()
@@ -276,11 +281,12 @@ namespace Alarma.AI.Reactions
                 case ReactionState.Startled:
                     Face(ThreatPosition, dt);
                     if (Near(settings.WitnessMinDistance * .5f)) { Enter(ReactionState.Fleeing); break; }
-                    if (timer <= 0f) Enter(willFilm ? ReactionState.Recording : ReactionState.Fleeing);
+                    // Solo graba y llama quien ve al tirador: un disparo oído tras una pared (un escondite) no es una denuncia.
+                    if (timer <= 0f) Enter(willFilm && SeesThreat() ? ReactionState.Recording : ReactionState.Fleeing);
                     break;
                 case ReactionState.SneakRecording:
                     if (!ThreatDistracted()) { Enter(ReactionState.Cowering); break; } // lo miran: esconde el celular
-                    call += dt / settings.CallSeconds;
+                    call += dt / callSeconds;
                     if (phone != null) phone.Show(call, false);
                     if (call < 1f) break;
                     reported = true;
@@ -321,7 +327,7 @@ namespace Alarma.AI.Reactions
                 case ReactionState.Recording:
                     Face(ThreatPosition, dt);
                     if (Near(settings.WitnessMinDistance * .5f)) { Enter(ReactionState.Fleeing); break; } // la amenaza se le viene encima: corta y corre
-                    call += dt / settings.CallSeconds;
+                    call += dt / callSeconds;
                     if (phone != null) phone.Show(call, call >= settings.FilmShare);
                     // Primero graba con el celular en alto; después se lo lleva a la oreja y habla con la policía.
                     body.Show(call < settings.FilmShare ? ReactionPose.Grabar : ReactionPose.Llamar);

@@ -14,6 +14,7 @@ namespace Alarma.City.Playtest
         [SerializeField] private Transform player;
         [SerializeField] private ShopDoor[] doors = Array.Empty<ShopDoor>();
         [SerializeField] private ReviewSlidingDoor[] shutters = Array.Empty<ReviewSlidingDoor>();
+        [SerializeField, Tooltip("Si tiene un objeto enfocado, la E es para él y no para la puerta.")] private ReviewInteraction objects;
         private IPassageDoor[] passages;
         private ReviewPlayerMotor motor;
         private ReviewCharacterView view;
@@ -33,6 +34,8 @@ namespace Alarma.City.Playtest
             doors = hinged;
             shutters = sliding;
         }
+
+        public void YieldTo(ReviewInteraction interaction) => objects = interaction;
 
         private void Awake()
         {
@@ -66,7 +69,7 @@ namespace Alarma.City.Playtest
                 EndGesture();
             }
 
-            if (motor.FaceView) return;
+            if (motor.FaceView || objects != null && objects.Focus != null) return;
             var selected = FindDoor(position, velocity);
             if (selected == null) return;
             Vector3 outward = SideOf(selected, position);

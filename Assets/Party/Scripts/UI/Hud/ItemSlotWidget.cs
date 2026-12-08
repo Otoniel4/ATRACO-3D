@@ -53,11 +53,12 @@ namespace Alarma.UI.Hud
 
         // emptyLabel: lo que acepta el espacio cuando no tiene nada (en la barra rápida).
         // stowed: es el espacio elegido pero su objeto está guardado (se ve apagado).
-        public void Show(ItemStack stack, string emptyLabel, bool highlighted, bool stowed = false)
+        // «amount»: texto de la esquina en lugar de la cantidad (las balas de un arma, «12/36»).
+        public void Show(ItemStack stack, string emptyLabel, bool highlighted, bool stowed = false, string amount = null)
         {
             icon.texture = stack.IsEmpty ? null : stack.Item.Icon;
             icon.enabled = icon.texture != null;
-            count.text = stack.Count > 1 ? "x" + stack.Count : "";
+            count.text = amount ?? (stack.Count > 1 ? "x" + stack.Count : "");
             hint.text = stack.IsEmpty ? emptyLabel : (icon.enabled ? "" : stack.Item.DisplayName);
             line.enabled = highlighted && !stowed;
             frame.color = highlighted ? (stowed ? Stowed : Accent) : MapUi.Border;

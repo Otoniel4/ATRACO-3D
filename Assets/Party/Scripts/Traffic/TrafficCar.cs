@@ -8,13 +8,19 @@ namespace Alarma.Traffic
     // Conductor de un auto: sigue su carril, frena con calma antes de doblar o detenerse, pone el intermitente,
     // gira las ruedas delanteras en la curva y frena fuerte solo si algo se cruza (autos, peatones, jugador).
     [RequireComponent(typeof(Rigidbody))]
-    public sealed class TrafficCar : MonoBehaviour, IVehicleState
+    public sealed class TrafficCar : MonoBehaviour, IVehicleState, IVehicleAutopilot
     {
         private const float Acceleration = 2.2f, ComfortBrake = 2.8f, BrakeRate = 7f, StopWait = 1.2f, YieldSpeed = 4f;
         private const float TurnSpeed = 4.5f, MaxSteer = 32f, SignalDistance = 35f;
         private const float FollowingClearance = .85f, FollowingReaction = .45f;
+        // Con pánico: va más rápido, acelera más fuerte y se pega más al de adelante.
+        private const float PanicRush = 1.4f, PanicAcceleration = 1.8f, PanicClearance = .5f;
         private const float MergeLookSeconds = 2.5f, MergeFrontBuffer = 3f, MergeRearBuffer = 1f;
         private static readonly int Obstacles = (1 << 28) | (1 << 29) | (1 << 30); // autos, personajes y jugador
+        // Un jugador que se le para delante lo deja frenado mientras siga a HoldRadius m de la carrocería (el conductor se
+        // asusta y espera): así puede caminar hasta la puerta y robarlo.
+        private const int PlayerLayer = 30;
+        private const float HoldRadius = 3f;
 
         [SerializeField] private Transform[] wheels = System.Array.Empty<Transform>();
         [SerializeField] private float wheelRadius = .34f;
@@ -43,10 +49,12 @@ namespace Alarma.Traffic
         private Collider body;
         private int link, upcoming, index, turnSide;
         private int[] patrolRoute;
+        private bool pullingOver; // ya eligió dónde frenar
         private int patrolLinkIndex, patrolStop;
         private int reservedJunction = -1;
         private bool turning, mustStop, crossingGranted, clearingJunction;
-        private float speed, waited, nextScan, followingLimit, remaining, spin, steer, tailClearance;
+        private float speed, waited, nextScan, followingLimit, remaining, spin, steer, tailClearance, panicUntil;
+        private Collider holder; // jugador que lo hizo frenar
 #if UNITY_EDITOR
         private SignalLight reviewEntryLight;
         private float reviewGreenStop;
@@ -54,6 +62,19 @@ namespace Alarma.Traffic
 
         public bool Braking { get; private set; }
         public bool PatrolArrived { get; private set; }
+        // Con sirena (patrulla despachada): no espera luz, «pare» ni turno; entra al cruce si está libre, va 60 % más rápido
+        // y dobla más rápido.
+        public bool Emergency { get; private set; }
+        // Oyó disparos cerca (TrafficPanic): quiere salir de ahí. No espera la luz ni el turno, pero entra al cruce solo si
+        // está libre, como la patrulla. Las patrullas no entran en pánico.
+        public bool Panicked => panicUntil > Time.time && patrolRoute == null;
+
+        public void Panic(float seconds)
+        {
+            if (patrolRoute != null) return;
+            panicUntil = Mathf.Max(panicUntil, Time.time + seconds);
+            nextScan = 0f;
+        }
         public bool CanVisitService => serviceDriver != null && FitsServiceBay();
         internal bool CanVisitFuelStation => CanVisitService && serviceDriver.CanPayForFuel;
         public bool HasServiceDestination => bay != null;
@@ -68,6 +89,12 @@ namespace Alarma.Traffic
         }
 
         public void ConfigureServiceDriver(VehicleServiceDriver driver) => serviceDriver = driver;
+
+        // ---- IVehicleAutopilot: un jugador toma el auto (DrivableCar) ----
+        public float Speed => enabled ? speed : 0f;
+        // Deja de manejar: OnDisable suelta el cruce y la visita al servicio; Begin lo vuelve a poner en un carril.
+        public void HandOver() { speed = 0f; Braking = true; enabled = false; }
+        public void Resume() => enabled = true;
 
         private bool FitsServiceBay()
         {
@@ -103,6 +130,10 @@ namespace Alarma.Traffic
             EndVisit();
             patrolRoute = null;
             PatrolArrived = false;
+            Emergency = false;
+            pullingOver = false;
+            panicUntil = 0f;
+            holder = null;
             if (serviceDriver != null) serviceDriver.ResetWallet();
             network = roads; signals = lights; random = new System.Random(seed);
             body = GetComponent<Collider>();
@@ -125,14 +156,74 @@ namespace Alarma.Traffic
             patrolRoute = route;
             patrolLinkIndex = 0;
             patrolStop = stopPoint;
+            Emergency = true;
             Follow(route[0], fromPoint);
         }
+
+        // Frena lo antes posible sobre su carril (vio al sospechoso en el camino). Falla si está girando o no le alcanza
+        // el carril para frenar: se vuelve a pedir en el cuadro siguiente.
+        public bool PullOver()
+        {
+            if (patrolRoute == null || PatrolArrived || pullingOver || turning || visit != Visit.Road) return false;
+            float need = speed * speed / (2f * ComfortBrake) + 1f, ahead = Vector3.Distance(transform.position, path[index]);
+            for (int i = index; i < path.Count; i++)
+            {
+                if (i > index) ahead += Vector3.Distance(path[i - 1], path[i]);
+                if (ahead < need) continue;
+                patrolRoute = new[] { link };
+                patrolLinkIndex = 0;
+                patrolStop = roadStart + i;
+                pullingOver = true;
+                return true;
+            }
+            return false;
+        }
+
+        // Una patrulla que circulaba pasa a servicio sin saltar: sigue por su carril y después por «route» (que empieza en
+        // el carril actual) hasta el punto «stopPoint» del último tramo, con sirena. Falla si está girando o en una visita.
+        public bool Divert(int[] route, int stopPoint)
+        {
+            if (turning || visit != Visit.Road || route == null || route.Length == 0 || route[0] != link) return false;
+            EndVisit();
+            patrolRoute = route;
+            patrolLinkIndex = 0;
+            patrolStop = stopPoint;
+            PatrolArrived = false;
+            Emergency = true;
+            pullingOver = false;
+            Follow(link, Mathf.Max(roadStart, roadStart + index - 1));
+            return true;
+        }
+
+        // Punto del carril al que va ahora (para planear una ruta desde ahí); -1 si está girando.
+        public int Lane(out int point)
+        {
+            point = roadStart + index;
+            return turning ? -1 : link;
+        }
+
+        // Se detiene donde está (atascado en el camino): sus agentes bajan ahí y siguen a pie.
+        public void Halt()
+        {
+            if (patrolRoute == null || PatrolArrived) return;
+            if (!turning) patrolStop = Mathf.Max(roadStart, roadStart + index - 1);
+            speed = 0f;
+            Braking = PatrolArrived = true;
+            ReleaseJunction();
+        }
+
+        // Estado de la marcha para el registro de la consola.
+        public string Describe() => $"vel {speed:0.0} m/s, carril {link}, {(turning ? "girando" : $"punto {roadStart + index}")}"
+            + $", {(mustStop ? "espera el cruce" : "cruce libre")}, auto o persona delante: {(followingLimit < 50f ? $"sí (límite {followingLimit:0.0} m/s)" : "no")}";
 
         public void ResumeAfterPatrol()
         {
             if (!PatrolArrived || patrolRoute == null) return;
             patrolRoute = null;
             PatrolArrived = false;
+            Emergency = false;
+            pullingOver = false;
+            if (turning) { turning = false; Follow(upcoming, 0); return; } // se detuvo dentro de un cruce
             Follow(link, patrolStop);
         }
 
@@ -195,14 +286,18 @@ namespace Alarma.Traffic
             {
                 nextScan = Time.time + .1f;
                 followingLimit = turning && turnSide != 0 ? float.MaxValue : ScanFollowingSpeed();
+                if (HeldByPlayer()) followingLimit = 0f;
             }
             remaining = turning ? 0f : Remaining();
-            float cruise = network.Speed(link);
-            float target = turning ? (turnSide != 0 ? TurnSpeed : cruise * .8f) : cruise;
+            bool panicked = Panicked;
+            float rush = Emergency ? 1.6f : panicked ? PanicRush : 1f;
+            float cruise = network.Speed(link) * rush;
+            float turnSpeed = TurnSpeed * rush; // con sirena o con pánico dobla más rápido
+            float target = turning ? (turnSide != 0 ? turnSpeed : cruise * .8f) : cruise;
             bool stoppingForPatrol = patrolRoute != null && !turning && patrolLinkIndex == patrolRoute.Length - 1;
             float patrolDistance = stoppingForPatrol ? DistanceToPatrolStop() : float.PositiveInfinity;
             // Reduce de a poco para llegar a la curva a velocidad de giro, como un conductor real.
-            if (!turning && turnSide != 0) target = Mathf.Min(target, Mathf.Sqrt(TurnSpeed * TurnSpeed + 2f * ComfortBrake * remaining));
+            if (!turning && turnSide != 0) target = Mathf.Min(target, Mathf.Sqrt(turnSpeed * turnSpeed + 2f * ComfortBrake * remaining));
             if (!turning) target = Mathf.Min(target, LineSpeed(dt));
             if (bay != null)
             {
@@ -217,7 +312,7 @@ namespace Alarma.Traffic
             }
             if (stoppingForPatrol) target = Mathf.Min(target, Mathf.Sqrt(2f * ComfortBrake * patrolDistance));
             target = Mathf.Min(target, followingLimit);
-            float rate = target > speed ? Acceleration : (followingLimit <= .1f || speed - target > 2.5f ? BrakeRate : ComfortBrake);
+            float rate = target > speed ? Acceleration * (panicked ? PanicAcceleration : 1f) : (followingLimit <= .1f || speed - target > 2.5f ? BrakeRate : ComfortBrake);
             speed = Mathf.MoveTowards(speed, target, rate * dt);
             Braking = target < speed - .05f || (speed < .3f && target < .1f);
             float travel = speed * Mathf.Min(dt, .1f);
@@ -270,6 +365,7 @@ namespace Alarma.Traffic
 
         private bool CanRequestCrossing(LinkControl control, float toStop)
         {
+            if (Emergency || Panicked) return true; // con sirena o pánico no espera la luz: igual reserva el cruce solo si está libre
             if (control == LinkControl.Stop) return waited >= StopWait;
             if (control != LinkControl.Signal || signals == null) return true;
             SignalLight light = signals.Light(network.Signal(link), network.Axis(link));
@@ -290,7 +386,8 @@ namespace Alarma.Traffic
             Vector3 center = start + forward * ((ahead - behind) * .5f) + Vector3.up * .85f;
             Physics.SyncTransforms();
             if (OverlapMotion(center, new Vector3(halfSize.x + .08f, .75f, (ahead + behind) * .5f),
-                Quaternion.LookRotation(forward), Obstacles) || !network.Priority.TryCross(junction, link, control, this)) return false;
+                Quaternion.LookRotation(forward), Obstacles)
+                || !Emergency && !Panicked && !network.Priority.TryCross(junction, link, control, this)) return false; // con sirena o pánico no hace fila: entra si está libre
             reservedJunction = junction;
             return true;
         }
@@ -739,11 +836,12 @@ namespace Alarma.Traffic
                 followingHits, transform.rotation, look, Obstacles, QueryTriggerInteraction.Ignore);
             if (count == followingHits.Length) return 0f;
 
-            float limit = float.MaxValue;
+            float limit = float.MaxValue, clearance = Panicked ? PanicClearance : FollowingClearance;
             for (int i = 0; i < count; i++)
             {
                 RaycastHit hit = followingHits[i];
                 if (hit.transform.IsChildOf(transform)) continue;
+                if (hit.collider.gameObject.layer == PlayerLayer && patrolRoute == null && !Emergency) holder = hit.collider;
                 float leadSpeed = 0f;
                 Rigidbody other = hit.rigidbody;
                 if (other != null && other.TryGetComponent(out TrafficCar lead))
@@ -751,15 +849,26 @@ namespace Alarma.Traffic
                     float alignment = Vector3.Dot(lead.transform.forward, forward);
                     if (alignment > .9f) leadSpeed = lead.speed * alignment;
                 }
-                limit = Mathf.Min(limit, SafeFollowingSpeed(hit.distance, speed, leadSpeed));
+                limit = Mathf.Min(limit, SafeFollowingSpeed(hit.distance, speed, leadSpeed, clearance));
             }
             return limit;
         }
 
-        private static float SafeFollowingSpeed(float gap, float ownSpeed, float leadSpeed)
+        // Sigue frenado por el jugador mientras este esté cerca de la carrocería; si se aleja, vuelve a andar.
+        private bool HeldByPlayer()
         {
-            if (gap <= FollowingClearance) return 0f;
-            float brakingRoom = gap - FollowingClearance - ownSpeed * FollowingReaction;
+            if (holder == null) return false;
+            // Si sube a un auto o desaparece, su colisionador se apaga y ya no lo espera.
+            Vector3 local = transform.InverseTransformPoint(holder.transform.position);
+            if (holder.enabled && holder.gameObject.activeInHierarchy && Mathf.Abs(local.x) < halfSize.x + HoldRadius && Mathf.Abs(local.z) < halfSize.z + HoldRadius) return true;
+            holder = null;
+            return false;
+        }
+
+        private static float SafeFollowingSpeed(float gap, float ownSpeed, float leadSpeed, float clearance)
+        {
+            if (gap <= clearance) return 0f;
+            float brakingRoom = gap - clearance - ownSpeed * FollowingReaction;
             return Mathf.Sqrt(Mathf.Max(0f, leadSpeed * leadSpeed + 2f * ComfortBrake * brakingRoom));
         }
     }

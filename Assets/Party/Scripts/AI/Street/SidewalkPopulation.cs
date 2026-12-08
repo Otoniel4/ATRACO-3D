@@ -21,7 +21,7 @@ namespace Alarma.AI.Street
         [SerializeField] private SidewalkWalker[] variants;
         [SerializeField] private Transform observer;
         [SerializeField, Min(0)] private int budget = 64;
-        [SerializeField, Min(0)] private int shopVisitorBudget = 36;
+        [SerializeField, Min(0), Tooltip("Peatones que pueden estar visitando locales a la vez (los negocios se ven concurridos).")] private int shopVisitorBudget = 50;
         [SerializeField, Min(0)] private int neighbourhoodWalkers = 28;
         [SerializeField, Min(0f)] private float spawnNear = 30f, spawnFar = 120f, releaseDistance = 150f;
         [SerializeField] private SidewalkVisit[] visits = Array.Empty<SidewalkVisit>();

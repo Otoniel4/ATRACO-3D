@@ -101,8 +101,9 @@ namespace Alarma.AI.Pathing
         // Cabe una persona de pie en este punto (para no dar un paso dentro de algo que apareció después de calcular).
         public static bool Fits(Vector3 feet) => Fits(feet, ignoreLeaves: true);
 
-        internal static bool CanStep(Vector3 from, Vector3 feet, float radius, float height)
-            => Fits(feet, ignoreLeaves: false, radius, height) && Straight(from, feet, ignoreLeaves: false, radius, height);
+        // «throughDoors»: las hojas de las puertas no cuentan como obstáculo (quien camina las empuja al pasar).
+        internal static bool CanStep(Vector3 from, Vector3 feet, float radius, float height, bool throughDoors = false)
+            => Fits(feet, throughDoors, radius, height) && Straight(from, feet, throughDoors, radius, height);
 
         private static bool Fits(Vector3 feet, bool ignoreLeaves, float radius = BodyRadius, float height = BodyHeight)
         {

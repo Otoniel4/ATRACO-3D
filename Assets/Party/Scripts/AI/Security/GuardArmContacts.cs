@@ -4,6 +4,7 @@ using System.Linq;
 using Alarma.AI.Pathing;
 using Alarma.AI.Reactions;
 using UnityEngine;
+using Alarma.AI.CityLife;
 
 namespace Alarma.AI.Security
 {
@@ -127,27 +128,14 @@ namespace Alarma.AI.Security
             foreach (var segment in segments) if (segment.Shape != null) segment.Shape.enabled = false;
         }
 
+        // Decide si el cuerpo puede dar el paso: solo cuenta el torso de pie. Los brazos y la porra no frenan la marcha
+        // (en una puerta angosta se recogen solos en LateUpdate, como haría una persona); antes, la porra contra el
+        // marco dejaba al guardia clavado en la entrada.
         public bool AllowsMotion(Vector3 position, Quaternion rotation)
         {
-            if (!isActiveAndEnabled || !Active) return true;
+            if (!isActiveAndEnabled || !Active || (position - transform.position).sqrMagnitude <= .000001f) return true;
             Sync(ref moveSync);
-            Vector3 origin = transform.position;
-            Quaternion orientation = transform.rotation;
-            Quaternion inverse = Quaternion.Inverse(orientation);
-            float travel = (position - origin).magnitude + Quaternion.Angle(orientation, rotation) * Mathf.Deg2Rad * .55f;
-            int samples = Mathf.Max(1, Mathf.CeilToInt(travel / Step));
-            for (int i = 1; i <= samples; i++)
-            {
-                float t = (float)i / samples;
-                Vector3 at = Vector3.Lerp(origin, position, t);
-                Quaternion turn = Quaternion.Slerp(orientation, rotation, t) * inverse;
-                foreach (var segment in segments)
-                    if (Touches(at + turn * (segment.Start.position - origin), at + turn * (segment.Tip - origin), segment.Radius))
-                        return false;
-                if ((position - origin).sqrMagnitude > .000001f
-                    && Touches(at + Vector3.up * .42f, at + Vector3.up * 1.44f, standing.radius)) return false;
-            }
-            return true;
+            return !Touches(position + Vector3.up * .42f, position + Vector3.up * 1.44f, standing.radius);
         }
 
         private void LateUpdate()
@@ -237,7 +225,9 @@ namespace Alarma.AI.Security
             int count = Physics.OverlapCapsuleNonAlloc(start, end, radius, nearby, Solids, QueryTriggerInteraction.Ignore);
             if (count == nearby.Length) return true;
             for (int i = 0; i < count; i++)
-                if (nearby[i] != null && nearby[i].transform != transform && !nearby[i].transform.IsChildOf(transform)) return true;
+                // Las hojas de las puertas ceden al paso (NpcDoorPassage las abre): no frenan los brazos ni la porra.
+                if (nearby[i] != null && nearby[i].transform != transform && !nearby[i].transform.IsChildOf(transform)
+                    && PassageDoors.FromLeaf(nearby[i]) == null) return true;
             return false;
         }
 

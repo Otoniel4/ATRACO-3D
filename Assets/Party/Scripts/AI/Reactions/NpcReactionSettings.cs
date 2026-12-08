@@ -36,8 +36,8 @@ namespace Alarma.AI.Reactions
         public float StaffStayDistance { get; private set; } = 15f;
         [field: SerializeField, Tooltip("Distancia mínima a la amenaza para animarse a grabar; si la amenaza se acerca a la mitad, corta y huye.")]
         public float WitnessMinDistance { get; private set; } = 7f;
-        [field: SerializeField, Tooltip("Segundos que tarda la llamada a la policía (la barra sobre el testigo).")]
-        public float CallSeconds { get; private set; } = 6f;
+        [field: SerializeField, Tooltip("Segundos que tarda la llamada a la policía (la barra sobre el testigo): cada testigo, al azar entre x e y.")]
+        public Vector2 CallSeconds { get; private set; } = new Vector2(5f, 6f);
         [field: SerializeField, Range(0f, 1f), Tooltip("Parte de la llamada que pasa grabando con el celular en alto; el resto lo tiene en la oreja.")]
         public float FilmShare { get; private set; } = .45f;
         [field: SerializeField, Tooltip("Dentro de un local, si el camino a la salida mide más que esto (está al fondo), no corre: se queda agachado.")]
@@ -45,7 +45,7 @@ namespace Alarma.AI.Reactions
         [field: SerializeField, Tooltip("Tampoco corre si ese camino pasa a menos de esta distancia de la amenaza (le tapa la salida).")]
         public float ExitClearance { get; private set; } = 2f;
         [field: SerializeField] public float RunSpeed { get; private set; } = 4.6f;
-        [field: SerializeField] public float WalkSpeed { get; private set; } = 1.5f;
+        [field: SerializeField] public float WalkSpeed { get; private set; } = 1.3f;
         [field: SerializeField, Tooltip("Segundos corriendo antes de seguir caminando lejos.")]
         public float FleeSeconds { get; private set; } = 8f;
         [field: SerializeField, Tooltip("Segundos agachado pidiendo piedad (al azar entre los dos).")]

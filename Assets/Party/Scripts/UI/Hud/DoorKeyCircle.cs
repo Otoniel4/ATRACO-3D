@@ -10,9 +10,9 @@ namespace Alarma.UI.Hud
         private const int TextureSize = 128;
         private const float CanvasSize = 54f;
         private const float Radius = CanvasSize * .39f;
-        private static Sprite discSprite, ringSprite;
+        private static Sprite discSprite, ringSprite, bandSprite;
 
-        private readonly Image arc, pulse;
+        private readonly Image arc, pulse, track, progress;
         private float reveal = -1f, lastPress = -2f;
 
         public DoorKeyCircle(RectTransform key)
@@ -20,6 +20,7 @@ namespace Alarma.UI.Hud
             // Los sprites se generan una vez. Image dibuja la cara, el recorte radial y el pulso.
             if (discSprite == null) discSprite = CreateSprite("Disco de puerta", DiscPixel);
             if (ringSprite == null) ringSprite = CreateSprite("Aro de puerta", RingPixel);
+            if (bandSprite == null) bandSprite = CreateSprite("Aro de avance", BandPixel);
 
             MakeImage("Disco", key, discSprite);
             arc = MakeImage("Aro", key, ringSprite);
@@ -28,6 +29,16 @@ namespace Alarma.UI.Hud
             arc.fillOrigin = (int)Image.Origin360.Bottom;
             arc.fillClockwise = false;
             pulse = MakeImage("Pulso", key, ringSprite);
+            // Avance de una acción larga: un aro grueso que se llena desde arriba en el sentido del reloj.
+            track = MakeImage("Aro de avance (fondo)", key, bandSprite);
+            track.color = new Color(0f, 0f, 0f, .45f);
+            progress = MakeImage("Aro de avance", key, bandSprite);
+            progress.type = Image.Type.Filled;
+            progress.fillMethod = Image.FillMethod.Radial360;
+            progress.fillOrigin = (int)Image.Origin360.Top;
+            progress.fillClockwise = true;
+            progress.color = MapUi.Accent;
+            ShowProgress(-1f);
             Animate(0f, -1f);
         }
 
@@ -47,6 +58,14 @@ namespace Alarma.UI.Hud
             var tint = MapUi.Accent;
             tint.a = press * .55f;
             pulse.color = tint;
+        }
+
+        // 0–1 llena el aro de avance alrededor de la tecla; negativo lo oculta.
+        public void ShowProgress(float amount)
+        {
+            bool shown = amount >= 0f;
+            track.enabled = progress.enabled = shown;
+            if (shown) progress.fillAmount = Mathf.Clamp01(amount);
         }
 
         private static Image MakeImage(string name, Transform parent, Sprite sprite)
@@ -97,6 +116,14 @@ namespace Alarma.UI.Hud
             float radius = point.magnitude;
             return new Color(1f, 1f, 1f, Mathf.InverseLerp(Radius - 1.75f, Radius - 1.45f, radius)
                 * Feather(radius, Radius + .25f, Radius + 1.05f));
+        }
+
+        // Banda de 4 px por fuera del disco: más visible que el aro fino de la tecla.
+        private static Color BandPixel(Vector2 point)
+        {
+            float radius = point.magnitude;
+            return new Color(1f, 1f, 1f, Mathf.InverseLerp(Radius + .6f, Radius + 1.1f, radius)
+                * Feather(radius, Radius + 4.4f, Radius + 5f));
         }
 
         private static float Feather(float value, float inner, float outer) => 1f - Mathf.InverseLerp(inner, outer, value);

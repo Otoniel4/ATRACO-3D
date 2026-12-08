@@ -4,7 +4,8 @@ using UnityEngine;
 namespace Alarma.Core.Events
 {
     // Scream: el grito de alguien a quien le apuntan; asusta menos que un disparo y se oye más cerca.
-    public enum NoiseKind { Gunshot, Explosion, Scream }
+    // Breakage: vidrio roto, palanca o taladro; se oye como un golpe fuerte.
+    public enum NoiseKind { Gunshot, Explosion, Scream, Breakage }
 
     // Un ruido fuerte en el mundo: dónde, hasta dónde se oye y quién lo hizo.
     public readonly struct NoiseEvent

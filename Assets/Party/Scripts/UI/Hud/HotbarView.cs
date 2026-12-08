@@ -1,23 +1,30 @@
 using UnityEngine;
 using UnityEngine.UI;
+using Alarma.Core.Contracts;
 using Alarma.Player.Items;
 using Alarma.UI.Map;
 
 namespace Alarma.UI.Hud
 {
-    // El borde indica el objeto en mano. Las teclas 1–5 las procesa el controlador de entrada.
+    // El borde indica el objeto en mano; las armas muestran sus balas (cargador/reserva). Las teclas 1–5 las procesa el
+    // controlador de entrada.
     public sealed class HotbarView : MonoBehaviour
     {
         private const float SlotSize = 76, Gap = 8, NoticeSeconds = 2.2f;
         [SerializeField] private PlayerInventory owner;
         [SerializeField, Tooltip("Muestra los avisos de las herramientas (por ejemplo, «No hay nada que forzar»).")] private ItemUser user;
+        [SerializeField, Tooltip("Otro origen de avisos (IFeedbackSource), por ejemplo la tecla E sobre objetos.")] private MonoBehaviour moreFeedback;
+        private IFeedbackSource extra;
         private Inventory inventory;
         private ItemSlotWidget[] slots;
         private Text notice;
         private GameObject root;
         private float noticeUntil;
 
-        public void Configure(PlayerInventory playerInventory, ItemUser itemUser) { owner = playerInventory; user = itemUser; }
+        public void Configure(PlayerInventory playerInventory, ItemUser itemUser, IFeedbackSource interaction = null)
+        {
+            owner = playerInventory; user = itemUser; moreFeedback = interaction as MonoBehaviour;
+        }
 
         public void SetVisible(bool visible)
         {
@@ -48,7 +55,9 @@ namespace Alarma.UI.Hud
             MapUi.Place(notice.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 10), new Vector2(0, 44));
             inventory.Changed += Refresh;
             inventory.SelectionChanged += OnSelected;
-            if (user != null) user.Feedback += ShowMessage;
+            if (user != null) { user.Feedback += ShowMessage; user.Ammo.Changed += Refresh; }
+            extra = moreFeedback as IFeedbackSource;
+            if (extra != null) extra.Feedback += ShowMessage;
             Refresh();
         }
 
@@ -63,7 +72,8 @@ namespace Alarma.UI.Hud
             if (inventory == null) return;
             inventory.Changed -= Refresh;
             inventory.SelectionChanged -= OnSelected;
-            if (user != null) user.Feedback -= ShowMessage;
+            if (user != null) { user.Feedback -= ShowMessage; user.Ammo.Changed -= Refresh; }
+            if (extra != null) extra.Feedback -= ShowMessage;
         }
 
         private void OnSelected(int _) => Refresh();
@@ -71,7 +81,13 @@ namespace Alarma.UI.Hud
         private void Refresh()
         {
             for (int i = 0; i < slots.Length; i++)
-                slots[i].Show(inventory.Hotbar(i), "", i == inventory.Selected, i == inventory.Selected && inventory.Holstered);
+                slots[i].Show(inventory.Hotbar(i), "", i == inventory.Selected, i == inventory.Selected && inventory.Holstered, Rounds(inventory.Hotbar(i)));
+        }
+
+        private string Rounds(ItemStack stack)
+        {
+            if (user == null || stack.IsEmpty || !(stack.Item.Action is IMagazine gun)) return null;
+            return user.Ammo.Loaded(stack.Item, gun) + "/" + user.Ammo.Reserve(stack.Item, gun);
         }
 
         private void Update()

@@ -20,7 +20,7 @@ namespace Alarma.City.Editor
             ("Player04_Muscle", "Male_Adult_11", false)
         };
 
-        internal const float WalkSpeed = 1.20f;
+        internal const float WalkSpeed = 1.30f;
         internal const float SprintSpeed = 4.45f;
 
         internal static IEnumerable<string> DriverIds => Roles.Select(role => role.driver);

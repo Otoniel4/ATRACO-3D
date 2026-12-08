@@ -25,6 +25,9 @@ namespace Alarma.City.Playtest
         public float PassageHalfWidth => passageHalfWidth;
         public float ApproachSeconds => rollsIntoHousing ? 1.15f : 1.42f;
         public bool NeedsOpening => !IsOpen || Time.time >= until;
+        // Con llave (la reja de una celda con alguien preso): no se abre con E ni la empuja nadie, y se cierra si estaba abierta.
+        public bool Locked { get => locked; set { locked = value; if (locked) until = 0f; } }
+        private bool locked;
 
         public void Configure(Transform panel, Transform gateway) => Configure(panel, gateway, Vector3.up * Lift);
         public void Configure(Transform panel, Transform gateway, Vector3 localTravel, bool rollUp = false)
@@ -54,10 +57,10 @@ namespace Alarma.City.Playtest
             slatBottoms = new float[slats.Length];
             for (int i = 0; i < slats.Length; i++) slatBottoms[i] = slats[i].bounds.min.y - leaf.position.y;
         }
-        public bool InReach(Vector3 position) => threshold != null
+        public bool InReach(Vector3 position) => !locked && threshold != null
             && Mathf.Abs(position.y - threshold.position.y) < .65f
             && Flat(position - threshold.position).sqrMagnitude < ReachDistance * ReachDistance;
-        public void Push() => until = Time.time + HoldSeconds;
+        public void Push() { if (!locked) until = Time.time + HoldSeconds; }
         public void RequestPassage(Vector3 position) => Push();
         public bool OwnsLeaf(Collider collider) => collider != null && leaf != null && collider.transform.IsChildOf(leaf);
 
@@ -72,7 +75,7 @@ namespace Alarma.City.Playtest
 
         public void KeepClearFor(Vector3 position)
         {
-            if (!IsOpen || threshold == null || leaf == null) return;
+            if (locked || !IsOpen || threshold == null || leaf == null) return;
             Vector3 relative = Flat(position - threshold.position);
             if (Mathf.Abs(Vector3.Dot(relative, PassageNormal)) < .68f
                 && Mathf.Abs(Vector3.Dot(relative, passageTangent)) < passageHalfWidth + .24f)

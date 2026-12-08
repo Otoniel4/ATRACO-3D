@@ -43,6 +43,8 @@ namespace Alarma.Heist.Alert
         {
             if (reports != null) reports.Raised -= OnReport;
             if (response != null) response.Raised -= OnPolice;
+            // Un local que nunca se activó (Awake sin correr) no tiene alerta que apagar.
+            if (machine == null) return;
             machine.Reset();
             Publish();
         }

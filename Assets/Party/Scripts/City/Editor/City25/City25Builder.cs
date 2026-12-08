@@ -21,7 +21,7 @@ namespace Alarma.City.Editor
     // Si nada cambió desde la última preparación, abre la escena guardada directamente.
     public static class City25Builder
     {
-        private const string Version = "ciudad25-201";
+        private const string Version = "ciudad25-241";
         private const float ActiveRadius = 420f, FarClip = 450f;
         private static bool building;
 
@@ -74,6 +74,8 @@ namespace Alarma.City.Editor
                 var streamer = world.Root.AddComponent<CitySectorStreamer>();
                 var settings = Settings();
                 var hideoutModel = world.Places.Single(p => p.data.place.kind == "escondite").instance;
+                // Camioneta negra de la banda en el garaje (cuatro puertas), con la persiana que se abre sola al manejarla.
+                City25HideoutCar.Place(hideoutModel, output);
                 var entrance = hideoutModel.GetComponentsInChildren<Transform>(true).SingleOrDefault(t => t.name == "PlayerSpawn")
                     ?? throw new InvalidOperationException("El modelo de la guarida no tiene el marcador PlayerSpawn dentro del recibidor.");
                 var rig = ReviewPlayerRig.Create(streamer, entrance.position, roles, FarClip, settings);
@@ -87,17 +89,19 @@ namespace Alarma.City.Editor
                 var doors = new GameObject("Puertas").AddComponent<ReviewDoorInteraction>();
                 foreach (var shop in shops) shop.Traffic.ConfigureBlocker(rig.Player.transform);
                 int sentries = City25Security.Place(output, world, guards, cast.PoliceUniforms, shoppers);
+                UseStationJail(rig, world.Places.Single(p => p.data.place.kind == "comisaria").instance);
                 // Policía a pie (Task 19): prefab del agente y central que responde a las denuncias.
                 var policeResponse = PoliceAssets.Install(output, cast.PoliceUniforms);
                 // Cámaras de seguridad en los locales (Task 15): ven a quien lleva un arma en la mano y avisan.
                 int cameras = City25Cameras.Place(world);
                 // Alerta de cada local con cámaras: sigilo, sospecha, alarma, policía en camino y asalto.
                 City25Alerts.Place(world);
+                // Robo en los locales: cajas registradoras, vitrinas y cajas fuertes con su nota.
+                var (registers, showcases, vaults) = City25Loot.Place(world);
                 var life = City25Paths.Read<CityLife>(City25Paths.Plan + "/city_life.json");
                 var signals = City25Life.Signals(life, world.Signals);
                 City25Life.Pedestrians(output, life, signals, cast.Walkers, rig.Player.transform, shops, ShopperSettings(), world);
                 City25Traffic.Build(output, signals, rig.Player.transform, cast.Civilians, shoppers, shoppers, world, policeResponse, cast.PoliceUniforms, cast.ShopUniforms);
-                City25Grass.Build(output, world);
                 // Incluye todos los accesos preparados, también los de anexos y sectores distantes.
                 var hinged = world.Root.GetComponentsInChildren<ShopDoor>(true).Union(shopDoors).ToArray();
                 var sliding = world.Root.GetComponentsInChildren<ReviewSlidingDoor>(true);
@@ -111,7 +115,11 @@ namespace Alarma.City.Editor
                 RenderSettings.ambientSkyColor = new Color(.62f, .70f, .78f);
                 RenderSettings.ambientEquatorColor = new Color(.46f, .52f, .57f);
                 RenderSettings.ambientGroundColor = new Color(.27f, .30f, .32f);
-                ReviewPlayerRig.CreateInterface(rig, streamer, doors, map, settings, "Protagonistas: Microsoft Rocketbox · Ciudad: Renderpeople");
+                var ui = ReviewPlayerRig.CreateInterface(rig, streamer, doors, map, settings, "Protagonistas: Microsoft Rocketbox · Ciudad: Renderpeople");
+                // Dinero de la banda: reducidor cerca de la guarida, tienda en el tablero, guardado y fianza (atracos, entrega 1).
+                City25Economy.Place(hideoutModel, life, shoppers, rig, ui, map);
+                // Menú de inicio con la ciudad de fondo (planos cerca de la guarida).
+                City25MainMenu.Place(ui, rig, map, hideoutModel);
                 // Ajustes de dibujo que no cambian la imagen (sondas de luz sin hornear): medidos con PerformanceProbe.
                 City25RenderBudget.Apply(stage, output);
                 string acceptance = City25Acceptance.Validate(stage, world, city, rig.Player);
@@ -127,7 +135,7 @@ namespace Alarma.City.Editor
                 // La escena nueva ya está abierta y elegida: las ciudades anteriores sobran.
                 int retired = recovery.RemoveOlderRevisions();
                 if (retired > 0) Debug.Log($"Alarma: se retiraron {retired} ciudades anteriores para liberar espacio.");
-                Debug.Log($"Alarma: ciudad de 1 × 1 km lista con {world.Placed} objetos en {world.Sectors.Length} sectores, {signals.Count} semáforos con ciclo, peatones en las aceras, autos con conductor, {shops.Length} locales con interior, {sentries} guardias y policías, {cameras} cámaras y {map.Places.Length} lugares en el mapa. Inicio en el escondite; M: mapa, Esc: menú.");
+                Debug.Log($"Alarma: ciudad de 1 × 1 km lista con {world.Placed} objetos en {world.Sectors.Length} sectores, {signals.Count} semáforos con ciclo, peatones en las aceras, autos con conductor, {shops.Length} locales con interior, {sentries} guardias y policías, {cameras} cámaras, {registers} cajas, {showcases} vitrinas, {vaults} cajas fuertes y {map.Places.Length} lugares en el mapa. Inicio en el escondite; M: mapa, Esc: menú.");
                 StartPlay();
             }
             catch (Exception error)
@@ -149,6 +157,19 @@ namespace Alarma.City.Editor
 
         [MenuItem("Alarma/Crear y probar juego", true)]
         private static bool CanBuild() => !building && !EditorApplication.isCompiling && !EditorApplication.isUpdating && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        // Celda 01 de la comisaría: el arrestado queda de pie al lado del detenido, mirando la reja; al salir, frente a la puerta.
+        private static void UseStationJail(ReviewPlayerRig.Parts rig, GameObject station)
+        {
+            Vector3 detainee = City25Kit.Part(station, "Detainee_01").position;
+            Vector3 gate = City25Kit.Part(station, "CellThreshold_01").position;
+            Vector3 side = Vector3.ProjectOnPlane(City25Kit.Part(station, "CellOpen_01").position - gate, Vector3.up).normalized;
+            Vector3 cell = detainee + side * 1.2f;
+            Vector3 facing = Vector3.ProjectOnPlane(gate - cell, Vector3.up);
+            var threshold = City25Kit.Part(station, "CellThreshold_01");
+            var door = station.GetComponentsInChildren<ReviewSlidingDoor>(true).Single(d => d.Gateway == threshold);
+            rig.Life.UseJail(new Pose(cell, Quaternion.LookRotation(facing)), door, City25Kit.Part(station, "PatrolOrigin").position, rig.Loot);
+        }
 
         // Los ajustes iniciales viven en Party/Data para que se puedan editar sin regenerar la ciudad.
         private static GameSettings Settings()
@@ -251,7 +272,7 @@ namespace Alarma.City.Editor
         {
             City25Paths.Plan + "/city_objects.json", City25Paths.Plan + "/city_plan.json", City25Paths.Plan + "/city_life.json", City25Paths.Plan + "/city_traffic.json", City25Paths.Kit + "/kit.json", City25Paths.Kit + "/street_kit.json", City25Paths.Kit + "/district_kit.json", City25Paths.Vehicles + "/vehicle_materials.json", City25Paths.Shops + "/shop_layouts.json", City25Paths.Shops + "/hideout_materials.json", City25Paths.Shops + "/service_materials.json", City25Paths.Ground + "/ground.json", City25Paths.MapData + "/map_places.json",
             "Assets/Party/Data/Items/item_actions.json", // animaciones y datos de uso de los objetos (ItemActionAssets)
-            City25Paths.Details + "/grass.json", City25Paths.Shops + "/station_materials.json",
+            City25Paths.Shops + "/station_materials.json",
             City25UpperShops.PlanPath, City25UpperShops.PalettePath, City25RetailStock.PlanPath, City25RetailStock.PalettePath,
             City25Products.RetailCatalogPath, City25Products.HandPoses,
             City25SurfaceLook.WorldManifest, City25SurfaceLook.CivilManifest,
@@ -265,7 +286,7 @@ namespace Alarma.City.Editor
             .Concat(Directory.GetFiles(City25Paths.Vehicles + "/Fuel", "*.fbx"))
             .Concat(Directory.GetFiles(City25Paths.Ground, "*.fbx")).Concat(Directory.GetFiles(City25Paths.Navigation, "*.png"))
             .Concat(Directory.GetFiles(City25SurfaceLook.Root, "*.png")).Append(City25Paths.Weapons + "/Weapon_Pistol.fbx")
-            .Concat(Directory.GetFiles(City25Paths.Details, "*.fbx")).Append("Assets/Party/Art/UI/Items/Icon_Mochila.png")
+            .Concat(Directory.GetFiles(City25Paths.Details, "*.fbx"))
             .Append(City25Paths.Shops + "/" + City25Office.ModelId + ".fbx")
             .OrderBy(path => path, StringComparer.Ordinal).Select(ModelHash)).Concat(RigScripts.SelectMany(folder => Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories))
             .OrderBy(path => path, StringComparer.Ordinal).Select(ContentHash))

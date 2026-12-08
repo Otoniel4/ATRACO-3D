@@ -17,6 +17,85 @@ namespace Alarma.UI.Map
         private static Font font;
         public static Font Font => font != null ? font : font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
 
+        private static Texture2D dot, vignette, star;
+
+        // Estrella blanca de cinco puntas (se tiñe con el color de la imagen): nivel de búsqueda.
+        public static Texture2D Star
+        {
+            get
+            {
+                if (star != null) return star;
+                const int size = 64, samples = 4;
+                var corners = new Vector2[10];
+                for (int i = 0; i < 10; i++)
+                {
+                    float angle = Mathf.PI * .5f + i * Mathf.PI / 5f;
+                    float radius = (i % 2 == 0 ? .48f : .2f) * size;
+                    corners[i] = new Vector2(size * .5f + Mathf.Cos(angle) * radius, size * .52f + Mathf.Sin(angle) * radius);
+                }
+                star = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Estrella" };
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    int inside = 0; // bordes suaves: varias muestras por píxel
+                    for (int sy = 0; sy < samples; sy++)
+                    for (int sx = 0; sx < samples; sx++)
+                        if (Inside(corners, new Vector2(x + (sx + .5f) / samples, y + (sy + .5f) / samples))) inside++;
+                    star.SetPixel(x, y, new Color(1f, 1f, 1f, inside / (float)(samples * samples)));
+                }
+                star.Apply();
+                return star;
+            }
+        }
+
+        private static bool Inside(Vector2[] polygon, Vector2 point)
+        {
+            bool inside = false;
+            for (int i = 0, j = polygon.Length - 1; i < polygon.Length; j = i++)
+                if ((polygon[i].y > point.y) != (polygon[j].y > point.y)
+                    && point.x < (polygon[j].x - polygon[i].x) * (point.y - polygon[i].y) / (polygon[j].y - polygon[i].y) + polygon[i].x)
+                    inside = !inside;
+            return inside;
+        }
+
+        // Bordes de la pantalla: transparente en el centro y opaco hacia las orillas (destello de daño).
+        public static Texture2D Vignette
+        {
+            get
+            {
+                if (vignette != null) return vignette;
+                const int size = 128;
+                vignette = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Viñeta" };
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    Vector2 p = new Vector2(x + .5f, y + .5f) / size * 2f - Vector2.one;
+                    vignette.SetPixel(x, y, new Color(1f, 1f, 1f, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.62f, 1.25f, p.magnitude))));
+                }
+                vignette.Apply();
+                return vignette;
+            }
+        }
+        // Círculo blanco de borde suave (se tiñe con el color de la imagen): puntos del radar.
+        public static Texture2D Dot
+        {
+            get
+            {
+                if (dot != null) return dot;
+                const int size = 64;
+                dot = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Punto" };
+                float radius = size * .5f - 1f;
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float distance = Vector2.Distance(new Vector2(x + .5f, y + .5f), Vector2.one * (size * .5f));
+                    dot.SetPixel(x, y, new Color(1f, 1f, 1f, Mathf.Clamp01(radius - distance)));
+                }
+                dot.Apply();
+                return dot;
+            }
+        }
+
         public static Canvas Canvas(string name, Transform parent, int order)
         {
             var go = new GameObject(name, typeof(RectTransform));

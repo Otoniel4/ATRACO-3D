@@ -91,8 +91,7 @@ namespace Alarma.Police
             }
             source = call.Source switch
             {
-                CrimeReportSource.Camera => "Cámara de seguridad",
-                CrimeReportSource.Guard => "Radio de seguridad",
+                CrimeReportSource.Alarm => "Alarma del local",
                 _ => "Llamada de un testigo",
             };
             Refresh("Aviso recibido");

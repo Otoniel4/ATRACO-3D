@@ -223,19 +223,26 @@ namespace Alarma.City.Editor
         internal static string TrafficCarPath(string id) => City25Paths.Vehicles + "/Fuel/" + id + ".fbx";
         internal const string FuelNozzlePath = City25Paths.Vehicles + "/Fuel/Prop_FuelNozzle.fbx";
 
-        // Auto estacionado: no se abre ni se mueve, así que sus ~120 piezas se juntan en una malla por material
-        // (unas 20). Las luces y el tablero van apagados. Pintura fija según su posición. Se regenera con la ciudad.
-        private static GameObject MakeParked(string id, CarPalette palette, string output)
+        // Auto estacionado y libre: se puede entrar con E (DrivableCar sin conductor) y manejarlo. Usa el modelo con
+        // puertas y asientos (el de tráfico); la puerta del conductor, el volante, las ruedas, el piso de la cabina y las
+        // marcas de asiento quedan como piezas propias y las otras ~120 se juntan en una malla por material (unas 20).
+        // Las luces y el tablero van apagados. Pintura fija según su posición. Se regenera con la ciudad.
+        internal static GameObject MakeParked(string id, CarPalette palette, string output, string prefabName = null)
         {
             var root = new GameObject(id);
             try
             {
-                var model = (GameObject)PrefabUtility.InstantiatePrefab(CarModel(id));
+                var source = AssetDatabase.LoadAssetAtPath<GameObject>(TrafficCarPath(id));
+                // Copia suelta (no instancia de prefab): Unity no deja sacar hijos de una instancia, y la puerta, las
+                // ruedas y el volante tienen que pasar a la raíz antes de borrar el modelo.
+                var model = source != null ? UnityEngine.Object.Instantiate(source) : (GameObject)PrefabUtility.InstantiatePrefab(CarModel(id));
                 model.transform.SetParent(root.transform, false);
                 var bounds = Bounds(root);
+                var drive = source != null ? DriveParts(model) : null;
                 var groups = new Dictionary<Material, List<CombineInstance>>();
                 foreach (var renderer in model.GetComponentsInChildren<MeshRenderer>(true))
                 {
+                    if (drive != null && drive.Keeps(renderer.transform)) continue; // se mueve: queda como pieza propia
                     var filter = renderer.GetComponent<MeshFilter>();
                     if (filter == null || filter.sharedMesh == null) continue;
                     var mesh = filter.sharedMesh;
@@ -247,10 +254,16 @@ namespace Alarma.City.Editor
                         parts.Add(new CombineInstance { mesh = mesh, subMeshIndex = i, transform = root.transform.worldToLocalMatrix * renderer.transform.localToWorldMatrix });
                     }
                 }
+                drive?.MoveOut(root.transform);
                 UnityEngine.Object.DestroyImmediate(model);
+                if (drive != null && !drive.Survived)
+                    throw new InvalidOperationException($"{id}: la puerta, las ruedas o el volante se borraron con el modelo.");
+                // Las piezas sueltas (puerta con su espejo, ruedas, volante) también van con las luces apagadas.
+                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                    renderer.sharedMaterials = renderer.sharedMaterials.Select(m => m != null ? LightsOff(m, output) : null).ToArray();
                 foreach (var group in groups)
                 {
-                    var combined = new Mesh { name = id + "_" + group.Key.name, indexFormat = IndexFormat.UInt32 };
+                    var combined = new Mesh { name = (prefabName ?? id) + "_" + group.Key.name, indexFormat = IndexFormat.UInt32 };
                     combined.CombineMeshes(group.Value.ToArray(), true, true);
                     FlatMaterialLibrary.EnsureFolder(output + "/Art");
                     AssetDatabase.CreateAsset(combined, output + "/Art/" + combined.name + ".asset");
@@ -260,11 +273,66 @@ namespace Alarma.City.Editor
                     part.AddComponent<MeshRenderer>().sharedMaterial = LightsOff(group.Key, output);
                 }
                 var box = root.AddComponent<BoxCollider>(); box.center = bounds.center; box.size = bounds.size;
+                if (drive != null)
+                {
+                    var body = root.AddComponent<Rigidbody>(); body.isKinematic = true; body.interpolation = RigidbodyInterpolation.None;
+                    foreach (var t in root.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = City25Traffic.VehicleLayer;
+                    root.AddComponent<DrivableCar>().Configure(City25Traffic.DrivingSettings(), drive.Wheels, drive.Radius, drive.Seat,
+                        drive.Grip, drive.SteeringWheel, drive.Door, drive.Access, drive.Floor, null);
+                }
                 root.AddComponent<CarAppearance>().Configure(palette, false, PaintRenderers(root, id), null);
                 FlatMaterialLibrary.EnsureFolder(output + "/Prefabs");
-                return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/" + id + "_Estacionado.prefab");
+                return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/" + (prefabName ?? id + "_Estacionado") + ".prefab");
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
+        }
+
+        // Piezas del modelo que un auto manejable necesita sueltas (se mueven o marcan lugares); null si le falta alguna.
+        private static ParkedDriveParts DriveParts(GameObject model)
+        {
+            var seat = Optional(model, "Seat_Driver");
+            var grip = Optional(model, "SteeringGrip");
+            var door = Optional(model, "Door_FL");
+            var access = Optional(model, "DoorAccess_FL");
+            var floor = Optional(model, "CabinFloor");
+            var parts = model.GetComponentsInChildren<Transform>(true);
+            var wheels = parts.Where(t => t.name.StartsWith("Wheel_", StringComparison.Ordinal)).ToArray();
+            if (wheels.Length != 4) wheels = parts.Where(t => t.name.StartsWith("Tire_", StringComparison.Ordinal)).ToArray();
+            if (seat == null || grip == null || door == null || access == null || floor == null || floor.GetComponent<Renderer>() == null || wheels.Length != 4)
+                return null;
+            float radius = wheels[0].GetComponentsInChildren<Renderer>(true).Where(t => t.name.StartsWith("Tire_", StringComparison.Ordinal))
+                .Select(t => t.bounds.extents.y).DefaultIfEmpty(.34f).Max();
+            var steering = parts.FirstOrDefault(t => t.name.StartsWith("SteeringWheel", StringComparison.Ordinal));
+            return new ParkedDriveParts(wheels, radius, seat, grip, steering, door, access, floor.GetComponent<Renderer>());
+        }
+
+        private sealed class ParkedDriveParts
+        {
+            public readonly Transform[] Wheels;
+            public readonly float Radius;
+            public readonly Transform Seat, Grip, SteeringWheel, Door, Access;
+            public readonly Renderer Floor;
+            private readonly Transform[] loose;
+
+            public ParkedDriveParts(Transform[] wheels, float radius, Transform seat, Transform grip, Transform steeringWheel,
+                Transform door, Transform access, Renderer floor)
+            {
+                Wheels = wheels; Radius = radius; Seat = seat; Grip = grip; SteeringWheel = steeringWheel; Door = door; Access = access; Floor = floor;
+                loose = wheels.Concat(new[] { seat, grip, steeringWheel, door, access, floor.transform }).Where(t => t != null).ToArray();
+            }
+
+            // Siguen vivas después de borrar el modelo (las piezas que se sacaron a tiempo).
+            public bool Survived => loose.All(part => part != null && part.parent != null && part.root != part);
+
+            // La malla está dentro de una pieza suelta (la puerta con su manija, una rueda, el volante, el piso).
+            public bool Keeps(Transform part) => loose.Any(part.IsChildOf);
+
+            // Saca las piezas sueltas del modelo antes de borrarlo, en el mismo lugar (las anidadas siguen con su padre).
+            public void MoveOut(Transform root)
+            {
+                foreach (var part in loose)
+                    if (!loose.Any(other => other != part && part.IsChildOf(other))) part.SetParent(root, true);
+            }
         }
 
         // Copia sin emisión de los materiales que brillan (faros, pilotos, intermitentes, pantallas): un auto estacionado está apagado.

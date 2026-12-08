@@ -6,6 +6,7 @@ using Alarma.AI.Reactions;
 using Alarma.Core.Editor;
 using UnityEditor;
 using UnityEngine;
+using Alarma.AI.Security;
 
 namespace Alarma.Police.Editor
 {
@@ -22,9 +23,15 @@ namespace Alarma.Police.Editor
             var root = new GameObject("Policía");
             var pool = root.AddComponent<PoliceOfficerPool>();
             pool.Configure(officers);
-            root.AddComponent<PoliceDispatcher>().Configure(EventAssets.CrimeReports(), EventAssets.PoliceResponse(), settings, pool);
+            root.AddComponent<PoliceDispatcher>().Configure(EventAssets.CrimeReports(), EventAssets.PoliceResponse(), EventAssets.Wanted(),
+                settings, pool, EventAssets.Radar());
+            // Estrellas de búsqueda: suben con denuncias, alarmas y disparos.
+            root.AddComponent<WantedTracker>().Configure(EventAssets.CrimeReports(), EventAssets.Noise(), EventAssets.Suspects(), EventAssets.Wanted());
             return root;
         }
+
+        // Ajustes de la policía (Data/Police/Policia.asset).
+        public static PoliceSettings Settings() => LoadOrCreateSettings();
 
         private static PoliceSettings LoadOrCreateSettings()
         {
@@ -66,7 +73,9 @@ namespace Alarma.Police.Editor
                 var grip = visual.GetComponentsInChildren<Transform>(true).Single(part => part.name == "Grip_R6_Uniforme");
                 var sidearm = MakeSidearm(root, grip, settings);
                 var officer = root.AddComponent<PoliceOfficer>();
-                officer.Configure(settings, motor, poseDriver, ragdoll, sidearm, EventAssets.Suspects());
+                var vitality = root.AddComponent<NpcVitality>();
+                vitality.Configure(avatar, EventAssets.HealthBars(), settings.MaxHealth);
+                officer.Configure(settings, motor, poseDriver, ragdoll, sidearm, EventAssets.Suspects(), vitality);
                 return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/" + root.name + ".prefab").GetComponent<PoliceOfficer>();
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }

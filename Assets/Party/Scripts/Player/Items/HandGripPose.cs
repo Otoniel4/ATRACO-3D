@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Alarma.Player.Items
 {
     // Calibra la orientación anatómica de la mano y flexiona sus articulaciones, sin deformar la malla.
-    internal sealed class HandGripPose
+    public sealed class HandGripPose
     {
         private readonly Transform wrist;
         private readonly Quaternion localFrame;
@@ -120,7 +120,7 @@ namespace Alarma.Player.Items
             }
         }
 
-        public void FitToPistol(float weight, PistolGrip grip, float indexCurl = .08f, float padding = .008f,
+        internal void FitToPistol(float weight, PistolGrip grip, float indexCurl = .08f, float padding = .008f,
             float indexSplay = 0f)
         {
             if (weight <= 0f) return;

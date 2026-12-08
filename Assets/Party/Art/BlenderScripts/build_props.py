@@ -105,7 +105,7 @@ start("Prop_LootBag")
 a.sphere("Duffel",(0,0,.23),(.38,.25,.24),"Teal",2)
 a.box("Zip",(0,0,.45),(.55,.025,.015),"Navy",.003)
 for x in [-.15,.15]:a.torus("Handle",(x,0,.47),.11,.018,"Navy",rotation=(math.pi/2,0,0),scale=(.65,1,1))
-finish()
+# No se exporta: Prop_LootBag.fbx sale de build_loot_bag.py. Esta versión solo la clona build_interiors.py.
 start("Prop_Phone")
 a.box("Phone",(0,0,.012),(.075,.15,.024),"Navy",.009)
 a.box("Screen",(0,-.005,.026),(.064,.126,.006),"Glass",.005)

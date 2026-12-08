@@ -29,7 +29,7 @@ from kit_parts import Kit  # noqa: E402
 OUT = a.ART / 'City' / 'Shops'
 W, D, WALL, H1, H = 11.8, 16.0, .2, 3.0, 6.6   # casa: ancho, fondo, muro, alto de la planta baja y total
 F, BK = -D / 2, D / 2                          # fachada (calle) y fondo
-GARAGE_REAR, GARAGE_SPLIT = F + 1.60, 2.4
+GARAGE_REAR, GARAGE_SPLIT = F + 2.00, 2.4      # garaje de 5,4 m de fondo: cabe la camioneta del escondite (5,03 m)
 YARD = 3.65                                    # el muro del patio queda a 3,65 m de la fachada (borde de la vereda + 0,35)
 SIDE, REAR, PATIO_H = W / 2 + 1.0, BK + .9, 2.2
 FRONT_WALL = F - YARD + .125                   # eje del muro delantero (0,25 de espesor)

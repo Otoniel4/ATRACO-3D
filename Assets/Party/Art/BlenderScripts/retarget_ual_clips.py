@@ -41,6 +41,9 @@ CLIPS = {
     'Sitting_Idle_Loop': ('Sentado', True),
     'Sitting_Talking_Loop': ('SentadoConversar', True),
     'Sitting_Exit': ('Pararse', False),
+    # Autos: abrir y cerrar la puerta (también tironear al conductor) y manejar sentado con las manos al volante.
+    'Interact': ('AbrirPuerta', False),
+    'Driving_Loop': ('Manejar', True),
 }
 # Hueso del elenco ← hueso de la biblioteca, de padre a hijo.
 SPINE = [('Body', 'pelvis'), ('Hips', 'pelvis'), ('Abdomen', 'spine_01'), ('Torso', 'spine_02'), ('Chest', 'spine_03'),
@@ -208,4 +211,7 @@ def review():
 
 
 build()
-review()
+if REVIEW.exists():
+    review()
+else:
+    print('REVISION omitida: falta', REVIEW)

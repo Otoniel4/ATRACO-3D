@@ -68,23 +68,51 @@ namespace Alarma.AI.Security
         }
     }
 
-    // Corre con la porra en la mano hacia el sospechoso; a distancia de golpe, golpea. Si lo pierde (se rindió en el
-    // suelo, lo arrestaron o se alejó del local), vuelve a su puesto.
+    // Corre con la porra en la mano hacia el sospechoso, empujando las puertas al pasar; a distancia de golpe, golpea.
+    // Va adonde lo vio por última vez: si el sospechoso se esconde, llega a ese lugar, mira alrededor y, si no vuelve a
+    // verlo en unos segundos, regresa. También regresa si se rinde, lo arrestan o se aleja del local, o si en varios
+    // segundos no logra avanzar (lo deja escrito en la consola con el motivo).
     public sealed class GuardChaseState : GuardState
     {
-        private const float GiveUp = 4f;
-        private float blocked; // segundos seguidos sin encontrar por dónde llegar
+        private const float StuckWindow = 4f, StuckDistance = .5f, LoseSight = 5f, Reached = .8f;
+        private Vector3 lastSeen, checkFrom;
+        private float unseen, checkAt;
 
-        public override void Enter(SecurityGuard guard) => guard.Body.Show(GuardPose.Correr); // ya con la porra en la mano
+        public override void Enter(SecurityGuard guard)
+        {
+            guard.Body.Show(GuardPose.Correr); // ya con la porra en la mano
+            guard.Motor.PushesDoors = true;
+            if (guard.Suspect != null) lastSeen = guard.Suspect.transform.position;
+            checkFrom = guard.transform.position;
+            checkAt = Time.time + StuckWindow;
+        }
+
+        public override void Exit(SecurityGuard guard) => guard.Motor.PushesDoors = false;
 
         public override void Tick(SecurityGuard guard, float dt)
         {
             if (!guard.SuspectActive) { guard.Change(new GuardHolsterState()); return; }
-            Vector3 target = guard.Suspect.transform.position;
+            if (guard.SeesSuspect()) { lastSeen = guard.Suspect.transform.position; unseen = 0f; }
+            else if ((unseen += dt) > LoseSight) { guard.Change(new GuardHolsterState()); return; } // lo perdió
             if (guard.CanStrike(guard.Settings.StrikeDistance)) { guard.Change(new StrikeState()); return; }
-            guard.Motor.MoveTowards(target, guard.Settings.RunSpeed);
-            blocked = guard.Motor.Blocked ? blocked + dt : 0f;
-            if (blocked > GiveUp) guard.Change(new GuardHolsterState()); // no hay camino: vuelve a cuidar la puerta
+
+            if (unseen > 0f && guard.DistanceTo(lastSeen) < Reached)
+            {
+                // Llegó adonde lo vio: se queda girando para buscarlo.
+                guard.Motor.Stop();
+                guard.SetFacing(guard.transform.rotation * Quaternion.Euler(0f, 120f * dt, 0f));
+                checkFrom = guard.transform.position; checkAt = Time.time + StuckWindow;
+                return;
+            }
+            guard.Motor.MoveTowards(lastSeen, guard.Settings.RunSpeed, .35f);
+            if (Time.time < checkAt) return;
+            float moved = Vector3.Distance(guard.transform.position, checkFrom);
+            checkFrom = guard.transform.position; checkAt = Time.time + StuckWindow;
+            if (moved >= StuckDistance) return;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+            Debug.Log($"[Guardias] {guard.name} deja de perseguir: no avanza ({guard.Motor.BlockReason}) | en {guard.transform.position:F1}, sospechoso a {guard.DistanceTo(lastSeen):F1} m", guard);
+#endif
+            guard.Change(new GuardHolsterState()); // no hay camino: vuelve a cuidar la puerta
         }
     }
 
@@ -103,7 +131,12 @@ namespace Alarma.AI.Security
         public override void Tick(SecurityGuard guard, float dt)
         {
             var settings = guard.Settings;
-            if (guard.Suspect != null) guard.Face(guard.Suspect.transform.position, dt);
+            if (guard.Suspect != null)
+            {
+                guard.Face(guard.Suspect.transform.position, dt);
+                // Se arrima mientras levanta la porra: pega de cerca, no desde lejos.
+                if (!landed) guard.Motor.Lunge(guard.Suspect.transform.position, settings.StrikeContact, settings.WalkSpeed * 1.5f);
+            }
             time += dt / Mathf.Max(.3f, settings.StrikeSeconds);
             if (!landed && time >= Mathf.Clamp(settings.HitAt, .18f, .82f))
             {

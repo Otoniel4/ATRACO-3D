@@ -29,10 +29,37 @@ namespace Alarma.City.Playtest
         public bool HoldStill{get;set;}
         // Derribado o arrestado (ReviewPlayerLife): no camina ni gira hasta quedar libre.
         public bool Blocked{get;set;}
+        // Agachado (C): la cápsula baja a CrouchRatio de la altura de pie, camina a CrouchSpeedRatio y no corre.
+        // Se levanta solo si arriba hay lugar para la cápsula de pie (bajo un mostrador o una mesa sigue agachado).
+        private const float CrouchRatio=.64f,CrouchSpeedRatio=.5f,CrouchSeconds=.22f;
+        private const int WorldMask=~((1<<29)|(1<<30)|(1<<31));
+        private float standingHeight;private bool crouchWanted;
+        public bool Crouched{get;private set;}
+        // 0 de pie, 1 agachado del todo (la postura y la cámara lo siguen).
+        public float CrouchBlend{get;private set;}
+        // En un auto (ReviewCarjack): sin cápsula ni gravedad; quien lo sienta lo mueve con el auto.
+        public bool Seated{get;private set;}
+        public void Sit()
+        {
+            Seated=true;controller.enabled=false;planar=shove=Vector3.zero;vertical=0;alignLeft=0;
+            crouchWanted=Crouched=false;CrouchBlend=0;controller.height=standingHeight;controller.center=new Vector3(0,standingHeight*.5f,0);
+            Publish(0);
+        }
+        public void Stand(Vector3 position,Quaternion rotation)
+        {
+            Seated=false;transform.SetPositionAndRotation(position,rotation);controller.enabled=true;needsGround=true;
+        }
         private const float AlignSeconds=.3f;
         private Pose alignTarget;private float alignLeft;
         // Lo pide un objeto que necesita que el jugador se pare en un lugar (bridas: detrás de la persona arrodillada).
         public void AlignTo(Pose pose){alignTarget=pose;alignLeft=AlignSeconds;}
+        // Lo lleva caminando (o corriendo) hacia «point», con su animación de pasos y sin atravesar nada; se pide cada
+        // cuadro mientras dure (ir sola hasta la puerta de un auto). Vale también con HoldStill.
+        private Vector3 guide;private bool guideRun;private int guideFrame=-1;
+        public void Guide(Vector3 point,bool run){guide=point;guideRun=run;guideFrame=Time.frameCount;}
+        private bool Guided=>guideFrame>=Time.frameCount-1 && !Blocked;
+        private Vector3 GuideDirection{get{Vector3 gap=guide-transform.position;gap.y=0;float d=gap.magnitude;return d>.01f?gap/d*Mathf.Clamp01(d/.3f):Vector3.zero;}}
+        private float GuideSpeed=>(guideRun?appearanceRunSpeed:appearanceWalkSpeed)*Carried;
         public event Action<float> SpeedChanged;
         public void Knock(Vector3 velocity){velocity.y=0;shove+=velocity;}
         public bool DoorHandBusy { get; set; }
@@ -40,14 +67,18 @@ namespace Alarma.City.Playtest
         internal bool HasGroundContact => controller != null && controller.enabled && controller.isGrounded;
         internal float AppearanceWalkSpeed => appearanceWalkSpeed;
         internal bool SprintRequested => input != null && input.Active && input.Run && input.Move.sqrMagnitude > .001f
-            && !Blocked && !HoldStill && !FaceView && alignLeft <= 0f;
+            && !Blocked && !HoldStill && !FaceView && !Crouched && !Seated && alignLeft <= 0f;
         internal const float TightTurnSpeedRatio = .58f;
         public float BodyRadius => controller != null ? controller.radius : .24f;
         public bool CanUseDoor => input != null && input.Active && !Blocked && !HoldStill
             && !needsGround && alignLeft <= 0f && controller != null && controller.enabled
             && world != null && world.ReadyAt(transform.position);
         public Vector3 DoorApproachVelocity => MoveDirection * MovementSpeed;
-        private float MovementSpeed => FaceView ? appearanceWalkSpeed * .6f : input.Run ? appearanceRunSpeed : appearanceWalkSpeed;
+        private float MovementSpeed => (Crouched ? appearanceWalkSpeed * CrouchSpeedRatio : FaceView ? appearanceWalkSpeed * .6f
+            : input.Run ? appearanceRunSpeed : appearanceWalkSpeed) * Carried;
+        // Lo que lleva encima (la bolsa de botín) lo frena.
+        private ISpeedModifier[] modifiers=Array.Empty<ISpeedModifier>();
+        private float Carried{get{float factor=1f;foreach(var m in modifiers)factor*=m.SpeedMultiplier;return factor;}}
         internal void UseAppearanceSpeeds(float walk, float run)
         {
             appearanceWalkSpeed = walk > 0f ? walk : WalkSpeed;
@@ -58,7 +89,7 @@ namespace Alarma.City.Playtest
             * new Vector3(input != null ? input.Move.x : 0, 0, input != null ? input.Move.y : 0);
         public void Configure(ReviewInput controls,ReviewCamera camera,IPlayableWorld playable,Vector3 position)
         {input=controls;view=camera;world=playable;worldSource=playable as MonoBehaviour;spawn=position;transform.position=position;}
-        private void Awake(){controller=GetComponent<CharacterController>();world??=worldSource as IPlayableWorld;spawn=transform.position;}
+        private void Awake(){controller=GetComponent<CharacterController>();standingHeight=controller.height;modifiers=GetComponents<ISpeedModifier>();world??=worldSource as IPlayableWorld;spawn=transform.position;}
         public void Teleport(Vector3 position)
         {
             DoorHandBusy=false;DoorFacing=Vector3.zero;
@@ -67,6 +98,7 @@ namespace Alarma.City.Playtest
         private void Update()
         {
             if(input==null || view==null || world==null)return;
+            if(Seated){Publish(0);return;}
             if(!world.ReadyAt(transform.position)){planar=Vector3.zero;Publish(0);return;}
             if(needsGround)
             {
@@ -77,7 +109,9 @@ namespace Alarma.City.Playtest
                 controller.enabled=false;transform.position=grounded;controller.enabled=true;spawn=grounded;vertical=0;
                 needsGround=false;
             }
-            Vector3 direction = input.Active && !Blocked ? MoveDirection : Vector3.zero;
+            UpdateCrouch();
+            bool guided=Guided;
+            Vector3 direction = guided ? GuideDirection : input.Active && !Blocked ? MoveDirection : Vector3.zero;
             // Arranque y frenado graduales: sin saltos de velocidad ni pies que patinan al soltar las teclas.
             if(alignLeft>0f)
             {
@@ -88,7 +122,7 @@ namespace Alarma.City.Playtest
             }
             else
             {
-                Vector3 target = HoldStill || Blocked ? Vector3.zero : direction * MovementSpeed;
+                Vector3 target = guided ? direction * GuideSpeed : HoldStill || Blocked ? Vector3.zero : direction * MovementSpeed;
                 if (followMovement && target.sqrMagnitude > appearanceWalkSpeed * appearanceWalkSpeed
                     && planar.sqrMagnitude > appearanceWalkSpeed * appearanceWalkSpeed)
                 {
@@ -97,7 +131,7 @@ namespace Alarma.City.Playtest
                 }
                 planar = Vector3.MoveTowards(planar, target,
                     (target.sqrMagnitude > planar.sqrMagnitude ? Acceleration : Deceleration) * Time.deltaTime);
-                if(FaceView && !Blocked)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.Euler(0,view.Yaw,0),TurnSpeed*Time.deltaTime);
+                if(FaceView && !Blocked && !guided)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.Euler(0,view.Yaw,0),TurnSpeed*Time.deltaTime);
                 else if(direction.sqrMagnitude>.001f)
                 {
                     Vector3 heading = followMovement && planar.sqrMagnitude > .16f ? planar : direction;
@@ -116,6 +150,28 @@ namespace Alarma.City.Playtest
             // Contra una pared la velocidad real baja y la animación también, sin correr en el sitio.
             Vector3 real=controller.velocity;real.y=0;
             Publish(Mathf.Min(planar.magnitude,real.magnitude+(followMovement ? 0f : .25f)));
+        }
+        private void UpdateCrouch()
+        {
+            bool free=input.Active && !Blocked && !HoldStill;
+            if(free && input.CrouchPressed)crouchWanted=!crouchWanted;
+            // Correr lo levanta; caer derribado o una acción de cuerpo completo también.
+            if(!free || (input.Run && input.Move.sqrMagnitude>.001f))crouchWanted=false;
+            if(!Crouched && CrouchBlend<=0f)standingHeight=controller.height; // la altura de pie la fija el personaje elegido
+            if(crouchWanted)Crouched=true;else if(Crouched && HasHeadroom())Crouched=false;
+            CrouchBlend=Mathf.MoveTowards(CrouchBlend,Crouched?1f:0f,Time.deltaTime/CrouchSeconds);
+            float height=Mathf.Lerp(standingHeight,standingHeight*CrouchRatio,Mathf.SmoothStep(0f,1f,CrouchBlend));
+            if(Mathf.Abs(height-controller.height)<.0005f)return;
+            // Los pies no se mueven: la cápsula crece o se encoge desde el piso.
+            controller.height=height;controller.center=new Vector3(0,height*.5f,0);
+        }
+        // ¿Entra la cápsula de pie? Prueba solo la parte que le falta arriba.
+        private bool HasHeadroom()
+        {
+            float r=controller.radius*.95f;
+            Vector3 low=transform.position+Vector3.up*Mathf.Max(r,controller.height-r);
+            Vector3 high=transform.position+Vector3.up*(standingHeight-r);
+            return !Physics.CheckCapsule(low,high,r,WorldMask,QueryTriggerInteraction.Ignore);
         }
         private void Publish(float speed){Speed=speed;SpeedChanged?.Invoke(speed);}
     }

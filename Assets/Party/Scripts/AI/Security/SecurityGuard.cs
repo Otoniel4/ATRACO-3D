@@ -9,19 +9,19 @@ namespace Alarma.AI.Security
     // Guardia de un local (Task 14): cuida su puesto y, si ve a alguien con un arma en la mano o hay disparos o gritos
     // cerca, lo persigue y le pega con la porra; nunca dispara. Es el contexto del patrón State (GuardStates.cs: en el
     // puesto, perseguir, golpear, caído, volver). Encuentra a los sospechosos por SuspectSet y los trata por sus
-    // interfaces (IDetectable, IArmed, IDamageable, IArrestable). Si un disparo lo deja inconsciente, su radio avisa a
-    // la policía por el canal de denuncias. Con red, corre solo en el host.
-    public sealed class SecurityGuard : MonoBehaviour, IDamageable
+    // interfaces (IDetectable, IArmed, IDamageable, IArrestable). No llama a la policía: la llaman los testigos con
+    // celular, el personal del local (botón o alarma) o la cámara que ve el delito. Con red, corre solo en el host.
+    public sealed class SecurityGuard : MonoBehaviour, IHitPointDamageable
     {
         private const float LookInterval = .25f, EyeHeight = 1.6f;
         [SerializeField] private GuardSettings settings;
+        [SerializeField] private NpcVitality vitality;
         [SerializeField] private NpcFleeMotor motor;
         [SerializeField] private GuardBody body;
         [SerializeField] private NpcRagdoll ragdoll;
         [SerializeField] private SentryLook sentry;
         [SerializeField] private SuspectSet suspects;
         [SerializeField] private NoiseChannel noise;
-        [SerializeField] private CrimeReportChannel reports;
         private GuardState state;
         private IDetectable detectable;
         private float nextLook;
@@ -41,9 +41,9 @@ namespace Alarma.AI.Security
         public IKnockable Knockable { get; private set; }
 
         public void Configure(GuardSettings guardSettings, NpcFleeMotor movement, GuardBody visual, NpcRagdoll fall, SentryLook look,
-            SuspectSet set, NoiseChannel noiseChannel, CrimeReportChannel crimeReports)
+            SuspectSet set, NoiseChannel noiseChannel, NpcVitality health = null)
         {
-            settings = guardSettings; motor = movement; body = visual; ragdoll = fall; sentry = look; suspects = set; noise = noiseChannel; reports = crimeReports;
+            vitality = health; settings = guardSettings; motor = movement; body = visual; ragdoll = fall; sentry = look; suspects = set; noise = noiseChannel;
         }
 
         private void Start()
@@ -88,32 +88,39 @@ namespace Alarma.AI.Security
         // Llega el guardia nuevo: vuelve a verse y a ocupar lugar tal como estaba antes de Vanish.
         public void Reappear()
         {
+            if (vitality != null) vitality.Restore(); // el guardia nuevo llega con la vida completa
             foreach (var shown in hiddenRenderers) if (shown != null) shown.enabled = true;
             foreach (var solid in hiddenColliders) if (solid != null) solid.enabled = true;
             hiddenRenderers = System.Array.Empty<Renderer>();
             hiddenColliders = System.Array.Empty<Collider>();
         }
 
-        public void TakeDamage(float amount, GameObject instigator)
+        public void TakeDamage(float amount, GameObject instigator) => TakeDamage(amount, instigator, transform.position + Vector3.up * 1.2f);
+
+        // Cada disparo resta vida según la zona; cae recién cuando se queda sin vida. Herido, va por quien le disparó.
+        public void TakeDamage(float amount, GameObject instigator, Vector3 point)
         {
             if (state == null || state is GuardDeadState) return;
             if (instigator != null && instigator.GetComponent<IDetectable>() != null) Engage(instigator);
-            if (reports != null) reports.Raise(transform.position, gameObject, CrimeReportSource.Guard); // el radio avisa: guardia caído
+            if (vitality != null && !vitality.Hit(amount, point, out _))
+            {
+                if (state.Watches && Suspect != null) Change(new GuardDrawState());
+                return;
+            }
             Change(new GuardDeadState(instigator != null ? instigator.transform.position : transform.position - transform.forward));
         }
 
         // ---- Percepción ----
 
-        // En el puesto: a quien vea con un arma en la mano, lo enfrenta.
+        // En el puesto: a quien vea con un arma en la mano o una bolsa de botín, lo enfrenta.
         private void Watch()
         {
             if (suspects == null) return;
             foreach (var candidate in suspects.Items)
             {
                 if (candidate == null) continue;
-                var armed = candidate.GetComponent<IArmed>();
                 var seen = candidate.GetComponent<IDetectable>();
-                if (armed == null || !armed.WeaponDrawn || seen == null || !seen.IsDetectable) continue;
+                if (seen == null || !seen.IsDetectable || !Suspicious.Looks(candidate)) continue;
                 Vector3 eye = transform.position + Vector3.up * EyeHeight, point = seen.DetectionPoint.position;
                 if ((point - eye).sqrMagnitude > settings.SightRange * settings.SightRange || !Sightline.Clear(eye, point)) continue;
                 Engage(candidate);
@@ -146,6 +153,14 @@ namespace Alarma.AI.Security
         public bool SuspectActive
             => Suspect != null && detectable != null && detectable.IsDetectable && !(Arrestable != null && Arrestable.CanBeArrested)
                && (Suspect.transform.position - Post).sqrMagnitude <= settings.LeashDistance * settings.LeashDistance;
+
+        // Lo ve ahora: sin paredes en medio (los vidrios de la vidriera no tapan) y dentro de su alcance de vista.
+        public bool SeesSuspect()
+        {
+            if (Suspect == null || detectable == null) return false;
+            Vector3 eye = transform.position + Vector3.up * EyeHeight, point = detectable.DetectionPoint.position;
+            return (point - eye).sqrMagnitude <= settings.SightRange * settings.SightRange && Sightline.Clear(eye, point);
+        }
 
         internal bool CanStrike(float reach)
         {

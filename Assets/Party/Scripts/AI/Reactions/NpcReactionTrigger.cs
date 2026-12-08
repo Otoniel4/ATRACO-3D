@@ -11,7 +11,7 @@ namespace Alarma.AI.Reactions
     // queda oculto hasta que ella lo recicle, y el doble no desaparece a mitad de la reacción. Mientras el doble exista
     // (huyendo o como cadáver) el original sigue reservado (IReplacedBody): después la población lo hace aparecer en
     // otra acera, de pie y con su pose normal, porque el original nunca cayó; el que cayó fue el doble.
-    public sealed class NpcReactionTrigger : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IReplacedBody
+    public sealed class NpcReactionTrigger : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IReplacedBody, IVigilant, IRestockable
     {
         [SerializeField] private NpcReactions doublePrefab;
         [SerializeField] private NoiseChannel noise;
@@ -19,6 +19,19 @@ namespace Alarma.AI.Reactions
         private NpcReactions spawned;
 
         public bool Replaced => spawned != null; // el doble destruido cuenta como null
+        // El personal tranquilo en su puesto ve lo que pasa en su mostrador; al asustarse lo reemplaza su doble y deja de vigilar.
+        public bool Watching => isActiveAndEnabled && GetComponent<IShopWorker>() != null;
+
+        // Solo el personal del local vuelve a su puesto; los clientes los recicla la población.
+        public bool NeedsRestock => !gameObject.activeSelf && GetComponent<IShopWorker>() != null;
+
+        // Vuelve a su puesto, de pie y tranquilo; su doble (asustado o caído) desaparece.
+        public void Restock()
+        {
+            if (spawned != null) Destroy(spawned.gameObject);
+            spawned = null;
+            gameObject.SetActive(true);
+        }
 
         public void Configure(NpcReactions reactionDouble, NoiseChannel channel, Transform body)
         {

@@ -17,14 +17,16 @@ namespace Alarma.AI.Security
         public float LeashDistance { get; private set; } = 45f;
 
         [field: Header("Movimiento")]
-        [field: SerializeField] public float WalkSpeed { get; private set; } = 1.6f;
+        [field: SerializeField] public float WalkSpeed { get; private set; } = 1.35f;
         [field: SerializeField] public float RunSpeed { get; private set; } = 4.4f;
 
         [field: Header("Porra")]
         [field: SerializeField, Tooltip("Distancia a la que se detiene a golpear.")]
-        public float StrikeDistance { get; private set; } = 1.3f;
+        public float StrikeDistance { get; private set; } = .9f;
         [field: SerializeField, Tooltip("Alcance del golpe: si el blanco se alejó más, falla.")]
-        public float StrikeReach { get; private set; } = 1.9f;
+        public float StrikeReach { get; private set; } = 1.3f;
+        [field: SerializeField, Tooltip("Mientras levanta la porra da un paso hasta quedar a esta distancia del blanco.")]
+        public float StrikeContact { get; private set; } = .75f;
         [field: SerializeField, Tooltip("Duración de un golpe completo.")]
         public float StrikeSeconds { get; private set; } = .9f;
         [field: SerializeField, Range(0f, 1f), Tooltip("Momento del golpe en que la porra pega (parte de su duración).")]
@@ -34,8 +36,12 @@ namespace Alarma.AI.Security
         [field: SerializeField, Min(.2f), Tooltip("Guardar la porra en el cinturón antes de volver al puesto.")]
         public float HolsterSeconds { get; private set; } = .8f;
         [field: SerializeField] public float Damage { get; private set; } = 18f;
-        [field: SerializeField, Min(0f), Tooltip("Velocidad del empujón del porrazo (m/s): aleja al jugador y se frena solo.")]
-        public float PushSpeed { get; private set; } = 4.5f;
+        [field: SerializeField, Min(0f), Tooltip("Retroceso que deja el porrazo (m/s): un paso atrás, se frena solo. El golpe se ve en la reacción del jugador.")]
+        public float PushSpeed { get; private set; } = 1.2f;
+
+        [field: Header("Vida")]
+        [field: SerializeField, Min(1f), Tooltip("El guardia aguanta varios disparos: en la cabeza ×2,5, en las piernas ×0,6.")]
+        public float MaxHealth { get; private set; } = 100f;
 
         [field: Header("Caída")]
         [field: SerializeField, FormerlySerializedAs("<StunSeconds>k__BackingField"),

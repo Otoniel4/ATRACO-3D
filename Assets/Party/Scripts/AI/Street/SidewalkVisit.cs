@@ -138,11 +138,11 @@ namespace Alarma.AI.Street
         internal int DesiredInside(int capacity)
             => shop.IsService ? Limit(capacity)
                 : Math.Min(Limit(capacity), preferredInside > 0 ? preferredInside
-                    : Math.Min(5, Math.Max(2, shop.CheckoutCount + shop.StationCount / 5)));
+                    : Math.Min(6, Math.Max(3, shop.CheckoutCount + shop.StationCount / 4)));
 
         internal int InitialInside(int capacity)
             => Math.Min(DesiredInside(capacity), Math.Min(Limit(capacity) - 1,
-                initialInside > 0 ? initialInside : shop.DiningSeatCount > 0 ? 3 : 2));
+                initialInside > 0 ? initialInside : shop.DiningSeatCount > 0 ? 4 : 3));
 
         internal bool CanDispatch(int capacity)
         {

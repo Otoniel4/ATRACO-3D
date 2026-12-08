@@ -9,7 +9,6 @@ namespace Alarma.City.Playtest
     public sealed class ReviewCharacterView:MonoBehaviour,ICharacterRig,ICharacterAnimator
     {
         [SerializeField] private GameObject[] models=Array.Empty<GameObject>();
-        [SerializeField] private GameObject primaryAppearance;
         [SerializeField] private GameObject[] roleAppearances = Array.Empty<GameObject>();
         [SerializeField] private float primaryWalkSpeed;
         [SerializeField] private float primarySprintSpeed;
@@ -22,6 +21,8 @@ namespace Alarma.City.Playtest
         Animator ICharacterAnimator.Animator=>animator; // clips de uso de objetos (ItemActionAnimator)
         public PedestrianReach CurrentReach{get;private set;}
         public Transform Root=>transform;
+        // Raíz del cuerpo visible (el que tiene el esqueleto humanoide que se ve).
+        public Transform BodyRoot{get;private set;}
         public Transform Chest{get;private set;}
         public Transform Spine{get;private set;}
         public Transform RightUpperArm{get;private set;}
@@ -34,12 +35,6 @@ namespace Alarma.City.Playtest
         public event Action RigChanged;
         public int Role{get;private set;}
         public void Configure(ReviewInput controls,ReviewPlayerMotor movement,GameObject[] variants){input=controls;motor=movement;models=variants;}
-        public void UsePrimaryAppearance(GameObject appearance, float walkSpeed, float sprintSpeed)
-        {
-            primaryAppearance = appearance;
-            primaryWalkSpeed = walkSpeed;
-            primarySprintSpeed = sprintSpeed;
-        }
         public void UseRoleAppearances(GameObject[] appearances, float walkSpeed, float sprintSpeed)
         {
             roleAppearances = appearances;
@@ -53,8 +48,7 @@ namespace Alarma.City.Playtest
         {
             if (!HasRole(index)) return;
             Role = index;
-            bool fromCast = index < roleAppearances.Length;
-            var appearance = fromCast ? roleAppearances[index] : index == 0 ? primaryAppearance : null;
+            var appearance = index < roleAppearances.Length ? roleAppearances[index] : null;
             if (visual != null)
             {
                 visual.SetActive(false);
@@ -113,6 +107,7 @@ namespace Alarma.City.Playtest
         }
         private void FindRig(Transform rig)
         {
+            BodyRoot=rig;
             Transform bone(HumanBodyBones b)=>RigBones.Find(rig,b);
             Spine=bone(HumanBodyBones.Spine);Chest=bone(HumanBodyBones.Chest)??Spine;RightUpperArm=bone(HumanBodyBones.RightUpperArm);RightLowerArm=bone(HumanBodyBones.RightLowerArm);
             LeftUpperArm=bone(HumanBodyBones.LeftUpperArm);LeftLowerArm=bone(HumanBodyBones.LeftLowerArm);

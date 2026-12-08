@@ -30,6 +30,16 @@ namespace Alarma.City.Editor
 
         private readonly Document document;
 
+        // Cuánto movimiento de la captura conserva el cuerpo al caminar (1 = todo). Valores bajos dejan el torso y los
+        // brazos rígidos; estos dejan un balanceo natural sin que las manos atraviesen la cadera ni las mangas.
+        private const float PelvisKeepNpc = .30f, PelvisKeepPlayer = .40f;
+        private const float SpineKeepNpc = .55f, SpineKeepPlayer = .75f, SpineMinDegrees = -4f, SpineMaxDegrees = 6f;
+        private const float ClavicleKeepNpc = .40f, ClavicleKeepPlayer = .50f;
+        // Hombros que giran contra la pierna que avanza (grados con el paso más largo).
+        private const float CounterYawNpc = -7f, CounterYawPlayer = -8f;
+        // Balanceo de brazos: arco de la mano (fracción del largo del brazo) y codo flexionado.
+        private const float ArmArcNpc = .28f, ArmArcPlayer = .30f, ArmSwingSoftness = .75f;
+
         internal CityCivilianWalk(string path)
         {
             document = JsonUtility.FromJson<Document>(File.ReadAllText(path));
@@ -253,7 +263,7 @@ namespace Alarma.City.Editor
                 Vector3 pivot = (left.position + rightLeg.position) * .5f;
                 float capturedPitch = ForwardPitch(chain[1].position - pelvis.position);
                 float pelvicPitch = Mathf.Lerp(restPitch[0] + (calibratePlayerWalk ? 1.5f : 2.5f), capturedPitch,
-                    calibratePlayerWalk ? .22f : .10f);
+                    calibratePlayerWalk ? PelvisKeepPlayer : PelvisKeepNpc);
                 Quaternion correction = Quaternion.AngleAxis(pelvicPitch - capturedPitch, rightLeg.position - left.position);
                 // Gira sobre el eje de las caderas para conservar el apoyo de las piernas.
                 pelvis.SetPositionAndRotation(pivot + correction * (pelvis.position - pivot), correction * pelvis.rotation);
@@ -264,8 +274,8 @@ namespace Alarma.City.Editor
                 for (int i = 1; i < restPitch.Length; i++)
                 {
                     float pitch = ForwardPitch(chain[i + 1].position - chain[i].position);
-                    float relaxedPitch = restPitch[i] + Mathf.Clamp((calibratePlayerWalk ? .54f : .28f)
-                        * (pitch - restPitch[i]), -2.5f, 3.5f);
+                    float relaxedPitch = restPitch[i] + Mathf.Clamp((calibratePlayerWalk ? SpineKeepPlayer : SpineKeepNpc)
+                        * (pitch - restPitch[i]), SpineMinDegrees, SpineMaxDegrees);
                     chain[i].rotation = Quaternion.AngleAxis(relaxedPitch - pitch, right) * chain[i].rotation;
                 }
                 if (calibratePlayerWalk)
@@ -274,11 +284,13 @@ namespace Alarma.City.Editor
                     float desiredLean = 2.1f + 1.7f * pulse / Mathf.Sqrt(1f + pulse * pulse);
                     float remaining = desiredLean - ForwardPitch(neck.position - pelvis.position);
                     chain[1].rotation = Quaternion.AngleAxis(remaining, right) * chain[1].rotation;
-
-                    // El hombro acompaña al pie contrario y la caja torácica sigue la pierna que recibe el peso.
+                }
+                {
+                    // El hombro acompaña al pie contrario y la caja torácica sigue la pierna que recibe el peso
+                    // (jugador y NPC: sin este giro el torso va tieso como una tabla).
                     Vector3 shoulders = byName["RightUpperArm"].position - byName["LeftUpperArm"].position;
                     float yaw = Vector3.SignedAngle(right, Vector3.ProjectOnPlane(shoulders, frame.up), frame.up);
-                    float counterYaw = -6.2f * Mathf.Clamp(stepSplit / legLength, -1f, 1f);
+                    float counterYaw = (calibratePlayerWalk ? CounterYawPlayer : CounterYawNpc) * Mathf.Clamp(stepSplit / legLength, -1f, 1f);
                     chain[2].rotation = Quaternion.AngleAxis(1.65f * weightTransfer, forward)
                         * Quaternion.AngleAxis(Mathf.DeltaAngle(yaw, counterYaw) * .64f, frame.up) * chain[2].rotation;
                 }
@@ -297,7 +309,7 @@ namespace Alarma.City.Editor
 
                 // Mantiene la clavícula cerca del reposo y conserva el balanceo del húmero.
                 Quaternion restingClavicle = standing[slots[clavicle]].rotation;
-                clavicle.localRotation = Quaternion.Slerp(restingClavicle, clavicle.localRotation, calibratePlayerWalk ? .29f : .16f);
+                clavicle.localRotation = Quaternion.Slerp(restingClavicle, clavicle.localRotation, calibratePlayerWalk ? ClavicleKeepPlayer : ClavicleKeepNpc);
                 upper.rotation = capturedUpper;
                 if (calibratePlayerWalk)
                     hand.localRotation = Quaternion.Slerp(hand.localRotation, standing[slots[hand]].rotation, .4f);
@@ -339,16 +351,17 @@ namespace Alarma.City.Editor
             Quaternion palm = hand.rotation;
             Vector3 fingers = (middle.position - hand.position).normalized;
             float reach = upperLength + lowerLength;
-            float arc = (npc ? .20f : .25f) * reach;
+            float arc = (npc ? ArmArcNpc : ArmArcPlayer) * reach;
             float center = (npc ? -.035f : .012f) * reach;
             float handDepth = npc
-                ? arc * (2f / Mathf.PI) * Mathf.Atan((sampledDepth + center) / (.56f * arc))
-                : center + arc * (2f / Mathf.PI) * Mathf.Atan(sampledDepth / (.60f * arc));
+                ? arc * (2f / Mathf.PI) * Mathf.Atan((sampledDepth + center) / (ArmSwingSoftness * arc))
+                : center + arc * (2f / Mathf.PI) * Mathf.Atan(sampledDepth / (ArmSwingSoftness * arc));
             float sampledPitch = Pitch(upper);
             float delta = Mathf.DeltaAngle(sampledPitch, Pitch(lower));
             float elbowPulse = (delta - 17f) * .065f;
-            float bend = npc ? Mathf.Clamp(2f + .37f * delta, 10f, 19f)
-                : 12.5f + 6f * elbowPulse / Mathf.Sqrt(1f + elbowPulse * elbowPulse);
+            // Codo algo flexionado y que se dobla más al ir hacia adelante, como al caminar de verdad.
+            float bend = npc ? Mathf.Clamp(4f + .45f * delta, 13f, 26f)
+                : 15f + 7f * elbowPulse / Mathf.Sqrt(1f + elbowPulse * elbowPulse);
             // Los cuerpos Renderpeople dejan menos espacio para los puños y las mangas.
             float upperSide = Mathf.Clamp((npc ? .055f : .021f) + .58f * Vector3.Dot(upper, outside),
                 npc ? .10f : .112f, npc ? .28f : .245f);

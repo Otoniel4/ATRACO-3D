@@ -27,6 +27,8 @@ namespace Alarma.Player.Health
         public event Action<float> HealthChanged;
         // Estado anterior y nuevo.
         public event Action<LifeState, LifeState> StateChanged;
+        // Recibió un golpe o un disparo: cuánto y de quién (el cuerpo reacciona hacia el lado contrario).
+        public event Action<float, GameObject> Hurt;
 
         public void Configure(HealthSettings healthSettings, SuspectSet set, Transform chest)
         {
@@ -41,6 +43,7 @@ namespace Alarma.Player.Health
         {
             if (State != LifeState.Alive || amount <= 0f) return;
             SetHealth(health - amount);
+            Hurt?.Invoke(amount, instigator);
             if (health > 0f) return;
             timer = settings.DownedSeconds;
             Enter(LifeState.Downed);
@@ -51,6 +54,12 @@ namespace Alarma.Player.Health
             if (!CanBeArrested) return;
             timer = settings.ArrestSeconds;
             Enter(LifeState.Arrested);
+        }
+
+        // Entró a la celda: desde ahora cuentan los segundos de condena (el anuncio del arresto no se descuenta).
+        public void BeginSentence()
+        {
+            if (State == LifeState.Arrested) timer = settings.ArrestSeconds;
         }
 
         private void Update()

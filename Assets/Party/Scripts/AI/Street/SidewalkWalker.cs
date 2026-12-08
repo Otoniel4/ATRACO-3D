@@ -14,7 +14,7 @@ namespace Alarma.AI.Street
     public sealed class SidewalkWalker : MonoBehaviour
     {
         private static readonly int SpeedParameter = Animator.StringToHash("Speed");
-        private const float WalkSpeed = 1.4f, AnimatorWalk = 1.6f, TurnSpeed = 300f, CrossingMargin = 2f;
+        private const float WalkSpeed = 1.3f, AnimatorWalk = 1.6f, TurnSpeed = 300f, CrossingMargin = 2f;
         private enum VisitPhase { Walking, WaitingAtEntrance, Approaching, Inside, Returning }
 
         [SerializeField] private Animator animator;
@@ -464,7 +464,7 @@ namespace Alarma.AI.Street
                 }
 #endif
                 ReleaseVisit(0f);
-                reconsiderAt = Time.time + 22f + (float)random.NextDouble() * 13f;
+                reconsiderAt = Time.time + 10f + (float)random.NextDouble() * 8f; // al rato entra a otro local
             }
 #if UNITY_EDITOR
             recordedInside = false;
@@ -493,7 +493,7 @@ namespace Alarma.AI.Street
             if (visit == null) return;
             visit.Release(this, cooldown);
             visit = null;
-            reconsiderAt = Time.time + 8f + (float)random.NextDouble() * 8f;
+            reconsiderAt = Time.time + 4f + (float)random.NextDouble() * 4f;
         }
 
         internal void End()

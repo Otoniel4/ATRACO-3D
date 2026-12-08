@@ -3,8 +3,9 @@ using UnityEngine;
 
 namespace Alarma.Core.Events
 {
-    // Quién da el aviso: un testigo con su celular, una cámara de seguridad o el radio de un guardia caído.
-    public enum CrimeReportSource { Witness, Camera, Guard }
+    // Quién da el aviso: un testigo con su celular o la alarma del local (la activa el personal, también cuando una
+    // cámara lo ve, o un sensor como el vidrio de una vitrina). Las cámaras y los guardias no llaman solos.
+    public enum CrimeReportSource { Witness, Alarm }
 
     // Una denuncia: dónde está la amenaza, quién llamó y por qué medio.
     public readonly struct CrimeReport
@@ -17,7 +18,7 @@ namespace Alarma.Core.Events
     }
 
     // Canal de denuncias (patrón Observer con ScriptableObject): los testigos avisan cuando terminan de llamar a la
-    // policía (y las cámaras y los guardias dan su aviso) y quien escucha (el aviso en pantalla y la central) reacciona.
+    // policía (o el personal da la alarma) y quien escucha (el aviso en pantalla y la central) reacciona.
     [CreateAssetMenu(menuName = "Alarma/Eventos/Canal de denuncias", fileName = "Denuncias")]
     public sealed class CrimeReportChannel : ScriptableObject
     {

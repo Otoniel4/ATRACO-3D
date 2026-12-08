@@ -87,6 +87,8 @@ namespace Alarma.AI.Editor
                         doubles.Add(model, reaction);
                     }
                     contents.AddComponent<NpcReactionTrigger>().Configure(reaction, noise, avatar.transform);
+                    // Si este civil trabaja en un local, da la alarma cuando una cámara cercana ve el delito.
+                    contents.AddComponent<StaffAlarm>().Configure(EventAssets.CameraSightings(), reports);
                     if (!PrefabUtility.SaveAsPrefabAsset(contents, path))
                         throw new IOException("No se guardó la reacción en " + path);
                 }

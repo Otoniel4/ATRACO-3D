@@ -310,61 +310,63 @@ def stocks(kind, layout):
     return list(slots.values()),filled
 
 
+def stocked_cooler(name, centers, facing, assortment, pickups, slots, accent="ColdBlue", rear_columns=None):
+    specs = {spec[0]: spec for spec in PACKAGES + FRESH}
+    stock = {key: package(specs[key], detailed=False) for key in assortment}
+    frame, goods, solids = Batch(), Batch(), Batch()
+    front_columns = (-.35,-.23,-.114,0,.114,.23,.35)
+    rows = ((-.345,front_columns),(.16,rear_columns if rear_columns is not None else front_columns))
+    count = 0
+    for index, (x,y) in enumerate(centers):
+        cabinet, inventory = Batch(), Batch()
+        cabinet.box((0,.435,1.07),(.95,.09,1.94),"ColdBlue")
+        cabinet.box((0,0,.20),(.95,.96,.24),"Frame")
+        for side in (-1,1):
+            cabinet.box((side*.452,0,1.16),(.046,.96,1.72),"Frost")
+        cabinet.box((0,0,2.05),(.95,.96,.15),"Frost")
+        cabinet.box((0,-.486,2.049),(.79,.012,.059),accent)
+        for row, height in enumerate((.49,.85,1.185,1.60)):
+            cabinet.box((0,0,height-.024),(.87,.96,.048),"Shelf")
+            # La etiqueta queda debajo de la superficie para retirar el envase hacia el pasillo.
+            cabinet.box((0,-.488,height-.023),(.85,.014,.029),accent)
+            load = Batch()
+            is_pickup_row = row == 2 and index in pickups
+            if is_pickup_row:
+                offset = -.358
+                px, py = x - offset*sin(facing), y + offset*cos(facing)
+                slots.append(dict(index=pickups[index], position=vector(-px,height+.004,-py),
+                    options="|".join(assortment), protectedPickup=True))
+            for depth,columns in rows:
+                groups = {}
+                for item, lateral in enumerate(columns):
+                    if is_pickup_row and depth < 0 and abs(lateral) < .22:
+                        continue
+                    key = assortment[(index+row+item//3)%len(assortment)]
+                    load.place(stock[key],(lateral,depth,height+.001),0)
+                    group = (lateral > 0) if is_pickup_row and depth < 0 else False
+                    groups.setdefault(group, []).append((lateral, specs[key][4:]))
+                    count += 1
+                for products in groups.values():
+                    left = min(lateral-w*.5 for lateral,(w,_,_) in products)
+                    right = max(lateral+w*.5 for lateral,(w,_,_) in products)
+                    depth_size = max(d for _,(_,d,_) in products)+.003
+                    top = max(h for _,(_,_,h) in products)+.001
+                    inventory.box(((left+right)*.5,depth,height+top*.5),(right-left,depth_size,top),"Frame")
+            goods.place(load,(x,y,0),facing)
+        frame.place(cabinet,(x,y,0),facing)
+        solids.place(inventory,(x,y,0),facing)
+    frame.mesh("Structure_Stock_" + name)
+    goods.mesh("Detail_Stock_Productos_" + name)
+    solids.mesh("Collision_Stock_Productos_" + name)
+    return count
+
+
 def fresh_departments(slots):
     fresh = {spec[0]: package(spec, detailed=False) for spec in FRESH}
     dairy = ("LecheValle", "YogurFresa")
     drinks = ("AguaSierra", "SodaLimon", "RefrescoUva")
-    count = 0
-
-    def cooler(name, centers, facing, assortment, pickups):
-        nonlocal count
-        frame, goods, solids = Batch(), Batch(), Batch()
-        bounds = {spec[0]:spec[4:] for spec in FRESH}
-        for index, (x,y) in enumerate(centers):
-            cabinet, inventory = Batch(), Batch()
-            cabinet.box((0,.435,1.07),(.95,.09,1.94),"ColdBlue")
-            cabinet.box((0,0,.20),(.95,.96,.24),"Frame")
-            for side in (-1,1):
-                cabinet.box((side*.452,0,1.16),(.046,.96,1.72),"Frost")
-            cabinet.box((0,0,2.05),(.95,.96,.15),"Frost")
-            cabinet.box((0,-.486,2.049),(.79,.012,.059),"ColdBlue")
-            for row, height in enumerate((.49,.85,1.185,1.60)):
-                cabinet.box((0,0,height-.024),(.87,.96,.048),"Shelf")
-                # La etiqueta queda debajo de la superficie para retirar el envase hacia el pasillo.
-                cabinet.box((0,-.488,height-.023),(.85,.014,.029),"ColdBlue")
-                load = Batch()
-                is_pickup_row = row == 2 and index in pickups
-                if is_pickup_row:
-                    station = pickups[index]
-                    offset = -.358
-                    px, py = x - offset*sin(facing), y + offset*cos(facing)
-                    slots.append(dict(index=station, position=vector(-px,height+.004,-py),
-                        options="|".join(assortment), protectedPickup=True))
-                for depth in (-.345,.16):
-                    groups = {}
-                    for item, lateral in enumerate((-.35,-.23,-.114,0,.114,.23,.35)):
-                        if is_pickup_row and depth < 0 and abs(lateral) < .22:
-                            continue
-                        key = assortment[(index+row+item//3)%len(assortment)]
-                        load.place(fresh[key],(lateral,depth,height+.001),0)
-                        group = (lateral > 0) if is_pickup_row and depth < 0 else False
-                        groups.setdefault(group, []).append((lateral, bounds[key]))
-                        count += 1
-                    for products in groups.values():
-                        left = min(lateral-w*.5 for lateral,(w,_,_) in products)
-                        right = max(lateral+w*.5 for lateral,(w,_,_) in products)
-                        depth_size = max(d for _,(_,d,_) in products)+.003
-                        top = max(h for _,(_,_,h) in products)+.001
-                        inventory.box(((left+right)*.5,depth,height+top*.5),(right-left,depth_size,top),"Frame")
-                goods.place(load,(x,y,0),facing)
-            frame.place(cabinet,(x,y,0),facing)
-            solids.place(inventory,(x,y,0),facing)
-        frame.mesh("Structure_Stock_" + name)
-        goods.mesh("Detail_Stock_Productos_" + name)
-        solids.mesh("Collision_Stock_Productos_" + name)
-
-    cooler("Lacteos", [(-8.88+i*.98,10.34) for i in range(9)],0,dairy,{2:29,5:30,8:31})
-    cooler("Bebidas", [(9.22,-2.67+i*.99) for i in range(7)],-pi/2,drinks,{1:34,3:35,5:36})
+    count = stocked_cooler("Lacteos", [(-8.88+i*.98,10.34) for i in range(9)],0,dairy,{2:29,5:30,8:31},slots)
+    count += stocked_cooler("Bebidas", [(9.22,-2.67+i*.99) for i in range(7)],-pi/2,drinks,{1:34,3:35,5:36},slots)
 
     bread, cuts = Batch(), Batch()
     for unit in range(4):
@@ -407,6 +409,23 @@ def fresh_departments(slots):
     return count
 
 
+def minimarket_drinks(slots):
+    drinks = ("AguaSierra", "SodaLimon", "RefrescoUva", "JugoNaranja")
+    count = stocked_cooler("BebidasMini", [(x,10.34) for x in range(-9,5)],
+                           0,drinks,{3:12,7:13,11:14},slots,accent="Green",rear_columns=(-.24,0,.24))
+    pickups = Batch()
+    # Apoyos desde el pasillo, antes del vidrio y de las máquinas de café.
+    pickups.box((7.6,9.52,1.060),(.68,.37,.05),"Frost")
+    pickups.box((7.6,9.61,.93),(.088,.22,.22),"Green")
+    slots.append(dict(index=15,position=vector(-7.6,1.089,-9.52),options="PanCampo|PanSemillas",protectedPickup=True))
+    for station,y in ((16,-2.0),(17,-.8)):
+        pickups.box((8.65,y,1.055),(.42,.47,.045),"Frost")
+        pickups.box((8.86,y,.968),(.17,.13,.13),"Green")
+        slots.append(dict(index=station,position=vector(-8.65,1.0815,-y),options="CafeTapa",protectedPickup=True))
+    pickups.mesh("Structure_Stock_RetiroMinimarket")
+    return count
+
+
 def shop_stock(only=None):
     layouts = json.loads((SHOPS/"shop_layouts.json").read_text("utf8"))["shops"]
     previous = {plan["kind"]: plan for plan in json.loads((DETAILS/"retail_stock.json").read_text("utf8"))["shops"]} if only else {}
@@ -430,6 +449,8 @@ def shop_stock(only=None):
             slots,count = stocks(kind,next(l for l in layouts if l["kind"]==kind))
             if kind == "supermercado":
                 count += fresh_departments(slots)
+            else:
+                count += minimarket_drinks(slots)
         export(name)
         plans.append(dict(kind=kind, model=name, stations=slots, decorations=count))
     write(DETAILS/"retail_stock.json",dict(shops=plans))

@@ -12,6 +12,9 @@ namespace Alarma.Police.Editor
         private readonly Limb leftArm, rightArm, leftLeg, rightLeg;
         private readonly Pose leftFoot, rightFoot;
         private readonly float rightSide;
+        // Ejes del cuerpo medidos en el esqueleto (cadera → cabeza y hombro izquierdo → derecho), no los del objeto del
+        // Animator: en algunos uniformes ese objeto viene girado y «adelante» apuntaba a un costado (brazos cruzados).
+        private readonly Vector3 bodyRight, bodyUp, bodyForward;
 
         private PoliceHumanoidPoses(Animator animator)
         {
@@ -27,7 +30,10 @@ namespace Alarma.Police.Editor
             rightLeg = new Limb(Bone(HumanBodyBones.RightUpperLeg), Bone(HumanBodyBones.RightLowerLeg), Bone(HumanBodyBones.RightFoot));
             leftFoot = new Pose(leftLeg.End.position, leftLeg.End.rotation);
             rightFoot = new Pose(rightLeg.End.position, rightLeg.End.rotation);
-            rightSide = Mathf.Sign(Vector3.Dot(rightArm.Start.position - leftArm.Start.position, frame.right));
+            bodyUp = (Bone(HumanBodyBones.Head).position - pelvis.position).normalized;
+            bodyRight = Vector3.ProjectOnPlane(rightArm.Start.position - leftArm.Start.position, bodyUp).normalized;
+            bodyForward = Vector3.Cross(bodyRight, bodyUp);
+            rightSide = Mathf.Sign(Vector3.Dot(rightArm.Start.position - leftArm.Start.position, bodyRight));
         }
 
         internal static CivilianLocomotion.Clip[] Bake(Animator animator, CivilianLocomotion movement)
@@ -35,8 +41,8 @@ namespace Alarma.Police.Editor
             movement.SampleIdle();
             var rig = new PoliceHumanoidPoses(animator);
             var poses = new CivilianLocomotion.Clip[Enum.GetValues(typeof(PolicePose)).Length];
-            foreach (PolicePose action in new[] { PolicePose.Apuntar, PolicePose.Empujar, PolicePose.Esposar,
-                         PolicePose.LevantarseEspalda, PolicePose.LevantarseBoca })
+            foreach (PolicePose action in new[] { PolicePose.Apuntar, PolicePose.Golpear, PolicePose.ApuntarAbajo,
+                         PolicePose.LevantarseEspalda, PolicePose.LevantarseBoca, PolicePose.BajarAuto, PolicePose.BajarAutoDerecha })
             {
                 var hips = new Vector3[Samples];
                 var rotations = new Quaternion[Samples * movement.BoneCount];
@@ -59,23 +65,47 @@ namespace Alarma.Police.Editor
             switch (action)
             {
                 case PolicePose.Apuntar:
-                    Stance(.045f, 6f);
-                    Hands(new Vector3(-.38f, -.13f, .81f), new Vector3(-.36f, -.07f, .86f), 1f);
+                    // Como la lámina de referencia de Alain: el brazo derecho estirado al frente a la altura del hombro, apenas
+                    // flexionado y un poco hacia el centro, con la mano empuñando de canto (palma hacia adentro, nudillos
+                    // arriba); el brazo izquierdo queda relajado al costado.
+                    Stance(.02f, 3f);
+                    Aim(bodyForward);
                     break;
-                case PolicePose.Empujar:
-                    float hit = phase < PoliceSettings.CloseContact
-                        ? Ease(.2f, PoliceSettings.CloseContact, phase)
-                        : 1f - Ease(PoliceSettings.CloseContact, .93f, phase);
-                    float raise = Ease(0f, .21f, phase) * (1f - Ease(.66f, 1f, phase));
-                    Stance(.025f * raise, 5f * hit);
-                    Vector3 target = Vector3.Lerp(new Vector3(-.2f, -.37f, .36f), new Vector3(-.16f, -.13f, .89f), hit);
-                    Hands(target, target, raise, uprightPalms: true);
+                case PolicePose.Golpear:
+                    // Puñetazo de derecha: guardia arriba, carga el puño junto al hombro girando el torso atrás, lo lanza
+                    // a la cara del sospechoso (contacto en CloseContact) girando el torso adelante y vuelve.
+                    float guard = Ease(0f, .16f, phase) * (1f - Ease(.78f, 1f, phase));
+                    float load = Ease(.08f, PoliceSettings.CloseContact * .62f, phase);
+                    float strike = phase < PoliceSettings.CloseContact
+                        ? Ease(PoliceSettings.CloseContact * .62f, PoliceSettings.CloseContact, phase)
+                        : 1f - Ease(PoliceSettings.CloseContact + .08f, .9f, phase);
+                    Stance(.03f * guard, 4f * guard + 9f * strike);
+                    spine.rotation = Quaternion.AngleAxis(rightSide * (14f * load * (1f - strike) - 20f * strike), bodyUp) * spine.rotation;
+                    Vector3 chamber = new Vector3(.12f, -.02f, .22f), punch = new Vector3(-.16f, .06f, .97f);
+                    Reach(leftArm, new Vector3(-.18f, .04f, .42f), -rightSide, guard);
+                    Reach(rightArm, Vector3.Lerp(chamber, punch, strike), rightSide, guard);
                     break;
-                case PolicePose.Esposar:
-                    float kneel = Ease(0f, .32f, phase) * (1f - Ease(.77f, 1f, phase));
-                    float adjust = Mathf.Sin(Ease(.3f, .74f, phase) * Mathf.PI * 2f) * .07f;
-                    Stance(.43f * kneel, 40f * kneel);
-                    Hands(new Vector3(-.25f, -.70f, .48f), new Vector3(-.28f, -.66f + adjust, .54f), kneel);
+                case PolicePose.BajarAuto:
+                case PolicePose.BajarAutoDerecha:
+                    // Como se baja una persona de un auto (estudios de ergonomía de salida del vehículo): sentado y
+                    // agachado bajo el techo gira hacia la puerta y saca la pierna (0–0,55, el desplazamiento lo hace
+                    // DisembarkState); se toma del marco con la mano del lado del frente del auto y empuja con la otra en
+                    // el asiento; se levanta inclinado hacia adelante (0,55–0,85) y suelta el marco al quedar de pie.
+                    float sit = 1f - Ease(.55f, .85f, phase);
+                    float grab = Ease(.12f, .3f, phase) * (1f - Ease(.78f, .95f, phase));
+                    float push = 1f - Ease(.6f, .8f, phase);
+                    float rise = Mathf.Sin(Ease(.5f, .92f, phase) * Mathf.PI);
+                    Stance(.42f * sit, 8f * sit + 22f * rise);
+                    var (frameArm, seatArm) = action == PolicePose.BajarAuto ? (rightArm, leftArm) : (leftArm, rightArm);
+                    float frameSide = action == PolicePose.BajarAuto ? rightSide : -rightSide;
+                    Reach(frameArm, new Vector3(.45f, .5f, .2f), frameSide, grab);     // marco de la puerta, arriba
+                    Reach(seatArm, new Vector3(.25f, -.82f, .05f), -frameSide, push);  // empuja en el asiento
+                    break;
+                case PolicePose.ApuntarAbajo:
+                    // Apunta al sospechoso tendido a ~2,8 m: el mismo brazo estirado de «Apuntar», bajado unos 25° desde el
+                    // hombro (no la mano doblada a la altura de la cadera) y el torso apenas inclinado.
+                    Stance(.03f, 6f);
+                    Aim((bodyForward * .9f - bodyUp * .42f).normalized);
                     break;
                 default:
                     float support = 1f - Ease(.12f, .94f, phase);
@@ -85,32 +115,42 @@ namespace Alarma.Police.Editor
             }
         }
 
-        private void Hands(Vector3 left, Vector3 right, float weight, bool uprightPalms = false)
+        private void Hands(Vector3 left, Vector3 right, float weight)
         {
-            Place(leftArm, left, -rightSide, true);
-            Place(rightArm, right, rightSide, false);
+            Reach(leftArm, left, -rightSide, weight);
+            Reach(rightArm, right, rightSide, weight);
+        }
 
-            void Place(Limb arm, Vector3 target, float side, bool isLeft)
-            {
-                Vector3 outward = frame.right * side;
-                Vector3 point = arm.Start.position + arm.Length *
-                    (outward * target.x + frame.up * target.y + frame.forward * target.z);
-                arm.Solve(point, outward - frame.up * .78f, weight);
-                if (!uprightPalms) return;
-                var palm = RigBones.PalmPose(arm.End, isLeft);
-                Quaternion change = Quaternion.LookRotation(frame.up, frame.forward) * Quaternion.Inverse(palm.rotation);
-                arm.End.rotation = Quaternion.Slerp(arm.End.rotation, change * arm.End.rotation, weight);
-            }
+        // Brazo derecho estirado hacia «direction» (95 % de su largo, el codo apenas flexionado), 5° hacia el centro del cuerpo,
+        // y la mano girada para empuñar la pistola: los dedos hacia adelante y algo abajo (rodean la empuñadura) y la palma
+        // hacia adentro. PoliceSidearm después apunta el cañón al blanco exacto desde esa mano.
+        private void Aim(Vector3 direction)
+        {
+            Vector3 outward = bodyRight * rightSide;
+            Vector3 reach = Quaternion.AngleAxis(-5f * rightSide, bodyUp) * direction;
+            rightArm.Solve(rightArm.Start.position + reach * (rightArm.Length * .95f), outward - bodyUp * .78f, 1f);
+            Vector3 fingers = (direction - bodyUp * .35f).normalized;
+            Vector3 palmFacing = Vector3.ProjectOnPlane(-outward, fingers).normalized;
+            var palm = RigBones.PalmPose(rightArm.End, false); // Z hacia las puntas de los dedos, Y saliendo de la palma
+            rightArm.End.rotation = Quaternion.LookRotation(fingers, palmFacing) * Quaternion.Inverse(palm.rotation) * rightArm.End.rotation;
+        }
+
+        // Lleva la mano a un punto medido desde el hombro (x hacia afuera, y arriba, z adelante; en largos de brazo).
+        private void Reach(Limb arm, Vector3 target, float side, float weight)
+        {
+            Vector3 outward = bodyRight * side;
+            arm.Solve(arm.Start.position + arm.Length * (outward * target.x + bodyUp * target.y + bodyForward * target.z),
+                outward - bodyUp * .78f, weight);
         }
 
         private void Stance(float drop, float lean)
         {
-            pelvis.position -= (frame.up + .17f * frame.forward) * drop;
-            leftLeg.Solve(leftFoot.position, frame.forward, 1f);
-            rightLeg.Solve(rightFoot.position, frame.forward, 1f);
+            pelvis.position -= (bodyUp + .17f * bodyForward) * drop;
+            leftLeg.Solve(leftFoot.position, bodyForward, 1f);
+            rightLeg.Solve(rightFoot.position, bodyForward, 1f);
             leftLeg.End.rotation = leftFoot.rotation;
             rightLeg.End.rotation = rightFoot.rotation;
-            spine.rotation = Quaternion.AngleAxis(lean, frame.right) * spine.rotation;
+            spine.rotation = Quaternion.AngleAxis(lean, bodyRight) * spine.rotation;
         }
 
         private void Validate(PolicePose action)

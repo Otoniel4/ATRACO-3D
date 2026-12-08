@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace Alarma.Player.Items
 {
@@ -51,6 +52,60 @@ namespace Alarma.Player.Items
                 }
             Changed?.Invoke();
             return count;
+        }
+
+        // Unidades de «item» en la barra y la mochila.
+        public int CountOf(ItemDefinition item)
+        {
+            if (item == null) return 0;
+            int total = 0;
+            foreach (var stack in hotbar) if (stack.Item == item) total += stack.Count;
+            foreach (var stack in backpack) if (stack.Item == item) total += stack.Count;
+            return total;
+        }
+
+        // Todo lo que lleva (barra y mochila), para guardarlo.
+        public IEnumerable<ItemStack> AllStacks()
+        {
+            foreach (var stack in hotbar) if (!stack.IsEmpty) yield return stack;
+            foreach (var stack in backpack) if (!stack.IsEmpty) yield return stack;
+        }
+
+        // Cuántas unidades caben en la mochila sin moverla (pilas incompletas más espacios vacíos).
+        public int RoomFor(ItemDefinition item)
+        {
+            if (item == null) return 0;
+            int room = 0;
+            foreach (var stack in backpack)
+                if (stack.IsEmpty) room += item.MaxStack;
+                else if (stack.Item == item) room += item.MaxStack - stack.Count;
+            return room;
+        }
+
+        // Lo pone directo en el primer espacio libre de la barra que lo acepte; si no hay, a la mochila.
+        public void AddToHotbar(ItemDefinition item)
+        {
+            if (item == null) return;
+            for (int slot = 0; slot < hotbar.Length; slot++)
+                if (hotbar[slot].IsEmpty && rules.Accepts(slot, item.Category))
+                {
+                    hotbar[slot] = new ItemStack(item, 1);
+                    Changed?.Invoke();
+                    return;
+                }
+            Add(item, 1);
+        }
+
+        public bool Contains(ItemDefinition item)
+            => item != null && (Array.Exists(hotbar, s => s.Item == item) || Array.Exists(backpack, s => s.Item == item));
+
+        // Quita todas las unidades de un objeto, esté en la barra o en la mochila (la bolsa de botín al lanzarla).
+        public void RemoveAll(ItemDefinition item)
+        {
+            if (item == null) return;
+            for (int i = 0; i < hotbar.Length; i++) if (hotbar[i].Item == item) hotbar[i] = ItemStack.Empty;
+            for (int i = 0; i < backpack.Length; i++) if (backpack[i].Item == item) backpack[i] = ItemStack.Empty;
+            Changed?.Invoke();
         }
 
         public int FindInBackpack(ItemDefinition item) => Array.FindIndex(backpack, s => s.Item == item && item != null);

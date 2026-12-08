@@ -2,10 +2,11 @@
 
 Importa cada FBX de Art/Weapons (los mismos modelos que se ven en la mano), lo encuadra en una vista de tres cuartos
 ortográfica y lo renderiza con colores planos y contorno, igual que el resto del arte.
-Uso: blender -b --factory-startup -P build_item_icons.py
+Uso: blender -b --factory-startup -P build_item_icons.py [-- Modelo ...]  (con nombres, solo esos íconos)
 Salida: Art/UI/Items/Icon_<modelo>.png y Previews~/iconos_inventario.png (hoja de revisión).
 """
 import math
+import sys
 from pathlib import Path
 
 import bpy
@@ -17,6 +18,9 @@ SOURCE, OUT = ART / 'Weapons', ART / 'UI' / 'Items'
 MODELS = ['Weapon_Pistol', 'Weapon_Shotgun', 'Weapon_Taser', 'Weapon_Rifle', 'Tool_Crowbar', 'Tool_Lockpick', 'Tool_Drill',
           'Tool_GlassCutter', 'Tool_HackingTablet', 'Tool_ThermiteCharge', 'Tool_GrapplingHook', 'Tool_ZipTies',
           'Consumable_Smoke', 'Consumable_Stun', 'Consumable_EMP']
+# Objetos que no están en Art/Weapons: la bolsa de botín sale de Art/Props.
+EXTRA = {'Prop_LootBag': ART / 'Props'}
+MODELS += list(EXTRA)
 SIZE = 256
 
 
@@ -43,9 +47,17 @@ def render(scene, cam, model):
     for o in list(bpy.data.objects):
         if o is not cam:
             bpy.data.objects.remove(o, do_unlink=True)
-    bpy.ops.import_scene.fbx(filepath=str(SOURCE / f'{model}.fbx'))
+    bpy.ops.import_scene.fbx(filepath=str(EXTRA.get(model, SOURCE) / f'{model}.fbx'))
     bpy.context.view_layer.update()
     meshes = [o for o in bpy.data.objects if o.type == 'MESH']
+    if model == 'Weapon_Pistol':
+        from build_surface_look import WORLD, source_name
+
+        finishes = {entry['name']: entry for entry in WORLD if entry['name'].startswith('Alarma_PBR_Pistola_')}
+        for material in {slot.material for obj in meshes for slot in obj.material_slots if slot.material}:
+            entry = finishes.get(source_name(material.name))
+            if entry:
+                material.diffuse_color = tuple(entry[channel] ** 2.2 for channel in 'rgb') + (1,)
     pts = [o.matrix_world @ Vector(c) for o in meshes for c in o.bound_box]
     lo = Vector((min(p.x for p in pts), min(p.y for p in pts), min(p.z for p in pts)))
     hi = Vector((max(p.x for p in pts), max(p.y for p in pts), max(p.z for p in pts)))
@@ -84,9 +96,11 @@ def contact_sheet():
     sheet.save()
 
 
-OUT.mkdir(parents=True, exist_ok=True)
-scene, cam = setup()
-for model in MODELS:
-    render(scene, cam, model)
-contact_sheet()
-print('ICONOS', len(MODELS))
+if __name__ == '__main__':
+    OUT.mkdir(parents=True, exist_ok=True)
+    scene, cam = setup()
+    wanted = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else MODELS
+    for model in wanted:
+        render(scene, cam, model)
+    contact_sheet()
+    print('ICONOS', len(wanted))
