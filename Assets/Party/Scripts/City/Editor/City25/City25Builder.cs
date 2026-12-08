@@ -21,7 +21,7 @@ namespace Alarma.City.Editor
     // Si nada cambió desde la última preparación, abre la escena guardada directamente.
     public static class City25Builder
     {
-        private const string Version = "ciudad25-241";
+        private const string Version = "ciudad25-242";
         private const float ActiveRadius = 420f, FarClip = 450f;
         private static bool building;
 
@@ -62,7 +62,7 @@ namespace Alarma.City.Editor
                 EditorUtility.DisplayProgressBar(City25Paths.DisplayName, "Protagonistas", .45f);
                 var roles = City25Characters.Prepare(output);
                 var appearances = CityHeistCast.Prepare(output);
-                var cast = CityRenderpeoplePilot.Prepare(output);
+                var cast = CityRocketboxCast.Prepare(output);
                 var guards = cast.GuardUniforms.Select(uniform => GuardAssets.MakeGuard(output, uniform)).ToArray();
                 var shoppers = cast.Shoppers;
                 var city = City25Paths.Read<CityObjects>(City25Paths.Plan + "/city_objects.json");
@@ -115,7 +115,7 @@ namespace Alarma.City.Editor
                 RenderSettings.ambientSkyColor = new Color(.62f, .70f, .78f);
                 RenderSettings.ambientEquatorColor = new Color(.46f, .52f, .57f);
                 RenderSettings.ambientGroundColor = new Color(.27f, .30f, .32f);
-                var ui = ReviewPlayerRig.CreateInterface(rig, streamer, doors, map, settings, "Protagonistas: Microsoft Rocketbox · Ciudad: Renderpeople");
+                var ui = ReviewPlayerRig.CreateInterface(rig, streamer, doors, map, settings, "Personajes: Microsoft Rocketbox (MIT)");
                 // Dinero de la banda: reducidor cerca de la guarida, tienda en el tablero, guardado y fianza (atracos, entrega 1).
                 City25Economy.Place(hideoutModel, life, shoppers, rig, ui, map);
                 // Menú de inicio con la ciudad de fondo (planos cerca de la guarida).
@@ -292,7 +292,7 @@ namespace Alarma.City.Editor
             .OrderBy(path => path, StringComparer.Ordinal).Select(ContentHash))
             .Concat(Directory.GetFiles("Assets/Party/Data/ShopAnimations", "*.asset").OrderBy(path => path, StringComparer.Ordinal).Select(ContentHash))
             .Concat(City25Characters.Inputs.Concat(CityHeistCast.Inputs).Select(ModelHash))
-            .Concat(CityRenderpeoplePilot.Inputs.Where(File.Exists).Select(ModelHash)));
+            .Concat(CityRocketboxCast.Inputs.Where(File.Exists).Select(ModelHash)));
 
         // El código de los componentes que el constructor arma y guarda en la escena (jugador, inventario e interfaz):
         // si cambia, la escena guardada queda vieja y hay que prepararla otra vez.

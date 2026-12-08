@@ -21,12 +21,12 @@ namespace Alarma.City.Editor
         internal bool Dress(GameObject person, string business, string role)
         {
             var avatar = person.GetComponentInChildren<Animator>(true);
-            string model = CityRenderpeoplePilot.ModelId(avatar);
-            if (model == null) return false;
+            if (!avatar || !avatar.isHuman) return false;
+            // La ropa es la del avatar; el uniforme del local lo dan la credencial, el delantal y la cofia.
+            string model = avatar.avatar.name;
 
             var uniform = catalog.ForPost(business, role);
             var skin = avatar.GetComponentInChildren<SkinnedMeshRenderer>(true);
-            CityRenderpeoplePilot.Dress(skin, CityRenderpeoplePilot.BuildMaterial(model, uniform.id, output));
             CommercialUniform.HideCasualAccessories(avatar);
 
             Transform frame = person.transform;

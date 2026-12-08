@@ -151,4 +151,10 @@ La compradora NPC02 usa la plantilla vestida CC4 Camila 1 instalada con Characte
 
 `Art/Characters/Locomotion/LocomocionHumanoid.json` guarda rotaciones de huesos muestreadas (no mallas ni FBX) con `Art/BlenderScripts/bake_renderpeople_locomotion.py`: marcha de Quaternius Universal Animation Library (CC0) y carrera de Mixamo (Adobe; uso en juegos permitido, sin redistribuir los FBX originales, que siguen fuera de Git). No contiene datos de Renderpeople. Antes estaba en `Generated/RenderpeoplePilot`, fuera de Git; se movió para que el proyecto clonado pueda construir la ciudad.
 
-Si faltan los modelos de Renderpeople (su licencia no permite publicarlos), el constructor usa como respaldo los cuerpos Rocketbox `Male_Adult_11` y `Female_Adult_09` (MIT, registrados arriba) para civiles, guardias y policías.
+## Elenco de la ciudad Microsoft Rocketbox — 2026-12-08
+
+Civiles, policías y guardias dejan de usar Renderpeople: su licencia no permite publicar los modelos y el repositorio es público. Ahora son avatares de [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) (autor Microsoft, 2020, licencia [MIT](https://github.com/microsoft/Microsoft-Rocketbox/blob/master/LICENSE.md), copia en `Art/Characters/Rocketbox/LICENSE-Microsoft-Rocketbox.txt`), descargados por Claude con autorización de Alain el 2026-12-08:
+- Civiles: `Female_Adult_01`, `02`, `03`, `08`, `15`, `17` y `Male_Adult_01`, `03`, `05`, `08`, `16`, `17`.
+- Policías: `Police_Male_03` (patrulla) y `Police_Male_06` (táctico). Guardia: `Security_Male_01`.
+
+`Art/BlenderScripts/prepare_rocketbox_cast.py` pone la pose T y la jerarquía Humanoid, corrige el nombre del material «equpiment» y reduce los mapas TGA originales a PNG de 1.024. Los TGA originales quedan en `Art/ThirdParty~/Rocketbox_src/`, fuera de Git. Los modelos de Renderpeople ya no se usan en el juego.

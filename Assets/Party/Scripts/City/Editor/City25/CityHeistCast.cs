@@ -12,28 +12,35 @@ namespace Alarma.City.Editor
     internal static class CityHeistCast
     {
         private const string Root = "Assets/Party/Art/Characters/Rocketbox";
-        private static readonly (string driver, string model, bool opacity)[] Roles =
+        private static readonly (string driver, string model)[] Roles =
         {
-            ("Player01_Thief", "Male_Adult_04", true),
-            ("Player02_Hacker", "Male_Adult_12", false),
-            ("Player03_Distractor", "Female_Adult_09", true),
-            ("Player04_Muscle", "Male_Adult_11", false)
+            ("Player01_Thief", "Male_Adult_04"),
+            ("Player02_Hacker", "Male_Adult_12"),
+            ("Player03_Distractor", "Female_Adult_09"),
+            ("Player04_Muscle", "Male_Adult_11")
         };
+        private static readonly string[] Parts = { "body", "head", "opacity", "equipment", "pistol" };
 
         internal const float WalkSpeed = 1.30f;
         internal const float SprintSpeed = 4.45f;
 
         internal static IEnumerable<string> DriverIds => Roles.Select(role => role.driver);
 
-        internal static IEnumerable<string> Inputs => Roles.SelectMany(role => new[]
+        internal static IEnumerable<string> Inputs => Roles.SelectMany(role => ModelInputs(role.model));
+
+        // FBX y mapas de un avatar preparado con prepare_rocketbox_cast.py (las partes varían: equipo, pistola, pelo).
+        internal static IEnumerable<string> ModelInputs(string id)
         {
-            ModelPath(role.model), TexturePath(role.model, "body_color"), TexturePath(role.model, "head_color"),
-            TexturePath(role.model, "body_normal"), TexturePath(role.model, "head_normal")
-        }.Concat(role.opacity ? new[] { TexturePath(role.model, "opacity_color") } : Array.Empty<string>()));
+            string folder = $"{Root}/{id}";
+            var maps = Directory.Exists(folder)
+                ? Directory.GetFiles(folder, "*.png").Select(path => path.Replace('\\', '/')).OrderBy(path => path, StringComparer.Ordinal)
+                : Enumerable.Empty<string>();
+            return maps.Prepend(ModelPath(id));
+        }
 
         internal static GameObject[] Prepare(string output)
         {
-            var walk = new CityCivilianWalk(CityRenderpeoplePilot.WalkTrack);
+            var walk = new CityCivilianWalk(CityRocketboxCast.WalkTrack);
             return Roles.Select(role => PrepareBody(role.model, role.model + "_Protagonista", output, walk, true)).ToArray();
         }
 
@@ -48,12 +55,15 @@ namespace Alarma.City.Editor
             if (importer.animationType != ModelImporterAnimationType.Human || importer.importAnimation
                 || importer.avatarSetup != ModelImporterAvatarSetup.CreateFromThisModel
                 || !description.human.Select(bone => (bone.humanName, bone.boneName)).ToHashSet()
-                    .SetEquals(mapping.Select(bone => (bone.humanName, bone.boneName))))
+                    .SetEquals(mapping.Select(bone => (bone.humanName, bone.boneName)))
+                || description.skeleton == null || description.skeleton.Length == 0)
             {
                 importer.animationType = ModelImporterAnimationType.Human;
                 importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
                 importer.importAnimation = false;
                 description.human = mapping;
+                // Sin la pose de reposo guardada, Unity descarta los ojos del Avatar (los lentes los necesitan).
+                description.skeleton = RestPose(path);
                 importer.humanDescription = description;
                 importer.SaveAndReimport();
             }
@@ -73,7 +83,7 @@ namespace Alarma.City.Editor
 
                 walk.Bind(visual, animator, skin, $"{output}/Controllers/{(player ? id : name)}_Locomocion.asset", calibratePlayerWalk: player);
                 visual.AddComponent<HumanoidFace>().Configure(animator, skin);
-                float floor = CityRenderpeoplePilot.RenderBounds(skin, visual.transform).min.y;
+                float floor = CityRocketboxCast.RenderBounds(skin, visual.transform).min.y;
                 body.transform.localPosition -= Vector3.up * floor;
                 animator.applyRootMotion = false;
                 animator.enabled = false;
@@ -92,7 +102,7 @@ namespace Alarma.City.Editor
         private static Material CreateMaterial(string id, string sourceName, string output)
         {
             string part = sourceName.Split('_').Last().ToLowerInvariant();
-            if (part is not ("body" or "head" or "opacity"))
+            if (Array.IndexOf(Parts, part) < 0)
                 throw new InvalidDataException($"{id}: material desconocido {sourceName}.");
             var shader = Shader.Find("Universal Render Pipeline/Lit")
                 ?? throw new InvalidOperationException("Falta el shader Universal Render Pipeline/Lit.");
@@ -101,7 +111,7 @@ namespace Alarma.City.Editor
             var existing = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
             if (existing) return existing;
             var material = new Material(shader) { name = name };
-            material.SetTexture("_BaseMap", CityRenderpeoplePilot.LoadTexture(TexturePath(id, part + "_color"), false));
+            material.SetTexture("_BaseMap", CityRocketboxCast.LoadTexture(TexturePath(id, part + "_color"), false));
             material.SetFloat("_Smoothness", .23f);
             if (part == "opacity")
             {
@@ -114,11 +124,21 @@ namespace Alarma.City.Editor
             }
             else
             {
-                material.SetTexture("_BumpMap", CityRenderpeoplePilot.LoadTexture(TexturePath(id, part + "_normal"), true));
+                material.SetTexture("_BumpMap", CityRocketboxCast.LoadTexture(TexturePath(id, part + "_normal"), true));
                 material.EnableKeyword("_NORMALMAP");
             }
             AssetDatabase.CreateAsset(material, assetPath);
             return material;
+        }
+
+        private static SkeletonBone[] RestPose(string path)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(path)
+                ?? throw new InvalidDataException("Unity no cargó " + path);
+            return model.GetComponentsInChildren<Transform>(true).Select(bone => new SkeletonBone
+            {
+                name = bone.name, position = bone.localPosition, rotation = bone.localRotation, scale = bone.localScale
+            }).ToArray();
         }
 
         private static HumanBone[] HumanoidMap()

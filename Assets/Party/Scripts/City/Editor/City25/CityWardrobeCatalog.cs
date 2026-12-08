@@ -15,7 +15,7 @@ namespace Alarma.City.Editor
         [Serializable]
         internal sealed class StreetLook
         {
-            public string id, model, look, accessory;
+            public string id, model, accessory;
             public string[] colors;
         }
 
