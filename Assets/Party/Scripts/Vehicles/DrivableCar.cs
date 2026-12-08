@@ -43,6 +43,8 @@ namespace Alarma.Vehicles
         public bool Taken => physical;
         public bool HasDriver => occupant != null && occupant.Present;
         public ICarOccupant Occupant => occupant;
+        // Quien maneja ahora (null si nadie).
+        public ICarControls Controls => controls;
         // Velocidad hacia adelante en m/s (negativa en reversa).
         public float Speed => physical ? Vector3.Dot(body.linearVelocity, transform.forward) : autopilot?.Speed ?? 0f;
         // Ángulo actual de las ruedas delanteras (grados, positivo a la derecha).

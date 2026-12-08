@@ -279,6 +279,8 @@ namespace Alarma.City.Editor
                     foreach (var t in root.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = City25Traffic.VehicleLayer;
                     root.AddComponent<DrivableCar>().Configure(City25Traffic.DrivingSettings(), drive.Wheels, drive.Radius, drive.Seat,
                         drive.Grip, drive.SteeringWheel, drive.Door, drive.Access, drive.Floor, null);
+                    // Atropello: daña a las personas que toca mientras lo maneja un jugador.
+                    root.AddComponent<CarImpact>();
                 }
                 root.AddComponent<CarAppearance>().Configure(palette, false, PaintRenderers(root, id), null);
                 FlatMaterialLibrary.EnsureFolder(output + "/Prefabs");

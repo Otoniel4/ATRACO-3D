@@ -107,6 +107,8 @@ namespace Alarma.City.Editor
                     root.AddComponent<DrivableCar>().Configure(DrivingSettings(), wheels, radius, City25Kit.Part(root, "Seat_Driver"),
                         City25Kit.Part(model, "SteeringGrip"), steeringWheel, City25Kit.Part(model, "Door_FL"), City25Kit.Part(model, "DoorAccess_FL"),
                         City25Kit.Part(root, "CabinFloor").GetComponent<Renderer>(), rider);
+                    // Atropello: daña a las personas que toca mientras lo maneja un jugador.
+                    root.AddComponent<CarImpact>();
                 }
                 if (police)
                     root.AddComponent<PolicePatrolCrew>().Configure(City25Kit.Part(model, "Door_FR"), City25Kit.Part(model, "DoorAccess_FR"),
