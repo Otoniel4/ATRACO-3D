@@ -12,7 +12,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_cc5_player_locomotion import ROOT, unity_delta, unity_vector, use
 
-OUTPUT = ROOT.parent / "RenderpeoplePilot"
+OUTPUT = ROOT.parents[1] / "Art" / "Characters" / "Locomotion"
 UAL_SOURCE = (ROOT.parents[1] / "Art" / "ThirdParty~" / "Quaternius_UAL"
               / "Universal Animation Library[Standard]" / "Unity" / "UAL1_Standard.fbx")
 FORWARD = Vector((0, -1, 0))
@@ -107,4 +107,4 @@ if __name__ == "__main__":
     if running_bones != bones:
         raise ValueError("La marcha y la carrera deben compartir el orden de huesos Humanoid")
     document = dict(version=1, bones=bones, children=[children.get(bone, "") for bone in bones], **motions, **running)
-    (OUTPUT / "LocomocionRenderpeople.json").write_text(json.dumps(document, separators=(",", ":")), encoding="utf-8")
+    (OUTPUT / "LocomocionHumanoid.json").write_text(json.dumps(document, separators=(",", ":")), encoding="utf-8")

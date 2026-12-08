@@ -146,3 +146,9 @@ El 30 de noviembre de 2026, Alain aportó `X Bot@Running.fbx` desde Adobe Mixamo
 El comprador de gorro de la prueba local deriva de la malla vestida de Caleb. Comparte los mapas PBR de F1, lleva un gorro propio y utiliza el esqueleto de NPC01 de Quaternius para los gestos de comercio y la carrera de Mixamo. La piel y la carrera se guardan en un FBX en la misma carpeta de evaluación excluida de Git.
 
 La compradora NPC02 usa la plantilla vestida CC4 Camila 1 instalada con Character Creator y sus propios mapas de piel, pelo, camiseta, shorts y zapatillas. La exportación de origen, la adaptación al esqueleto femenino de Quaternius y los mapas quedan en la carpeta local de evaluación CC5Review.
+
+## Marcha humanoide horneada en el repositorio — 2026-12-08
+
+`Art/Characters/Locomotion/LocomocionHumanoid.json` guarda rotaciones de huesos muestreadas (no mallas ni FBX) con `Art/BlenderScripts/bake_renderpeople_locomotion.py`: marcha de Quaternius Universal Animation Library (CC0) y carrera de Mixamo (Adobe; uso en juegos permitido, sin redistribuir los FBX originales, que siguen fuera de Git). No contiene datos de Renderpeople. Antes estaba en `Generated/RenderpeoplePilot`, fuera de Git; se movió para que el proyecto clonado pueda construir la ciudad.
+
+Si faltan los modelos de Renderpeople (su licencia no permite publicarlos), el constructor usa como respaldo los cuerpos Rocketbox `Male_Adult_11` y `Female_Adult_09` (MIT, registrados arriba) para civiles, guardias y policías.

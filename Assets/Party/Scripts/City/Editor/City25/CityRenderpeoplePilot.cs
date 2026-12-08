@@ -12,7 +12,8 @@ namespace Alarma.City.Editor
     internal static class CityRenderpeoplePilot
     {
         private const string Root = "Assets/Party/Generated/RenderpeoplePilot";
-        internal const string WalkTrack = Root + "/LocomocionRenderpeople.json";
+        // Marcha horneada de Quaternius y Mixamo: no contiene datos de Renderpeople y va en el repositorio.
+        internal const string WalkTrack = "Assets/Party/Art/Characters/Locomotion/LocomocionHumanoid.json";
         private const string Eric = "rp_eric_rigged_001", Claudia = "rp_claudia_rigged_002", Carla = "rp_carla_rigged_001";
         private static readonly string[] ModelIds = { Eric, Claudia, Carla };
         private static readonly string[] CivilianInputs = ModelIds
@@ -39,23 +40,30 @@ namespace Alarma.City.Editor
         internal static Cast Prepare(string output)
         {
             var wardrobe = CityWardrobeCatalog.Load();
+            if (!File.Exists(WalkTrack)) throw new FileNotFoundException("Falta la marcha de los civiles.", WalkTrack);
             string missing = RequiredAssets(wardrobe).FirstOrDefault(path => !File.Exists(path));
-            if (missing != null) throw new FileNotFoundException("Falta un recurso del elenco Humanoid.", missing);
+            // Sin los modelos de Renderpeople (su licencia no permite subirlos al repositorio) la ciudad usa cuerpos Rocketbox.
+            bool standIn = missing != null;
+            if (standIn) Debug.LogWarning($"Alarma: falta {missing}. Los civiles, guardias y policías usan cuerpos Rocketbox de respaldo.");
             var walk = new CityCivilianWalk(WalkTrack);
             City25Products.LoadHandPoses(out var handPoses);
-            var natives = ModelIds.ToDictionary(id => id, id => PrepareModel(id, output, walk, handPoses.GetValueOrDefault(id switch
+            var natives = ModelIds.ToDictionary(id => id, id =>
             {
-                Claudia => "Cinturon_Cuero_Claudia",
-                Carla => "Cinturon_Cuero_Carla",
-                _ => "Cinturon_Cuero"
-            })));
+                var belt = handPoses.GetValueOrDefault(id switch
+                {
+                    Claudia when !standIn => "Cinturon_Cuero_Claudia",
+                    Carla when !standIn => "Cinturon_Cuero_Carla",
+                    _ => "Cinturon_Cuero"
+                });
+                return standIn ? PrepareStandIn(id, output, walk, belt) : PrepareModel(id, output, walk, belt);
+            });
             var models = wardrobe.street.Select(entry =>
             {
                 string model = ResolveModel(entry.model);
-                return entry.look.Length == 0 ? natives[model] : PrepareOutfit(natives[model], model, entry, output);
+                return entry.look.Length == 0 || standIn ? natives[model] : PrepareOutfit(natives[model], model, entry, output);
             }).ToArray();
-            var police = OfficerIds.Select(entry => PrepareUniform(natives[entry.id], entry.id, "policia", entry.name + "_Policia", output, true, entry.variant)).ToArray();
-            var guards = GuardIds.Select(entry => PrepareUniform(natives[entry.id], entry.id, "seguridad", entry.name + "_Seguridad", output, false, entry.variant)).ToArray();
+            var police = OfficerIds.Select(entry => PrepareUniform(natives[entry.id], entry.id, standIn ? null : "policia", entry.name + "_Policia", output, true, entry.variant)).ToArray();
+            var guards = GuardIds.Select(entry => PrepareUniform(natives[entry.id], entry.id, standIn ? null : "seguridad", entry.name + "_Seguridad", output, false, entry.variant)).ToArray();
             var (street, buyers) = CityRenderpeopleShopper.Prepare(models, wardrobe.street.Select(entry => entry.id).ToArray(), output);
             return new Cast
             {
@@ -125,6 +133,22 @@ namespace Alarma.City.Editor
             finally { UnityEngine.Object.DestroyImmediate(wrapper); }
         }
 
+        // Respaldo: el cuerpo Rocketbox más parecido a cada modelo de Renderpeople (Eric es hombre; Claudia y Carla, mujeres).
+        private static GameObject PrepareStandIn(string id, string output, CityCivilianWalk walk, HandPose beltGrip)
+        {
+            string body = id == Eric ? "Male_Adult_11" : "Female_Adult_09";
+            // Nombre propio: las calibraciones que buscan «eric», «claudia» o «carla» en el nombre no aplican a Rocketbox.
+            string name = $"Respaldo{Array.IndexOf(ModelIds, id) + 1}_{body}";
+            var prepared = CityHeistCast.PrepareBody(body, name + "_Cuerpo", output, walk, false);
+            var wrapper = (GameObject)PrefabUtility.InstantiatePrefab(prepared);
+            try
+            {
+                wrapper.AddComponent<ProductGripCalibration>().ConfigureBelt(beltGrip);
+                return SaveCivil(wrapper, name + "_Civil", output);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(wrapper); }
+        }
+
         // La boca se ajusta en metros. Los párpados usan la fracción de cierre del parpadeo.
         private static (Vector2 mouth, float eyelids) NeutralFace(string id) => id switch
         {
@@ -179,7 +203,8 @@ namespace Alarma.City.Editor
             try
             {
                 var skin = look.GetComponentInChildren<SkinnedMeshRenderer>();
-                Dress(skin, BuildMaterial(id, outfit, output));
+                // Sin outfit (respaldo Rocketbox) se conserva la ropa del cuerpo y solo se agrega el equipo.
+                if (outfit != null) Dress(skin, BuildMaterial(id, outfit, output));
                 CityServiceUniform.Fit(look, skin, output, police, glasses: !police, tactical: police && variant);
                 return SaveCivil(look, name, output);
             }

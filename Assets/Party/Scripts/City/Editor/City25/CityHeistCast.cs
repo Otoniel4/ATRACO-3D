@@ -34,10 +34,11 @@ namespace Alarma.City.Editor
         internal static GameObject[] Prepare(string output)
         {
             var walk = new CityCivilianWalk(CityRenderpeoplePilot.WalkTrack);
-            return Roles.Select(role => PrepareRole(role.model, output, walk)).ToArray();
+            return Roles.Select(role => PrepareBody(role.model, role.model + "_Protagonista", output, walk, true)).ToArray();
         }
 
-        private static GameObject PrepareRole(string id, string output, CityCivilianWalk walk)
+        // Cuerpo Rocketbox listo para animar: el jugador calibra su marcha; los civiles de respaldo usan la nativa.
+        internal static GameObject PrepareBody(string id, string name, string output, CityCivilianWalk walk, bool player)
         {
             string path = ModelPath(id);
             var importer = AssetImporter.GetAtPath(path) as ModelImporter
@@ -59,7 +60,7 @@ namespace Alarma.City.Editor
 
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(path)
                 ?? throw new InvalidDataException("Unity no cargó " + path);
-            var visual = new GameObject(id + "_Protagonista");
+            var visual = new GameObject(name);
             try
             {
                 var body = (GameObject)PrefabUtility.InstantiatePrefab(model, visual.transform);
@@ -70,7 +71,7 @@ namespace Alarma.City.Editor
                 if (!skin.sharedMesh || skin.sharedMesh.bindposeCount != skin.bones.Length || skin.bones.Any(bone => !bone))
                     throw new InvalidDataException(id + " tiene referencias incompletas en la malla animada.");
 
-                walk.Bind(visual, animator, skin, $"{output}/Controllers/{id}_Locomocion.asset", calibratePlayerWalk: true);
+                walk.Bind(visual, animator, skin, $"{output}/Controllers/{(player ? id : name)}_Locomocion.asset", calibratePlayerWalk: player);
                 visual.AddComponent<HumanoidFace>().Configure(animator, skin);
                 float floor = CityRenderpeoplePilot.RenderBounds(skin, visual.transform).min.y;
                 body.transform.localPosition -= Vector3.up * floor;
@@ -83,7 +84,7 @@ namespace Alarma.City.Editor
                 PrefabUtility.RecordPrefabInstancePropertyModifications(animator);
                 PrefabUtility.RecordPrefabInstancePropertyModifications(skin);
                 return PrefabUtility.SaveAsPrefabAsset(visual, $"{output}/Prefabs/{visual.name}.prefab")
-                    ?? throw new IOException("No se pudo guardar el protagonista " + id);
+                    ?? throw new IOException("No se pudo guardar el cuerpo " + name);
             }
             finally { UnityEngine.Object.DestroyImmediate(visual); }
         }
@@ -96,6 +97,9 @@ namespace Alarma.City.Editor
             var shader = Shader.Find("Universal Render Pipeline/Lit")
                 ?? throw new InvalidOperationException("Falta el shader Universal Render Pipeline/Lit.");
             string name = id + "_" + part;
+            string assetPath = $"{output}/Materials/{name}.mat";
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(assetPath);
+            if (existing) return existing;
             var material = new Material(shader) { name = name };
             material.SetTexture("_BaseMap", CityRenderpeoplePilot.LoadTexture(TexturePath(id, part + "_color"), false));
             material.SetFloat("_Smoothness", .23f);
@@ -113,7 +117,7 @@ namespace Alarma.City.Editor
                 material.SetTexture("_BumpMap", CityRenderpeoplePilot.LoadTexture(TexturePath(id, part + "_normal"), true));
                 material.EnableKeyword("_NORMALMAP");
             }
-            AssetDatabase.CreateAsset(material, $"{output}/Materials/{name}.mat");
+            AssetDatabase.CreateAsset(material, assetPath);
             return material;
         }
 
@@ -130,6 +134,8 @@ namespace Alarma.City.Editor
             Add("UpperChest", "Spine2");
             Add("Neck", "Neck");
             Add("Head", "Head");
+            Add("LeftEye", "LEye");
+            Add("RightEye", "REye");
             string[] fingers = { "Thumb", "Index", "Middle", "Ring", "Little" };
             string[] joints = { "Proximal", "Intermediate", "Distal" };
             foreach (string side in new[] { "Left", "Right" })
