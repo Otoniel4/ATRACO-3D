@@ -6,7 +6,7 @@ using Object = UnityEngine.Object;
 
 namespace Alarma.Player.Tests
 {
-    // Reglas de la barra rápida del GDD (8.2): 1 arma, 2 herramientas, 1 consumible y 1 libre; mochila y selección.
+    // Barra rápida de 5 espacios libres, mochila, arrastre y selección.
     public sealed class InventoryTests
     {
         private readonly List<ScriptableObject> created = new List<ScriptableObject>();
@@ -29,13 +29,38 @@ namespace Alarma.Player.Tests
         }
 
         [Test]
-        public void WeaponOnlyFitsTheWeaponSlotOrTheFreeSlot()
+        public void AnyItemFitsAnyHotbarSlot()
         {
             var inventory = Create();
             inventory.Add(pistol, 1);
-            Assert.IsFalse(inventory.Equip(0, 1), "El espacio 2 es de herramientas.");
-            Assert.IsTrue(inventory.Equip(0, 4), "El espacio 5 acepta cualquier cosa.");
-            Assert.AreEqual(pistol, inventory.Hotbar(4).Item);
+            Assert.IsTrue(inventory.Equip(0, 1), "Los espacios de la barra son libres.");
+            Assert.AreEqual(pistol, inventory.Hotbar(1).Item);
+        }
+
+        [Test]
+        public void DraggingBetweenHotbarSlotsSwapsAndKeepsTheHand()
+        {
+            var inventory = Create();
+            inventory.Add(pistol, 1); inventory.Add(crowbar, 1);
+            inventory.Equip(0, 0); inventory.Equip(inventory.FindInBackpack(crowbar), 1);
+            inventory.Select(0);
+            Assert.IsTrue(inventory.Move(true, 0, true, 1));
+            Assert.AreEqual(crowbar, inventory.Hotbar(0).Item);
+            Assert.AreEqual(pistol, inventory.Hotbar(1).Item);
+            Assert.AreEqual(1, inventory.Selected, "La pistola sigue en la mano en su espacio nuevo.");
+        }
+
+        [Test]
+        public void DraggingFromTheBackpackToTheHotbarAndBack()
+        {
+            var inventory = Create();
+            inventory.Add(lockpick, 1);
+            Assert.IsTrue(inventory.Move(false, 0, true, 3));
+            Assert.AreEqual(lockpick, inventory.Hotbar(3).Item);
+            Assert.IsTrue(inventory.Move(true, 3, false, 7));
+            Assert.AreEqual(lockpick, inventory.Backpack(7).Item);
+            Assert.IsTrue(inventory.Hotbar(3).IsEmpty);
+            Assert.IsFalse(inventory.Move(true, 3, false, 0), "Un espacio vacío no se arrastra.");
         }
 
         [Test]
@@ -124,6 +149,69 @@ namespace Alarma.Player.Tests
             Assert.IsTrue(inventory.ConsumeActive());
             Assert.IsTrue(inventory.Hotbar(3).IsEmpty);
             Assert.IsFalse(inventory.ConsumeActive());
+        }
+
+        [Test]
+        public void ConsumingTheLastUnitRefillsFromTheBackpack()
+        {
+            var inventory = Create();
+            inventory.Add(zipTies, 12); // 10 en una pila y 2 en otra
+            inventory.Equip(0, 3);
+            inventory.Select(3);
+            for (int i = 0; i < 10; i++) Assert.IsTrue(inventory.ConsumeActive());
+            Assert.AreEqual(zipTies, inventory.Hotbar(3).Item, "Quedaban bridas en la mochila: el espacio se rellena.");
+            Assert.AreEqual(2, inventory.Hotbar(3).Count);
+            Assert.AreEqual(-1, inventory.FindInBackpack(zipTies));
+        }
+
+        [Test]
+        public void EquippingTheSameItemMergesStacks()
+        {
+            var inventory = Create();
+            inventory.Add(zipTies, 13); // 10 + 3
+            Assert.IsTrue(inventory.Equip(1, 3)); // las 3 a la barra
+            Assert.IsTrue(inventory.Equip(0, 3)); // las 10: completa hasta 10 y quedan 3 en la mochila
+            Assert.AreEqual(10, inventory.Hotbar(3).Count);
+            Assert.AreEqual(3, inventory.CountOf(zipTies) - inventory.Hotbar(3).Count);
+        }
+
+        [Test]
+        public void DrawBringsAnItemFromTheBackpackToTheHand()
+        {
+            var inventory = Create();
+            inventory.Add(crowbar, 1);
+            inventory.Holster();
+            Assert.IsTrue(inventory.Draw(crowbar));
+            Assert.AreEqual(crowbar, inventory.ActiveStack.Item, "Queda en la mano, lista para usar.");
+            Assert.AreEqual(0, inventory.Selected, "Va al primer espacio libre.");
+            Assert.IsFalse(inventory.Draw(pistol), "No lo tiene.");
+        }
+
+        [Test]
+        public void QuickEquipUsesTheFirstEmptySlot()
+        {
+            var inventory = Create();
+            inventory.Add(crowbar, 1);
+            inventory.Add(lockpick, 1);
+            Assert.IsTrue(inventory.QuickEquip(0));
+            Assert.IsTrue(inventory.QuickEquip(inventory.FindInBackpack(lockpick)));
+            Assert.AreEqual(crowbar, inventory.Hotbar(0).Item);
+            Assert.AreEqual(lockpick, inventory.Hotbar(1).Item, "La segunda va al siguiente espacio libre.");
+        }
+
+        [Test]
+        public void WheelSkipsEmptySlots()
+        {
+            var inventory = Create();
+            inventory.Add(pistol, 1);
+            inventory.Add(zipTies, 1);
+            inventory.Equip(0, 0);
+            inventory.Equip(inventory.FindInBackpack(zipTies), 3);
+            inventory.Select(0);
+            inventory.Cycle(1);
+            Assert.AreEqual(3, inventory.Selected, "Salta los espacios vacíos 2 y 3.");
+            inventory.Cycle(1);
+            Assert.AreEqual(0, inventory.Selected, "Da la vuelta hasta la pistola.");
         }
 
         private Inventory Create()

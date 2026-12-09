@@ -3,7 +3,8 @@ using UnityEngine;
 
 namespace Alarma.Core.Events
 {
-    public enum PoliceResponsePhase { OnTheWay, OnScene, Withdrawn }
+    // Warning: un agente le grita «¡Alto, policía!» al sospechoso (va al final para no cambiar los valores existentes).
+    public enum PoliceResponsePhase { OnTheWay, OnScene, Withdrawn, Warning }
 
     // Estado de la respuesta policial: en camino (con los segundos que faltan), en el lugar o retirada.
     public readonly struct PoliceResponse

@@ -11,6 +11,7 @@ namespace Alarma.UI.Map
         public string Group;
         public Color Color = Color.white;
         public Texture2D Icon;
+        [Tooltip("Qué se hace en estos lugares; lo muestra la leyenda del mapa.")] public string Hint;
     }
 
     [Serializable]

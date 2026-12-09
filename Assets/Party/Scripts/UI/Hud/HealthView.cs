@@ -9,15 +9,21 @@ namespace Alarma.UI.Hud
     // franja del color de la vida, número grande, y una barra con brillo, marcas cada 10 % y una franja clara que baja
     // despacio y muestra cuánto se acaba de perder. El color pasa de verde a ámbar y a rojo. Al recibir daño los bordes
     // de la pantalla destellan en rojo; con poca vida laten. Al centro, el aviso de derribado. Solo escucha a PlayerHealth.
+    // La barra baja suave (no salta), destella en blanco y la tarjeta se sacude con cada golpe, y el corazón late: más
+    // rápido y más grande cuanto menos vida queda.
     public sealed class HealthView : MonoBehaviour
     {
         private const float Left = 32f, Top = 28f, CardWidth = 380f, CardHeight = 74f, BarHeight = 18f;
         private const float LowHealth = .3f, MidHealth = .6f, TrailDelay = .45f, TrailSpeed = .6f, FlashSeconds = .5f;
+        private const float FillSpeed = 3.5f, ShakeSeconds = .3f, ShakePixels = 7f;
         private static readonly Color Healthy = new Color32(96, 220, 132, 255), Warning = new Color32(244, 190, 72, 255),
             Hurt = new Color32(236, 78, 66, 255), Trail = new Color32(255, 236, 200, 210);
         private static Texture2D gloss;
         [SerializeField] private PlayerHealth health;
-        private RectTransform fill, trail;
+        private RectTransform fill, trail, cardFrame;
+        private Graphic hitFlash;
+        private Vector2 cardHome;
+        private float target = 1f, shake;
         private Graphic fillImage, stripe;
         private Text heart;
         private RawImage vignette;
@@ -37,6 +43,8 @@ namespace Alarma.UI.Hud
             var corner = new Vector2(0f, 1f);
             var border = MapUi.Panel("Borde", canvas.transform, new Color(MapUi.Border.r, MapUi.Border.g, MapUi.Border.b, .9f));
             MapUi.Place(border.rectTransform, corner, corner, new Vector2(Left - 1, -Top - CardHeight - 1), new Vector2(Left + CardWidth + 1, -Top + 1));
+            cardFrame = border.rectTransform;
+            cardHome = cardFrame.anchoredPosition;
             var card = MapUi.Panel("Tarjeta", border.transform, new Color(MapUi.Ink.r, MapUi.Ink.g, MapUi.Ink.b, .82f)).rectTransform;
             MapUi.Place(card, Vector2.zero, Vector2.one, new Vector2(1, 1), new Vector2(-1, -1));
             stripe = MapUi.Panel("Franja", card, Healthy);
@@ -44,7 +52,7 @@ namespace Alarma.UI.Hud
 
             heart = MapUi.Label("Corazón", card, "\u2665", 34, Healthy, TextAnchor.MiddleCenter);
             MapUi.Place(heart.rectTransform, Vector2.zero, new Vector2(0f, 1f), new Vector2(10, 0), new Vector2(58, 0));
-            var label = MapUi.Label("Título", card, "VIDA", 13, MapUi.Muted, TextAnchor.UpperLeft);
+            var label = MapUi.Label("Título", card, "VIDA", 15, MapUi.Muted, TextAnchor.UpperLeft);
             label.fontStyle = FontStyle.Bold;
             MapUi.Place(label.rectTransform, new Vector2(0f, 1f), Vector2.one, new Vector2(64, -30), new Vector2(-90, -9));
             amount = MapUi.Label("Número", card, "", 26, MapUi.Paper, TextAnchor.UpperRight);
@@ -61,6 +69,8 @@ namespace Alarma.UI.Hud
             fillImage = fillRaw;
             fill = fillRaw.rectTransform;
             MapUi.Place(fill, Vector2.zero, Vector2.one, new Vector2(2, 2), new Vector2(-2, -2));
+            hitFlash = MapUi.Panel("Destello", back, new Color(1f, 1f, 1f, 0f));
+            MapUi.Place(hitFlash.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             for (int i = 1; i < 10; i++)
             {
                 var tick = MapUi.Panel("Marca", back, new Color(0f, 0f, 0f, i == 5 ? .5f : .3f)).rectTransform;
@@ -100,27 +110,39 @@ namespace Alarma.UI.Hud
         private void Start()
         {
             if (health == null) return;
-            shown = trailValue = health.Normalized;
+            shown = trailValue = target = health.Normalized;
+            amount.supportRichText = true;
             Show(shown);
+            fill.anchorMax = new Vector2(shown, 1f);
         }
 
         private void Show(float normalized)
         {
             normalized = Mathf.Clamp01(normalized);
-            if (normalized < shown) { flash = 1f; trailWait = TrailDelay; }
+            if (normalized < target) { flash = 1f; shake = ShakeSeconds; trailWait = TrailDelay; trailValue = Mathf.Max(trailValue, shown); }
             else trailValue = Mathf.Max(trailValue, normalized);
-            shown = normalized;
-            fill.anchorMax = new Vector2(normalized, 1f);
+            target = normalized;
             Color tone = ColorFor(normalized);
-            fillImage.color = tone;
             stripe.color = tone;
             heart.color = tone;
-            amount.text = Mathf.CeilToInt(normalized * 100f).ToString();
+            amount.text = Mathf.CeilToInt(normalized * 100f) + "<size=16><color=#A3B7C1>/100</color></size>";
         }
 
         private void Update()
         {
             if (health == null) return;
+            // La vida se desliza hasta el valor nuevo; su color sigue a lo que se ve.
+            shown = Mathf.MoveTowards(shown, target, FillSpeed * Time.deltaTime);
+            fill.anchorMax = new Vector2(shown, 1f);
+            fillImage.color = ColorFor(shown);
+            hitFlash.color = new Color(1f, 1f, 1f, flash * .45f);
+            // Sacudida de la tarjeta con el golpe.
+            shake = Mathf.MoveTowards(shake, 0f, Time.deltaTime);
+            float jolt = shake / ShakeSeconds * ShakePixels;
+            cardFrame.anchoredPosition = cardHome + new Vector2(Mathf.Sin(Time.time * 70f), Mathf.Cos(Time.time * 53f) * .5f) * jolt;
+            // Latido del corazón: 1 por segundo con la vida llena, hasta 3 con muy poca.
+            float rate = Mathf.Lerp(3f, 1f, shown), beat = Mathf.Pow(Mathf.Max(0f, Mathf.Sin(Time.time * rate * Mathf.PI * 2f)), 6f);
+            heart.rectTransform.localScale = Vector3.one * (1f + beat * Mathf.Lerp(.28f, .1f, shown));
             // La franja de lo perdido espera un momento y baja hasta la vida actual.
             trailWait -= Time.deltaTime;
             if (trailWait <= 0f) trailValue = Mathf.MoveTowards(trailValue, shown, TrailSpeed * Time.deltaTime);

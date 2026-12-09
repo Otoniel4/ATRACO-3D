@@ -31,7 +31,7 @@ namespace Alarma.UI.Hud
 
         private void Awake()
         {
-            var canvas = MapUi.Canvas("Arresto", transform, 70);
+            var canvas = MapUi.Canvas("Arresto", transform, 70, MapUi.ScreenScale);
             topBar = MapUi.Panel("Franja superior", canvas.transform, Color.black).rectTransform;
             MapUi.Place(topBar, new Vector2(0, 1), Vector2.one, Vector2.zero, Vector2.zero);
             bottomBar = MapUi.Panel("Franja inferior", canvas.transform, Color.black).rectTransform;

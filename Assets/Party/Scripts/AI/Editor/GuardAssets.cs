@@ -53,8 +53,10 @@ namespace Alarma.AI.Editor
                 var motor = root.AddComponent<NpcFleeMotor>();
                 var vitality = root.AddComponent<NpcVitality>();
                 vitality.Configure(avatar, EventAssets.HealthBars(), settings.MaxHealth);
-                root.AddComponent<SecurityGuard>().Configure(settings, motor, body, ragdoll, null,
-                    EventAssets.Suspects(), EventAssets.Noise(), vitality);
+                var guard = root.AddComponent<SecurityGuard>();
+                guard.Configure(settings, motor, body, ragdoll, null, EventAssets.Suspects(), EventAssets.Noise(), vitality);
+                guard.UseDifficulty(EventAssets.Difficulty());
+                root.AddComponent<GuardHandsUp>().Configure(avatar);
                 movement.Sample(poses[(int)GuardPose.Quieto], 0f);
                 return PrefabUtility.SaveAsPrefabAsset(root, output + "/Prefabs/" + root.name + ".prefab");
             }

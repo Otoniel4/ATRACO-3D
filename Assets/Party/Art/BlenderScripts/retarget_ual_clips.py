@@ -7,6 +7,7 @@ pegado al final de su pierna (en el elenco los pies cuelgan de la raíz, no de l
 reposo del pack.
 Uso: blender -b --factory-startup -P retarget_ual_clips.py
 Entrada: Art/ThirdParty~/Quaternius_UAL/Universal Animation Library[Standard]/Unity/UAL1_Standard.fbx
+Golpes, guardia y posturas con armas salen de Mixamo si sus FBX están en Generated/CC5Review/Mixamo (fuera de Git).
 Salida: Art/Characters/Animations/Alarma_Locomotion_Men.fbx, _Women.fbx (solo esqueleto y clips), locomotion_clips.json
 y Previews~/acciones/ual_<clip>.png (revisión sobre el civil NPC01 con el FBX exportado).
 """
@@ -44,7 +45,51 @@ CLIPS = {
     # Autos: abrir y cerrar la puerta (también tironear al conductor) y manejar sentado con las manos al volante.
     'Interact': ('AbrirPuerta', False),
     'Driving_Loop': ('Manejar', True),
+    # Pelea a puño limpio: golpes, reacciones al recibir un golpe (jugador y civiles).
+    'Punch_Jab': ('PunoJab', False),
+    'Punch_Cross': ('PunoCross', False),
+    'Hit_Chest': ('GolpePecho', False),
+    'Hit_Head': ('GolpeCabeza', False),
 }
+# Clips de Mixamo (Adobe; la cuenta de Alain los descarga y quedan fuera de Git en Generated/CC5Review/Mixamo):
+# archivo → nombre en el juego, si se repite y, opcional, el tramo usado (fracción del clip, de 0 a 1). Si el FBX está,
+# reemplaza al clip de la biblioteca con el mismo nombre.
+MIXAMO_DIR = clips_kit.ART.parent / 'Generated' / 'CC5Review' / 'Mixamo'
+MIXAMO = {
+    'Pelea_Guardia': ('Guardia', True),
+    'Pelea_Jab': ('PunoJab', False),
+    'Pelea_Cross': ('PunoCross', False),
+    'Pelea_Hook': ('PunoGancho', False),
+    'Pelea_GolpeCuerpo': ('GolpePecho', False),
+    'Pelea_GolpeCabeza': ('GolpeCabeza', False),
+    # Postura del cuerpo con armas (torso, hombros y cabeza; las manos las ajusta el IK al arma).
+    # Pistola lista: la pose baja de «Pistol Aim To Holster Idle», arma junto a la cadera con una mano.
+    'Pistola_AFunda': ('PistolaLista', True, (.74, .74)),
+    'Pistola_Apuntar': ('PistolaApuntar', True),
+    'Rifle_Quieto': ('RifleQuieto', True),
+    'Rifle_Apuntar': ('RifleApuntar', True),
+    # Recargar y sacar el arma: el juego marca su avance (progreso de la recarga y del equipar).
+    'Pistola_Recarga': ('PistolaRecarga', False),
+    'Rifle_Recarga': ('RifleRecarga', False),
+    'Pistola_Sacar': ('PistolaSacar', False, (.15, .8)),
+    'Rifle_Sacar': ('RifleSacar', False, (.2, .9)),
+}
+# Nombre en el juego → clip de la biblioteca si falta el de Mixamo (gancho: el jab entero).
+FALLBACK = {'PunoGancho': 'Punch_Jab'}
+# Hueso de Mixamo → hueso equivalente de la biblioteca, para reutilizar el mismo retargeting.
+MIXAMO_BONES = {'Hips': 'pelvis', 'Spine': 'spine_01', 'Spine1': 'spine_02', 'Spine2': 'spine_03', 'Neck': 'neck_01', 'Head': 'Head'}
+for _side, _s in (('Left', 'l'), ('Right', 'r')):
+    MIXAMO_BONES.update({_side + 'Shoulder': 'clavicle_' + _s, _side + 'Arm': 'upperarm_' + _s, _side + 'ForeArm': 'lowerarm_' + _s,
+                         _side + 'Hand': 'hand_' + _s, _side + 'UpLeg': 'thigh_' + _s, _side + 'Leg': 'calf_' + _s, _side + 'Foot': 'foot_' + _s})
+
+
+def mixamo_available():
+    return {entry[0] for file, entry in MIXAMO.items() if (MIXAMO_DIR / (file + '.fbx')).exists()}
+
+
+# Clips sacados de un tramo de otro clip: nombre → (clip de la biblioteca, primer y último cuadro, en bucle).
+# La guardia es el primer cuadro del jab: puños arriba frente a la cara.
+HELD = {'Guardia': ('Punch_Jab', 1, 2, True)}
 # Hueso del elenco ← hueso de la biblioteca, de padre a hijo.
 SPINE = [('Body', 'pelvis'), ('Hips', 'pelvis'), ('Abdomen', 'spine_01'), ('Torso', 'spine_02'), ('Chest', 'spine_03'),
          ('Neck', 'neck_01'), ('Head', 'Head')]
@@ -74,8 +119,8 @@ class Retarget:
         rest_t = lambda name: arm.matrix_world @ arm.data.bones[name].matrix_local
         self.offset = {t: rest_s(s).to_quaternion().inverted() @ rest_t(t).to_quaternion()
                        for t, s in self.pairs + [(f, s) for f, s, _ in self.feet]}
-        length = lambda a, upper, lower: (a.data.bones[upper].tail_local - a.data.bones[upper].head_local).length \
-            + (a.data.bones[lower].tail_local - a.data.bones[lower].head_local).length
+        # En metros del mundo: el esqueleto de Mixamo viene en centímetros con el objeto escalado a 0,01.
+        length = lambda a, upper, lower: sum((a.matrix_world @ a.data.bones[b].tail_local - a.matrix_world @ a.data.bones[b].head_local).length for b in (upper, lower))
         self.scale = length(arm, 'UpperLeg.L', 'LowerLeg.L') / length(src, 'thigh_l', 'calf_l')
         ankles_s = [rest_s(s).to_translation() for _, s, _ in self.feet]
         ankles_t = [rest_t(f).to_translation() for f, _, _ in self.feet]
@@ -112,14 +157,15 @@ class Retarget:
             bpy.context.view_layer.update()
 
 
-def bake(scene, arm, src, retarget, rest, action, name):
+def bake(scene, arm, src, retarget, rest, action, name, frames=None):
     body.play(src, action)
-    start, end = (int(round(v)) for v in action.frame_range)
+    start, end = frames or (int(round(v)) for v in action.frame_range)
     clip = bpy.data.actions.new(name)
     data = arm.animation_data
     data.action = clip
     previous = {}
-    for index, frame in enumerate(range(start, end + 1)):
+    # Un solo cuadro (pose fija): se guarda dos veces, así el clip en bucle no tiembla entre poses vecinas.
+    for index, frame in enumerate(list(range(start, end + 1)) if end > start else [start, start]):
         data.action = None  # la pose se arma a mano; el clip nuevo no debe pisarla al cambiar de cuadro
         scene.frame_set(frame)
         retarget.pose(rest)
@@ -162,16 +208,51 @@ def build():
         src = next(o for o in bpy.data.objects if o not in before and o.type == 'ARMATURE')
         actions = {a.name.split('|')[-1]: a for a in bpy.data.actions}
         retarget = Retarget(arm, src)
+        replaced = mixamo_available()
         for source, (name, _) in CLIPS.items():
-            bake(scene, arm, src, retarget, rest, actions[source], name)
+            if name not in replaced:
+                bake(scene, arm, src, retarget, rest, actions[source], name)
+        for name, (source, first, last, _) in HELD.items():
+            if name not in replaced:
+                bake(scene, arm, src, retarget, rest, actions[source], name, (first, last))
+        for name, source in FALLBACK.items():
+            if name not in replaced:
+                bake(scene, arm, src, retarget, rest, actions[source], name)
         for o in [o for o in bpy.data.objects if o not in before]:
             bpy.data.objects.remove(o, do_unlink=True)
+        for file, entry in MIXAMO.items():
+            name = entry[0]
+            path = MIXAMO_DIR / (file + '.fbx')
+            if not path.exists():
+                continue
+            loaded, actions_before = set(bpy.data.objects), set(bpy.data.actions)
+            bpy.ops.import_scene.fbx(filepath=str(path))
+            mix = next(o for o in bpy.data.objects if o not in loaded and o.type == 'ARMATURE')
+            for bone in mix.data.bones:  # mixamorig:LeftArm → upperarm_l: el mismo retargeting de la biblioteca
+                short = bone.name.split(':')[-1]
+                if short in MIXAMO_BONES:
+                    bone.name = MIXAMO_BONES[short]
+            action = next(a for a in bpy.data.actions if a not in actions_before)
+            window = None
+            if len(entry) > 2:
+                first, last = action.frame_range
+                window = (int(round(first + entry[2][0] * (last - first))), int(round(first + entry[2][1] * (last - first))))
+            bake(scene, arm, mix, Retarget(arm, mix), rest, action, name, window)
+            print('MIXAMO', file, '->', name)
+            for o in [o for o in bpy.data.objects if o not in loaded]:
+                bpy.data.objects.remove(o, do_unlink=True)
         path = OUT / f'Alarma_Locomotion_{key}.fbx'
         clips_kit.export(arm, path)
         files.append(dict(pack=key, file=path.name))
     roles = [dict(id=role, pack=pack) for role, pack in clips_kit.role_packs().items()]
     manifest = dict(rig=clips_kit.RIG, fps=FPS, source='Quaternius Universal Animation Library (CC0)', files=files, roles=roles,
-                    clips=[dict(id=name, source=source, loop=loop) for source, (name, loop) in CLIPS.items()])
+                    clips=[dict(id=name, source=source, loop=loop) for source, (name, loop) in CLIPS.items()]
+                    + [dict(id=name, source=source, loop=loop) for name, (source, _, _, loop) in HELD.items()]
+                    + [dict(id=name, source=source, loop=False) for name, source in FALLBACK.items()])
+    # Lo que viene de Mixamo pisa la entrada de la biblioteca con el mismo nombre.
+    mixed = {entry[0]: entry[1] for file, entry in MIXAMO.items() if (MIXAMO_DIR / (file + '.fbx')).exists()}
+    manifest['clips'] = [c for c in manifest['clips'] if c['id'] not in mixed] + [
+        dict(id=entry[0], source='Mixamo ' + file, loop=entry[1]) for file, entry in MIXAMO.items() if entry[0] in mixed]
     (OUT / 'locomotion_clips.json').write_text(json.dumps(manifest, indent=1, ensure_ascii=False), encoding='utf-8')
     print('LOCOMOCION', len(CLIPS), [f['file'] for f in files])
 

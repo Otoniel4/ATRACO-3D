@@ -178,10 +178,15 @@ namespace Alarma.Vehicles
         {
             Claim();
             controls = driver;
+            Alarma.Core.Events.GameSounds.Loop(Alarma.Core.Events.SoundCue.Engine, transform, true);
         }
 
-        // Se bajó el que manejaba: queda frenado con el freno de mano.
-        public void Release() => controls = null;
+        // Se bajó el que manejaba: queda frenado con el freno de mano y se apaga el motor.
+        public void Release()
+        {
+            controls = null;
+            Alarma.Core.Events.GameSounds.Loop(Alarma.Core.Events.SoundCue.Engine, transform, false);
+        }
 
         // 0 cerrada, 1 abierta del todo.
         public void SetDoor(float open)
@@ -221,6 +226,9 @@ namespace Alarma.Vehicles
             if (!physical) return;
             float forward = Vector3.Dot(body.linearVelocity, transform.forward);
             float throttle = controls?.Throttle ?? 0f, steerInput = controls?.Steer ?? 0f;
+            // El motor sube de tono con la velocidad y un poco al acelerar.
+            if (controls != null) Alarma.Core.Events.GameSounds.Pitch(Alarma.Core.Events.SoundCue.Engine, transform,
+                .7f + Mathf.Abs(forward) / Mathf.Max(1f, settings.MaxSpeed) * 1.3f + Mathf.Abs(throttle) * .15f);
             bool handbrake = controls == null || controls.Handbrake;
             float motor = 0f, brake = 0f;
             // W acelera; S frena y, casi detenido, retrocede (y al revés en reversa).
@@ -274,6 +282,7 @@ namespace Alarma.Vehicles
         private void OnDisable()
         {
             controls = null;
+            Alarma.Core.Events.GameSounds.Loop(Alarma.Core.Events.SoundCue.Engine, transform, false);
             if (door != null) SetDoor(0f);
             if (!physical) return;
             physical = false;

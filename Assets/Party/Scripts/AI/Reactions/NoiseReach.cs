@@ -13,8 +13,9 @@ namespace Alarma.AI.Reactions
 
         public static float RadiusAt(NoiseEvent sound, Vector3 listener)
         {
+            if (!sound.Reaches(listener)) return 0f; // quedó encerrado en la guarida
             Vector3 ear = listener + Vector3.up * 1.5f, origin = sound.Position + Vector3.up * 1.2f;
-            if (Sightline.Clear(ear, origin)) return sound.Radius;
+            if (Sightline.ThroughWalls(ear, origin)) return sound.Radius;
             return sound.Kind == NoiseKind.Scream ? 0f : sound.Radius * WallMuffle;
         }
     }

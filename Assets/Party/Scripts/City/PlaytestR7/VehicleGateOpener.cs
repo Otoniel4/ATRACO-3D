@@ -8,7 +8,10 @@ namespace Alarma.City.Playtest
     // así que el conductor no puede apretarla para abrir. Mientras el auto siga cerca, la puerta no se cierra.
     public sealed class VehicleGateOpener : MonoBehaviour
     {
-        private const int VehicleLayer = 28;
+        private const int VehicleLayer = 28, PlayerLayer = 30;
+        // Ya abierta, tampoco se cierra mientras el jugador ande a pie cerca (va hacia el auto del garaje o sale de él):
+        // antes se bajaba a los 3,5 s y lo dejaba encerrado o tapaba el auto.
+        private const float WalkerReach = 6f;
         [SerializeField] private Behaviour door; // un IPassageDoor (Unity no guarda campos de interfaz)
         [SerializeField] private float reach = 6f;
         private readonly Collider[] nearby = new Collider[16];
@@ -34,6 +37,9 @@ namespace Alarma.City.Playtest
                 passage.RequestPassage(car.transform.position);
                 return;
             }
+            if (passage.NeedsOpening) return;
+            count = Physics.OverlapSphereNonAlloc(gateway, WalkerReach, nearby, 1 << PlayerLayer, QueryTriggerInteraction.Ignore);
+            if (count > 0) passage.RequestPassage(nearby[0].transform.position);
         }
     }
 }

@@ -15,10 +15,10 @@ namespace Alarma.City.Playtest
     {
         private static readonly string[] RoleLabels =
         {
-            "F1 · Ladrón",
-            "F2 · Hacker",
-            "F3 · Distractora",
-            "F4 · Músculo"
+            "[F1] Ladrón",
+            "[F2] Hacker",
+            "[F3] Distractora",
+            "[F4] Músculo"
         };
 
         [SerializeField] private ReviewInput input;
@@ -40,6 +40,10 @@ namespace Alarma.City.Playtest
         [SerializeField] private MenuFlyover flyover;
         [SerializeField] private ReviewCamera cameraRig;
         [SerializeField, Tooltip("HUD que se esconde mientras está el menú de inicio.")] private GameObject[] hud = System.Array.Empty<GameObject>();
+        [SerializeField] private ReviewTutorial tutorial;
+        [SerializeField] private TutorialPanel tutorialPanel;
+        [SerializeField] private ObjectiveView objective;
+        [SerializeField] private ControlsHelpView help;
         private GUIStyle hint;
         private DoorKeyPrompt doorKey;
         private InteractionPrompt objectKey;
@@ -53,18 +57,21 @@ namespace Alarma.City.Playtest
         // Menú de inicio, su fondo animado (la cámara del juego recorre la ciudad) y el HUD que se esconde mientras tanto.
         public void ConfigureMenu(MainMenuScreen startMenu, MenuFlyover background, ReviewCamera gameplayRig, GameObject[] hudRoots)
         { front = startMenu; flyover = background; cameraRig = gameplayRig; hud = hudRoots; }
+        // Tutorial, misión actual y ayuda de controles (H).
+        public void ConfigureGuide(ReviewTutorial steps, TutorialPanel panel, ObjectiveView mission, ControlsHelpView controls)
+        { tutorial = steps; tutorialPanel = panel; objective = mission; help = controls; }
         private bool AtStart => front != null && front.IsOpen;
         private void OnEnable()
         {
             world??=worldSource as IPlayableWorld;
             if(map==null || pause==null || inventory==null)return;
-            map.PlaceSelected+=Travel;map.Toggled+=OnMenuToggled;pause.Toggled+=OnMenuToggled;inventory.Toggled+=OnMenuToggled;pause.QuitRequested+=Quit;
+            map.PlaceSelected+=Travel;map.Toggled+=OnMenuToggled;pause.Toggled+=OnMenuToggled;inventory.Toggled+=OnMenuToggled;inventory.Toggled+=SaveLayout;pause.QuitRequested+=Quit;
             pause.NewGameRequested+=NewGame;
             if(store!=null)store.Toggled+=OnMenuToggled;
             if(front!=null)
             {
                 front.Toggled+=OnMenuToggled;front.PlayRequested+=Play;front.OptionsRequested+=pause.OpenOptions;front.QuitRequested+=Quit;
-                front.HostRequested+=OnlineUnavailable;front.JoinRequested+=OnJoin;
+                front.HostRequested+=OnlineUnavailable;front.JoinRequested+=OnJoin;front.TutorialRequested+=PlayTutorial;
             }
         }
         private void Start()
@@ -80,13 +87,13 @@ namespace Alarma.City.Playtest
         {
             doorKey?.Hide();objectKey?.Hide();
             if(map==null || pause==null || inventory==null)return;
-            map.PlaceSelected-=Travel;map.Toggled-=OnMenuToggled;pause.Toggled-=OnMenuToggled;inventory.Toggled-=OnMenuToggled;pause.QuitRequested-=Quit;
+            map.PlaceSelected-=Travel;map.Toggled-=OnMenuToggled;pause.Toggled-=OnMenuToggled;inventory.Toggled-=OnMenuToggled;inventory.Toggled-=SaveLayout;pause.QuitRequested-=Quit;
             pause.NewGameRequested-=NewGame;
             if(store!=null)store.Toggled-=OnMenuToggled;
             if(front!=null)
             {
                 front.Toggled-=OnMenuToggled;front.PlayRequested-=Play;front.OptionsRequested-=pause.OpenOptions;front.QuitRequested-=Quit;
-                front.HostRequested-=OnlineUnavailable;front.JoinRequested-=OnJoin;
+                front.HostRequested-=OnlineUnavailable;front.JoinRequested-=OnJoin;front.TutorialRequested-=PlayTutorial;
             }
         }
         private void Update()
@@ -96,6 +103,8 @@ namespace Alarma.City.Playtest
             if(AtStart){if(input.PausePressed && pause.IsOpen)pause.Close();return;}
             // Esc cierra primero la tienda, el mapa o el inventario; si no hay nada abierto, abre o cierra el menú de pausa.
             bool shopping=store!=null && store.IsOpen;
+            if(input.HelpPressed && help!=null){help.Toggle();OnMenuToggled(false);}
+            if(input.PausePressed && help!=null && help.IsOpen){help.Close();OnMenuToggled(false);return;}
             if(input.PausePressed){if(shopping)store.Close();else if(map.IsOpen)map.Close();else if(inventory.IsOpen)inventory.Close();else pause.Toggle();}
             else if(input.MapPressed && !pause.IsOpen && !inventory.IsOpen && !shopping)map.Toggle();
             else if(input.InventoryPressed && !pause.IsOpen && !map.IsOpen && !shopping)inventory.Toggle();
@@ -104,12 +113,16 @@ namespace Alarma.City.Playtest
         {
             bool active = input != null && input.Active;
             var focus = active && objects != null ? objects.Focus : null;
-            if (focus != null) objectKey?.Show(gameplayCamera, focus.PromptPoint, objects.Prompt, objects.Ready, objects.Progress);
+            // «Sacar la bolsa» se ve encendido: la E la saca (ReviewLootBagItem) aunque la acción todavía no esté lista.
+            if (focus != null) objectKey?.Show(gameplayCamera, focus.PromptPoint, objects.Prompt,
+                objects.Ready || objects.Prompt == Alarma.Heist.Loot.LootBag.NeedBag, objects.Progress);
             else objectKey?.Hide();
             if (active && focus == null && doors != null)
                 doorKey?.Show(gameplayCamera, doors.PromptWorldPosition, doors.PromptPressed, Time.unscaledDeltaTime);
             else doorKey?.Hide();
         }
+        // Al cerrar el inventario se guarda dónde quedó cada objeto: la barra rápida vuelve igual al reabrir el juego.
+        private void SaveLayout(bool open){if(!open && band!=null)band.SaveNow();}
         private void OnMenuToggled(bool _)
         {
             bool open=map.IsOpen || pause.IsOpen || inventory.IsOpen || (store!=null && store.IsOpen) || AtStart;
@@ -117,6 +130,11 @@ namespace Alarma.City.Playtest
             input.SetMenu(open);minimap.SetVisible(!open);hotbar.SetVisible(!open);
             if(loot!=null)loot.SetVisible(!open);
             if(bandMoney!=null)bandMoney.SetVisible(!open);
+            // La tarjeta de controles (H) ocupa el centro: la misión se oculta para que no queden textos encimados.
+            if(objective!=null)objective.SetVisible(!open && !(help!=null && help.IsOpen));
+            // El tutorial se oculta mientras hay una pantalla encima (mapa, inventario, controles): no la tapa ni se superpone.
+            if(tutorialPanel!=null)tutorialPanel.SetVisible(!open && !(help!=null && help.IsOpen));
+            if(open && help!=null)help.Close();
         }
         // «Jugar»: se cierra el menú, la cámara vuelve detrás del jugador y aparece el HUD.
         private void Play()
@@ -124,6 +142,13 @@ namespace Alarma.City.Playtest
             front.Close();
             if(flyover!=null)flyover.Stop();
             if(cameraRig!=null)cameraRig.ResetView(player.transform.eulerAngles.y);
+            if(tutorial!=null)tutorial.Begin(force:false); // la primera partida empieza con el tutorial
+        }
+        // «Cómo jugar»: empieza la partida con el tutorial desde el primer paso.
+        private void PlayTutorial()
+        {
+            Play();
+            if(tutorial!=null)tutorial.Begin(force:true);
         }
         // La conexión online llega con el prototipo de red (Task 02).
         private void OnlineUnavailable()=>front.ShowOnlineMessage("El juego online todavía no está disponible. Llega con la próxima actualización.");

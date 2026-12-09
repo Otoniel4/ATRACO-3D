@@ -22,3 +22,10 @@ Cómo buscar:
 | `musica_fondo.wav` u `.ogg` | `Music` | `music loop tension` o `ambient music loop` | Música instrumental tranquila, 1 min o más | |
 
 Si un archivo viene en `.mp3` o `.flac`, déjalo así; Unity lo importa igual.
+
+## Desde 2026-12-08: el juego ya suena sin descargar nada
+Todos los sonidos se generan por código (`Scripts/Audio/ProceduralSounds.cs`). Para reemplazar uno por un archivo de esta tabla:
+1. Copia el archivo a `Assets/Party/Audio/<Carpeta>/`.
+2. Abre `Assets/Party/Data/Audio/Sonidos.asset` y, en la fila del sonido (por ejemplo `Gunshot`, `CityAmbience`, `ChaseMusic`), arrastra el archivo al campo **Clip**. Ajusta **Volume** si hace falta.
+3. Registra el archivo en `docs/LICENSES.md`.
+La sirena de la patrulla y la bocina de los autos siguen generándose en `PolicePatrolCrew` y `TrafficPanic`.

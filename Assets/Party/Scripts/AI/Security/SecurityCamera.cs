@@ -10,9 +10,12 @@ namespace Alarma.AI.Security
     // en la mano o una bolsa de botín (Suspicious, con línea de visión), lo sigue y va llenando su sospecha; al completarse
     // avisa por el canal de cámaras (CameraSightingChannel): no llama a la policía, la alarma la da el personal (StaffAlarm). La luz del cono muestra qué mira y cuánto sospecha: verde, amarillo,
     // rojo. Encuentra a los sospechosos por SuspectSet, igual que guardias y policías. Con red, decide solo el host.
-    public sealed class SecurityCamera : MonoBehaviour, ISuspicionSource
+    // La tablet de hackeo (mirándola) y el pulso EMP (en su radio) la apagan un rato (IItemTarget): deja de barrer,
+    // apaga el cono y no sospecha de nadie hasta que vuelve sola.
+    public sealed class SecurityCamera : MonoBehaviour, ISuspicionSource, IItemTarget, IDescribable
     {
-        private const float LookInterval = .2f;
+        private const float LookInterval = .2f, HackSeconds = 45f, EmpSeconds = 30f, ReachRadius = .35f;
+        private const string Hack = "hackeo", Emp = "emp";
         private static readonly Color Calm = new Color(.3f, 1f, .45f), Alert = new Color(1f, .25f, .2f), Wary = new Color(1f, .85f, .25f);
         [SerializeField] private SecurityCameraSettings settings;
         [SerializeField, Tooltip("Parte que gira (el lente mira hacia su +Z).")] private Transform head;
@@ -21,7 +24,18 @@ namespace Alarma.AI.Security
         [SerializeField] private CameraSightingChannel sightings;
         private Quaternion rest;
         private Transform watched;
-        private float suspicion, phase, nextLook, nextReport;
+        private float suspicion, phase, nextLook, nextReport, offUntil;
+
+        // Apagada por hackeo o EMP (la lee la vista del local para avisar).
+        public string DescribeTitle => "Cámara de seguridad";
+
+        public string Describe(GameObject viewer)
+        {
+            if (Disabled) return $"Apagada: vuelve en {Mathf.CeilToInt(offUntil - Time.time)} s.";
+            return "Si te graba con un arma o robando, el local da la alarma.\n<b>Hackeo:</b> la apaga 45 s. <b>EMP:</b> 30 s.\n<b>Humo:</b> no ve a través. <b>Disparar:</b> la rompe (hace ruido).";
+        }
+
+        public bool Disabled => Time.time < offUntil;
 
         // Sospecha de 0 a 1: la lee la alerta del local (ShopAlert) por ISuspicionSource.
         public float Suspicion => suspicion;
@@ -36,10 +50,36 @@ namespace Alarma.AI.Security
             rest = head.localRotation;
             phase = Random.value * settings.Period;
             if (beam != null) { beam.range = settings.Range; beam.spotAngle = settings.HalfAngle * 2f; }
+            // El modelo no trae colisión (se le quita al instalarla): una esfera invisible deja apuntarle con la tablet
+            // y que el pulso EMP la encuentre. Es trigger: no frena balas ni personas.
+            var reach = head.gameObject.AddComponent<SphereCollider>();
+            reach.isTrigger = true;
+            reach.radius = ReachRadius / Mathf.Max(.01f, head.lossyScale.x);
+        }
+
+        public bool Accepts(string itemId) => (itemId == Hack || itemId == Emp) && !Disabled;
+
+        public string UseItem(string itemId, GameObject user)
+        {
+            if (!Accepts(itemId)) return "";
+            float seconds = itemId == Hack ? HackSeconds : EmpSeconds;
+            offUntil = Time.time + seconds;
+            suspicion = 0f;
+            watched = null;
+            if (beam != null) beam.enabled = false;
+            return $"Cámara apagada {seconds:0} s";
         }
 
         private void Update()
         {
+            if (Disabled)
+            {
+                // Apagada: el lente cae un poco hacia el piso y no mira a nadie.
+                Quaternion down = head.parent.rotation * rest * Quaternion.Euler(25f, 0f, 0f);
+                head.rotation = Quaternion.RotateTowards(head.rotation, down, 40f * Time.deltaTime);
+                return;
+            }
+            if (beam != null && !beam.enabled) beam.enabled = true;
             if (Time.time >= nextLook) { nextLook = Time.time + LookInterval; watched = Find(); }
             float dt = Time.deltaTime;
             suspicion = Mathf.Clamp01(suspicion + (watched != null ? dt / settings.DetectSeconds : -dt / settings.ForgetSeconds));

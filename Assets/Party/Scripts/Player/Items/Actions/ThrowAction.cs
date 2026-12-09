@@ -35,16 +35,23 @@ namespace Alarma.Player.Items
             body.angularVelocity = Random.insideUnitSphere * 8f;
             string itemId = context.Item.Id;
             var user = context.User;
+            var say = context.Feedback;
             grenade.AddComponent<FusedCharge>().Arm(fuse, position =>
             {
-                if (blast == BlastKind.Smoke) ItemEffects.Smoke(position, smokeSeconds);
+                if (blast == BlastKind.Smoke) { ItemEffects.Smoke(position, smokeSeconds); Alarma.Core.Sensing.SmokeScreens.Add(position + Vector3.up, radius, smokeSeconds + 3f); Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.SmokeHiss, position); }
                 else if (blast == BlastKind.Flash) { ItemEffects.Flash(position); MakeNoise(position, NoiseKind.Explosion, user); }
-                else ItemEffects.EmpPulse(position);
+                else { ItemEffects.EmpPulse(position); Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.EmpZap, position); }
+                // Cada objetivo una sola vez aunque tenga varios colliders (una persona tiene cápsula y contactos).
+                var reached = new System.Collections.Generic.HashSet<IItemTarget>();
+                int affected = 0;
                 foreach (var near in Physics.OverlapSphere(position, radius, ~0, QueryTriggerInteraction.Collide))
                 {
                     var target = near.GetComponentInParent<IItemTarget>();
-                    if (target != null && target.Accepts(itemId)) target.UseItem(itemId, user);
+                    if (target == null || !reached.Add(target) || !target.Accepts(itemId)) continue;
+                    target.UseItem(itemId, user);
+                    affected++;
                 }
+                if (affected > 0 && blast != BlastKind.Smoke) say?.Invoke(blast == BlastKind.Emp ? $"EMP: {affected} aparatos apagados" : $"Aturdidos: {affected}");
                 Destroy(grenade);
             });
             context.Feedback?.Invoke(context.Item.DisplayName + " lanzada");

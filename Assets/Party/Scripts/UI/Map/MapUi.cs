@@ -96,7 +96,11 @@ namespace Alarma.UI.Map
             }
         }
 
-        public static Canvas Canvas(string name, Transform parent, int order)
+        // Escala de lectura: a 1920 × 1080 el HUD se ve 20 % más grande que su diseño (letras legibles a distancia de
+        // sofá, como en GTA V) y las pantallas completas (mapa, inventario, tienda, menús) un 10 % más.
+        public const float HudScale = 1.2f, ScreenScale = 1.1f;
+
+        public static Canvas Canvas(string name, Transform parent, int order, float scale = HudScale)
         {
             var go = new GameObject(name, typeof(RectTransform));
             go.transform.SetParent(parent, false);
@@ -105,7 +109,7 @@ namespace Alarma.UI.Map
             canvas.sortingOrder = order;
             var scaler = go.AddComponent<CanvasScaler>();
             scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920, 1080);
+            scaler.referenceResolution = new Vector2(1920f, 1080f) / scale;
             scaler.matchWidthOrHeight = .5f;
             return canvas;
         }

@@ -6,9 +6,9 @@ namespace Alarma.Heist.Loot
 {
     // Vitrina de joyería. El cortavidrios la abre en silencio; la palanca o un disparo rompen el vidrio con ruido y
     // hacen saltar la alarma del local. Abierta, las joyas se toman con E y la bolsa de botín en la mano.
-    public sealed class DisplayCase : MonoBehaviour, IInteractable, IItemTarget, IDamageable, IGrabSource, IRestockable
+    public sealed class DisplayCase : MonoBehaviour, IInteractable, IItemTarget, IDamageable, IGrabSource, IRestockable, IDescribable
     {
-        private const string GlassCutter = "cortavidrios", Crowbar = "palanca";
+        private const string GlassCutter = "cortavidrios", Crowbar = "palanca", Lockpick = "ganzua";
         [SerializeField] private LootSettings settings;
         [SerializeField] private NoiseChannel noise;
         [SerializeField] private CrimeReportChannel reports;
@@ -51,8 +51,17 @@ namespace Alarma.Heist.Loot
             }
         }
 
+        public string DescribeTitle => "Vitrina";
+
+        public string Describe(GameObject viewer)
+        {
+            if (empty) return "Vacía.";
+            if (open) return "Abierta: mantén [E] con la bolsa para llevarte lo que hay.";
+            return "Joyas y objetos caros.\n<b>Sin ruido:</b> cortavidrios o ganzúa.\n<b>Con ruido:</b> palanca o romper el vidrio (salta la alarma).";
+        }
+
         public string PromptFor(GameObject interactor)
-            => empty ? "" : !open ? "Vitrina cerrada: cortavidrios o palanca" : LootBag.ReadyOn(interactor) ? "Tomar las joyas" : LootBag.NeedBag;
+            => empty ? "" : !open ? "Vitrina cerrada: cortavidrios, ganzúa o palanca (clic izq.)" : LootBag.ReadyOn(interactor) ? "Tomar las joyas" : LootBag.Missing(interactor);
         public bool CanInteract(GameObject interactor) => open && !empty && LootBag.ReadyOn(interactor);
 
         public string Interact(GameObject interactor)
@@ -66,12 +75,13 @@ namespace Alarma.Heist.Loot
             return "Joyas: +$" + value.ToString("N0");
         }
 
-        public bool Accepts(string itemId) => !open && (itemId == GlassCutter || itemId == Crowbar);
+        public bool Accepts(string itemId) => !open && (itemId == GlassCutter || itemId == Crowbar || itemId == Lockpick);
 
         public string UseItem(string itemId, GameObject user)
         {
             if (open) return "";
             if (itemId == GlassCutter) { Open(); return "Vidrio cortado sin ruido"; }
+            if (itemId == Lockpick) { Open(); return "Cerradura de la vitrina abierta sin ruido"; }
             Smash(user);
             return "¡Vidrio roto! Saltó la alarma";
         }
@@ -81,6 +91,7 @@ namespace Alarma.Heist.Loot
         private void Smash(GameObject culprit)
         {
             Open();
+            Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.GlassBreak, transform.position);
             noise?.Raise(transform.position, settings.BreakNoise, NoiseKind.Breakage, culprit);
             reports?.Raise(transform.position, gameObject, CrimeReportSource.Alarm);
         }

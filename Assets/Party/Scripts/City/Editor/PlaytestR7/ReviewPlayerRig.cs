@@ -34,6 +34,8 @@ namespace Alarma.City.Playtest.Editor
             ItemActionAnimatorAssets.AddTo(roles);
             // Clips de autos (capa Vehículo): abrir la puerta, sentarse, manejar y bajarse.
             CarRideAnimatorAssets.AddTo(roles);
+            // Clips de agachado y de pelea a puño limpio (capas Agachado y Combate).
+            PlayerBodyLayerAssets.AddTo(roles);
             var inventory=playerObject.AddComponent<PlayerInventory>();inventory.Configure(rules,loadout);
             var held=playerObject.AddComponent<HeldItemView>();held.Configure(inventory,character,poses);
             // Clic derecho apunta y clic izquierdo dispara o usa la herramienta (ItemUser), con la mira desde la cámara.
@@ -42,19 +44,30 @@ namespace Alarma.City.Playtest.Editor
             playerObject.AddComponent<ReviewInventoryControls>().Configure(input,inventory,user,cameraRig,player);
             // Vida (Task 18 y 19): la policía lo encuentra por el conjunto de sospechosos; derribado o arrestado no se mueve.
             var chest=new GameObject("Punto de detección").transform;chest.SetParent(playerObject.transform,false);chest.localPosition=new Vector3(0,1.25f,0);
-            var health=playerObject.AddComponent<PlayerHealth>();health.Configure(HealthAssets.Settings(),EventAssets.Suspects(),chest);
+            var health=playerObject.AddComponent<PlayerHealth>();health.Configure(HealthAssets.Settings(),EventAssets.Suspects(),chest);health.UseDifficulty(EventAssets.Difficulty());
             var life=playerObject.AddComponent<ReviewPlayerLife>();life.Configure(health,player,user,character,roles.Select(DownClip).ToArray(),spawn);
             // Golpes y disparos recibidos: el torso y la cabeza se doblan hacia atrás del golpe.
             playerObject.AddComponent<ReviewHitReaction>().Configure(health,character,cameraRig);
-            playerObject.AddComponent<ReviewCrouchPose>().Configure(character,player,cameraRig);
+            playerObject.AddComponent<ReviewCrouchPose>().Configure(player,cameraRig);
+            // X: rendirse ante la policía (manos en alto); pasos que suenan al caminar.
+            // Manos vacías: clic derecho guardia y clic izquierdo golpes (combo jab, cross, gancho, uppercut) a civiles,
+            // guardias y policías (IStrikeable); también recibe los golpes de quien se defiende.
+            var melee=playerObject.AddComponent<ReviewMelee>();melee.Configure(input,player,character,cameraRig,health,EventAssets.Noise(),inventory);
+            playerObject.AddComponent<MeleeAnimator>().Configure(melee,character);
+            playerObject.AddComponent<WeaponPostureAnimator>().Configure(user,character);
+            playerObject.AddComponent<CrouchAnimator>().Configure(player,character);
+            playerObject.AddComponent<ReviewSurrender>().Configure(input,health,inventory,character,player);
+            // Balanceo de brazos al caminar y correr (el clip los deja quietos).
+            playerObject.AddComponent<ReviewArmSwing>().Configure(character,player);
+            playerObject.AddComponent<ReviewFootsteps>().Configure(player);
             // Robo: bolsa de botín (frena y delata), códigos leídos en notas y la tecla E sobre objetos (G lanza la bolsa).
-            var loot=playerObject.AddComponent<LootBag>();loot.Configure(LootAssets.Settings(),LootAssets.BagModel());var bagItem=LootAssets.BagItem();playerObject.AddComponent<ReviewLootBagItem>().Configure(loot,inventory,bagItem);
+            var loot=playerObject.AddComponent<LootBag>();loot.Configure(LootAssets.Settings(),LootAssets.BagModel(),owned:false);var bagItem=LootAssets.BagItem();playerObject.AddComponent<ReviewLootBagItem>().Configure(loot,inventory,bagItem);
             playerObject.AddComponent<SafeCodeBook>();
             var interaction=playerObject.AddComponent<ReviewInteraction>();interaction.Configure(input,player,cameraObject.transform,loot);var bagView=playerObject.AddComponent<ReviewLootBagView>();bagView.Configure(loot,character,LootAssets.BagModel(),interaction);playerObject.AddComponent<ReviewGrabGesture>().Configure(interaction,character,bagView,player,playerObject.AddComponent<ReviewReachLean>().ConfigureAndReturn(character));
             // Autos: E sobre un auto lo roba (saca al conductor) y lo maneja; el cuerpo se sienta con ReviewCarPose.
             var carPose=playerObject.AddComponent<ReviewCarPose>();carPose.Configure(character);
             var carjack=playerObject.AddComponent<ReviewCarjack>();carjack.Configure(input,player,carPose,playerObject.GetComponent<ReviewReachLean>(),cameraRig,
-                new Behaviour[]{user,interaction,playerObject.GetComponent<ReviewInventoryControls>()});
+                new Behaviour[]{user,interaction,playerObject.GetComponent<ReviewInventoryControls>(),melee});
             playerObject.AddComponent<CarRideAnimator>().Configure(carjack,character);
             return new Parts{Input=input,Player=player,Camera=cameraRig,Character=character,Inventory=inventory,Items=user,Health=health,Loot=loot,Interaction=interaction,Life=life};
         }
@@ -75,7 +88,7 @@ namespace Alarma.City.Playtest.Editor
             var pause=new GameObject("Menú de pausa").AddComponent<PauseMenuScreen>();pause.Configure(settings, artCredit);
             var mapObject=new GameObject("Mapa y minimapa");
             var screen=mapObject.AddComponent<CityMapScreen>();screen.Configure(map,rig.Player.transform,EventAssets.Radar());
-            var minimap=mapObject.AddComponent<CityMinimap>();minimap.Configure(map,rig.Player.transform,EventAssets.Radar());
+            var minimap=mapObject.AddComponent<CityMinimap>();minimap.Configure(map,rig.Player.transform,EventAssets.Radar());minimap.UseSearch(EventAssets.PoliceSearch());
             var items=new GameObject("Inventario");rig.Hud=items;
             var hotbar=items.AddComponent<HotbarView>();hotbar.Configure(rig.Inventory,rig.Items,rig.Interaction);
             items.AddComponent<CrosshairView>().Configure(rig.Items);
@@ -84,21 +97,33 @@ namespace Alarma.City.Playtest.Editor
             // Avisos en tarjetas arriba a la derecha: denuncias (testigo, cámara, guardia, alarma) y respuesta policial.
             var feed=items.AddComponent<NotificationFeed>();
             items.AddComponent<CrimeAlertView>().Configure(EventAssets.CrimeReports(),EventAssets.CameraSightings(),feed);
+            items.AddComponent<HeistCompletedView>().Configure(EventAssets.HeistCompleted(),feed,EventAssets.Notoriety());
             // Vida del jugador y avisos de la policía (cuenta regresiva, llegada y retirada).
             items.AddComponent<HealthView>().Configure(rig.Health);
             // Arresto: «Te han arrestado» en cámara lenta; con la pantalla en negro el jugador pasa a la celda.
             var arrest=items.AddComponent<ArrestScreen>();arrest.Configure(rig.Health,LootAssets.Settings().Bail);UnityEditor.Events.UnityEventTools.AddVoidPersistentListener(arrest.Blackout,rig.Life.Imprison);
             // Vida de guardias y policías heridos, sobre sus cabezas.
             items.AddComponent<NpcHealthBars>().Configure(EventAssets.HealthBars());
-            items.AddComponent<PoliceAlertView>().Configure(EventAssets.PoliceResponse(),feed);
+            items.AddComponent<PoliceAlertView>().Configure(EventAssets.PoliceResponse(),feed);items.GetComponent<PoliceAlertView>().UseSearch(EventAssets.PoliceSearch());
             // Medidor de sospecha y nivel de alerta del local (Task 15).
             items.AddComponent<AlertView>().Configure(EventAssets.Alerts());
             var backpack=items.AddComponent<InventoryScreen>();backpack.Configure(rig.Inventory);
             var lootView=items.AddComponent<LootView>();lootView.Configure(rig.Loot);
             // Estrellas de búsqueda bajo el dinero.
-            items.AddComponent<WantedView>().Configure(EventAssets.Wanted());
+            items.AddComponent<WantedView>().Configure(EventAssets.Wanted());items.GetComponent<WantedView>().UseSearch(EventAssets.PoliceSearch());
             var ui=new GameObject("Interfaz de revisión").AddComponent<ReviewInterface>();ui.Configure(rig.Input,rig.Player,world,doors,screen,minimap,pause,backpack,hotbar);
             ui.ConfigureLoot(rig.Interaction,lootView);
+            // Misión actual (bajo la vida), tutorial de la primera partida y tarjeta de controles (H).
+            var mission=items.AddComponent<ObjectiveView>();
+            var panel=items.AddComponent<TutorialPanel>();
+            var help=items.AddComponent<ControlsHelpView>();
+            var tutorial=ui.gameObject.AddComponent<ReviewTutorial>();
+            tutorial.Configure(rig.Input,rig.Player,rig.Items,rig.Loot,rig.Health,screen,backpack,panel);
+            var objectives=ui.gameObject.AddComponent<ReviewHeistObjectives>();objectives.Configure(mission,rig.Loot,rig.Health,EventAssets.Wanted());objectives.UseSearch(EventAssets.PoliceSearch());
+            ui.ConfigureGuide(tutorial,panel,mission,help);
+            // Qué es lo que está en la mira y para qué sirve el objeto que se acaba de sacar.
+            var targetCard=items.AddComponent<TargetInfoView>();var itemHint=items.AddComponent<ItemHintView>();
+            rig.Player.gameObject.AddComponent<ReviewTargetInfo>().Configure(rig.Input,rig.Player,rig.Camera.transform,rig.Inventory,targetCard,itemHint);
             if(doors!=null)doors.YieldTo(rig.Interaction);
             return ui;
         }

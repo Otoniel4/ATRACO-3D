@@ -8,13 +8,16 @@ using UnityEngine;
 
 namespace Alarma.City.Editor
 {
-    // Hornea marcha UAL y carrera Mixamo sobre el esqueleto importado.
+    // Hornea la marcha y la carrera sobre el esqueleto importado. Una captura completa (Mixamo) solo se apoya en el suelo;
+    // la marcha de biblioteca (UAL) además se endereza y se le rehace el balanceo de brazos.
     internal sealed class CityCivilianWalk
     {
         [Serializable]
         private sealed class Track
         {
             public int frameCount;
+            // true: captura completa (Mixamo) que se respeta tal cual; false: marcha de biblioteca que se corrige.
+            public bool capture;
             public float duration, stride, legLength;
             public Vector3[] axes, hipOffsets;
             public Quaternion[] rotations;
@@ -94,7 +97,7 @@ namespace Alarma.City.Editor
             ClearIdleArm(byName["LeftUpperArm"], byName["LeftHand"], -right, idleClearance);
             ClearIdleArm(byName["RightUpperArm"], byName["RightHand"], right, idleClearance);
             var standing = bones.Select(bone => new Pose(bone.localPosition, bone.localRotation)).ToArray();
-            var playerFeet = calibratePlayerWalk ? new CityPlayerWalkFeet(avatar, frame.up, forward, right) : null;
+            var playerFeet = calibratePlayerWalk && !document.walk.capture ? new CityPlayerWalkFeet(avatar, frame.up, forward, right) : null;
             var idle = new CivilianLocomotion.Clip(1f, 1f, standing.Select(pose => pose.rotation).ToArray(),
                 new[] { standing[hip].position });
             var baked = new Mesh();
@@ -144,7 +147,7 @@ namespace Alarma.City.Editor
                 var toeHeights = new float[feet.Length, source.frameCount];
                 var toeFacing = new float[feet.Length, source.frameCount];
                 var stridePositions = new float[feet.Length, source.frameCount];
-                var toeTravel = calibratePlayerWalk && !running ? new float[feet.Length, source.frameCount] : null;
+                var toeTravel = calibratePlayerWalk && !running && !source.capture ? new float[feet.Length, source.frameCount] : null;
                 float lowest = float.PositiveInfinity;
                 var headToRest = Quaternion.Inverse(original[head].rotation);
                 float pitch = 0f;
@@ -178,7 +181,7 @@ namespace Alarma.City.Editor
                         Vector3.Dot(feet[1].position - feet[0].position, right) < .03f)
                         throw new InvalidOperationException($"{visual.name}: piernas cruzadas en la muestra {sample}.");
                     ReadFeet(sample);
-                    if (!running)
+                    if (!running && !source.capture)
                     {
                         // Ajusta el torso después de medir el apoyo. Conserva la mirada de la captura.
                         Quaternion look = bones[head].rotation;

@@ -65,6 +65,26 @@ namespace Alarma.Player.Items
         }
 
         // Todo lo que lleva (barra y mochila), para guardarlo.
+        // Cada objeto con su lugar: el número de la barra rápida o -1 si está en la mochila (para el guardado).
+        public IEnumerable<(ItemStack stack, int slot)> Layout()
+        {
+            for (int i = 0; i < hotbar.Length; i++) if (!hotbar[i].IsEmpty) yield return (hotbar[i], i);
+            foreach (var stack in backpack) if (!stack.IsEmpty) yield return (stack, -1);
+        }
+
+        // Lo pone en ese espacio de la barra si está libre y lo acepta; si no, a la mochila. Para restaurar el guardado.
+        public void Place(ItemDefinition item, int count, int slot)
+        {
+            if (item == null || count <= 0) return;
+            if (InRange(slot, hotbar.Length) && hotbar[slot].IsEmpty && rules.Accepts(slot, item.Category) && count <= item.MaxStack)
+            {
+                hotbar[slot] = new ItemStack(item, count);
+                Changed?.Invoke();
+                return;
+            }
+            Add(item, count);
+        }
+
         public IEnumerable<ItemStack> AllStacks()
         {
             foreach (var stack in hotbar) if (!stack.IsEmpty) yield return stack;
@@ -111,14 +131,63 @@ namespace Alarma.Player.Items
         public int FindInBackpack(ItemDefinition item) => Array.FindIndex(backpack, s => s.Item == item && item != null);
 
         // Pasa un objeto de la mochila a la barra; si el espacio estaba ocupado, lo que había vuelve a ese lugar de la mochila.
+        // Si en el espacio ya hay el mismo objeto (bridas, granadas), junta las pilas hasta su límite.
         public bool Equip(int backpackIndex, int slot)
         {
             if (!InRange(backpackIndex, backpack.Length) || !InRange(slot, hotbar.Length)) return false;
             var stack = backpack[backpackIndex];
             if (stack.IsEmpty || !rules.Accepts(slot, stack.Item.Category)) return false;
+            if (hotbar[slot].Item == stack.Item && hotbar[slot].Count < stack.Item.MaxStack)
+            {
+                int moved = Math.Min(stack.Count, stack.Item.MaxStack - hotbar[slot].Count);
+                hotbar[slot] = new ItemStack(stack.Item, hotbar[slot].Count + moved);
+                backpack[backpackIndex] = stack.Count == moved ? ItemStack.Empty : new ItemStack(stack.Item, stack.Count - moved);
+                Changed?.Invoke();
+                return true;
+            }
             backpack[backpackIndex] = hotbar[slot];
             hotbar[slot] = stack;
             Changed?.Invoke();
+            return true;
+        }
+
+        // Espacio de la barra donde conviene poner un objeto: el primero vacío que lo acepte (o con el mismo objeto), si no
+        // el primero que lo acepte (se cambia por lo que tenga). -1 si ningún espacio lo acepta (categoría Equipo).
+        public int BestSlotFor(ItemDefinition item)
+        {
+            if (item == null) return -1;
+            int fallback = -1;
+            for (int slot = 0; slot < hotbar.Length; slot++)
+            {
+                if (!rules.Accepts(slot, item.Category)) continue;
+                if (hotbar[slot].IsEmpty || hotbar[slot].Item == item) return slot;
+                if (fallback < 0) fallback = slot;
+            }
+            return fallback;
+        }
+
+        // Equipa lo que está en la mochila en el mejor espacio de la barra (doble clic en el inventario).
+        public bool QuickEquip(int backpackIndex)
+            => InRange(backpackIndex, backpack.Length) && !backpack[backpackIndex].IsEmpty
+               && Equip(backpackIndex, BestSlotFor(backpack[backpackIndex].Item));
+
+        // Lo pone en la mano: si está en la barra elige ese espacio; si está en la mochila, primero lo equipa.
+        // Devuelve false si no lo tiene o no entra en la barra.
+        public bool Draw(ItemDefinition item)
+        {
+            if (item == null) return false;
+            int slot = Array.FindIndex(hotbar, s => s.Item == item);
+            if (slot < 0)
+            {
+                int index = FindInBackpack(item);
+                if (index < 0 || !QuickEquip(index)) return false;
+                slot = Array.FindIndex(hotbar, s => s.Item == item);
+                if (slot < 0) return false;
+            }
+            if (Selected == slot && !Holstered) return true;
+            Selected = slot;
+            Holstered = false;
+            SelectionChanged?.Invoke(slot);
             return true;
         }
 
@@ -151,22 +220,66 @@ namespace Alarma.Player.Items
             SelectionChanged?.Invoke(Selected);
         }
 
-        // Rueda del mouse: pasa al espacio siguiente o anterior, dando la vuelta, y saca lo que haya.
+        // Rueda del mouse: pasa al siguiente espacio con algo (o al anterior), dando la vuelta, y lo saca. Si la barra
+        // está vacía, avanza de a uno. Así la rueda no deja la mano vacía por pasar por espacios sin nada.
         public void Cycle(int direction)
         {
             if (direction == 0) return;
-            Selected = ((Selected + Math.Sign(direction)) % hotbar.Length + hotbar.Length) % hotbar.Length;
+            int step = Math.Sign(direction), next = Selected;
+            bool any = Array.Exists(hotbar, s => !s.IsEmpty);
+            for (int i = 0; i < hotbar.Length; i++)
+            {
+                next = ((next + step) % hotbar.Length + hotbar.Length) % hotbar.Length;
+                if (!any || !hotbar[next].IsEmpty) break;
+            }
+            Selected = next;
             Holstered = false;
             SelectionChanged?.Invoke(Selected);
         }
 
-        // Gasta unidades del objeto en la mano (granadas, bridas, termita). Si se acaba, el espacio queda vacío.
+        // Gasta unidades del objeto en la mano (granadas, bridas, termita). Si se acaba y quedan más en la mochila, el
+        // espacio se rellena solo; si no, queda vacío.
         public bool ConsumeActive(int count = 1)
         {
             var stack = ActiveStack;
             if (stack.IsEmpty || stack.Count < count) return false;
             hotbar[Selected] = stack.Count == count ? ItemStack.Empty : new ItemStack(stack.Item, stack.Count - count);
+            if (hotbar[Selected].IsEmpty)
+            {
+                int spare = FindInBackpack(stack.Item);
+                if (spare >= 0) { hotbar[Selected] = backpack[spare]; backpack[spare] = ItemStack.Empty; }
+            }
             Changed?.Invoke();
+            return true;
+        }
+
+        // Arrastrar en la pantalla del inventario: mueve lo que hay en un espacio (barra o mochila) a otro. Si el destino
+        // tiene el mismo objeto junta las pilas; si tiene otro, los intercambia. Falla si alguno no entra donde va.
+        public bool Move(bool fromHotbar, int from, bool toHotbar, int to)
+        {
+            var source = fromHotbar ? hotbar : backpack;
+            var target = toHotbar ? hotbar : backpack;
+            if (!InRange(from, source.Length) || !InRange(to, target.Length) || (source == target && from == to)) return false;
+            ItemStack moving = source[from], there = target[to];
+            if (moving.IsEmpty) return false;
+            if (toHotbar && !rules.Accepts(to, moving.Item.Category)) return false;
+            if (fromHotbar && !there.IsEmpty && !rules.Accepts(from, there.Item.Category)) return false;
+            if (there.Item == moving.Item && there.Count < moving.Item.MaxStack)
+            {
+                int moved = Math.Min(moving.Count, moving.Item.MaxStack - there.Count);
+                target[to] = new ItemStack(moving.Item, there.Count + moved);
+                source[from] = moving.Count == moved ? ItemStack.Empty : new ItemStack(moving.Item, moving.Count - moved);
+            }
+            else
+            {
+                target[to] = moving;
+                source[from] = there;
+            }
+            // El objeto en la mano sigue en la mano aunque cambie de espacio en la barra.
+            if (fromHotbar && toHotbar && Selected == from) Selected = to;
+            else if (fromHotbar && toHotbar && Selected == to) Selected = from;
+            Changed?.Invoke();
+            if (fromHotbar || toHotbar) SelectionChanged?.Invoke(Selected);
             return true;
         }
 

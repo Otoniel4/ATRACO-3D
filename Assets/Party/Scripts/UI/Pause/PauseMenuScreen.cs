@@ -5,6 +5,7 @@ using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 using Alarma.Core.Settings;
 using Alarma.UI.Map;
+using Alarma.UI.Hud;
 
 namespace Alarma.UI.Pause
 {
@@ -15,7 +16,7 @@ namespace Alarma.UI.Pause
         private const float CardHeight = 640f;
         private static readonly (string key, string action)[] Controls =
         {
-            ("W A S D", "Moverse"), ("Shift", "Correr"), ("Ratón", "Mirar alrededor"), ("E", "Abrir puertas"), ("M", "Mapa de la ciudad"), ("Esc", "Este menú")
+            ("[W] [A] [S] [D]", "Moverse"), ("[Shift]", "Correr"), ("[Ratón]", "Mirar alrededor"), ("[E]", "Usar, abrir y robar"), ("[Clic izq.] sin equipo", "Golpe (combo) · [Clic der.] guardia"), ("[X]", "Rendirse"), ("[Tab]", "Inventario"), ("[M]", "Mapa de la ciudad"), ("[Esc]", "Este menú")
         };
 
         [SerializeField] private GameSettings settings;
@@ -84,7 +85,8 @@ namespace Alarma.UI.Pause
                 {
                     select(role);
                     Close();
-                });
+                }, out var text);
+                InlineKeys.Write(text, labels[role]); // «[F1] Ladrón»: la tecla como botón
             }
 
             if (characters == null) return;
@@ -104,7 +106,7 @@ namespace Alarma.UI.Pause
 
         private void Build()
         {
-            var canvas = MapUi.Canvas("Menú de pausa", transform, 50);
+            var canvas = MapUi.Canvas("Menú de pausa", transform, 50, MapUi.ScreenScale);
             canvas.gameObject.AddComponent<GraphicRaycaster>();
             var shade = MapUi.Panel("Fondo", canvas.transform, new Color(0, 0, 0, .55f));
             shade.raycastTarget = true; // el juego de detrás no recibe clics
@@ -134,9 +136,11 @@ namespace Alarma.UI.Pause
             controls = Page(card, "CONTROLES");
             for (int i = 0; i < Controls.Length; i++)
             {
-                var row = MenuUi.RowAt(controls, "Control " + Controls[i].key, 120 + i * 58, 50);
-                MapUi.Place(MapUi.Label("Tecla", row, Controls[i].key, 26, MenuUi.Accent, TextAnchor.MiddleLeft).rectTransform, Vector2.zero, new Vector2(.4f, 1), Vector2.zero, Vector2.zero);
-                MapUi.Place(MapUi.Label("Acción", row, Controls[i].action, 26, Color.white, TextAnchor.MiddleLeft).rectTransform, new Vector2(.4f, 0), Vector2.one, Vector2.zero, Vector2.zero);
+                var row = MenuUi.RowAt(controls, "Control " + Controls[i].key, 110 + i * 46, 42);
+                var key = MapUi.Label("Tecla", row, "", 24, MenuUi.Accent, TextAnchor.MiddleLeft);
+                InlineKeys.Write(key, Controls[i].key); // como botones de teclado
+                MapUi.Place(key.rectTransform, Vector2.zero, new Vector2(.4f, 1), new Vector2(8f, 0f), Vector2.zero);
+                MapUi.Place(MapUi.Label("Acción", row, Controls[i].action, 24, Color.white, TextAnchor.MiddleLeft).rectTransform, new Vector2(.4f, 0), Vector2.one, Vector2.zero, Vector2.zero);
             }
             MenuUi.Button(controls, "Volver", CardHeight - 100, () => Show(main));
             restart = Page(card, "NUEVA PARTIDA");

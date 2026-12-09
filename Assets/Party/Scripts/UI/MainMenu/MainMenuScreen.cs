@@ -4,6 +4,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Alarma.UI.Map;
 using Alarma.UI.Pause;
+using Alarma.Core.Settings;
 
 namespace Alarma.UI.MainMenu
 {
@@ -17,11 +18,12 @@ namespace Alarma.UI.MainMenu
         private RectTransform root, main, online;
         private CanvasGroup group;
         private InputField codeField;
-        private Text onlineMessage;
+        [SerializeField] private DifficultySelection difficulty;
+        private Text onlineMessage, difficultyButton, difficultyText;
         private float openedAt;
 
         public event Action<bool> Toggled;
-        public event Action PlayRequested, OptionsRequested, QuitRequested, HostRequested;
+        public event Action PlayRequested, OptionsRequested, QuitRequested, HostRequested, TutorialRequested;
         public event Action<string> JoinRequested;
         public bool IsOpen => root != null && root.gameObject.activeSelf;
 
@@ -50,6 +52,22 @@ namespace Alarma.UI.MainMenu
             Toggled?.Invoke(false);
         }
 
+        // Botón de dificultad: cambia de nivel con cada clic y explica qué cambia.
+        public void UseDifficulty(DifficultySelection selection) => difficulty = selection;
+
+        private void OnEnable() { if (difficulty != null) difficulty.Changed += OnDifficulty; }
+        private void OnDisable() { if (difficulty != null) difficulty.Changed -= OnDifficulty; }
+
+        private void OnDifficulty(DifficultyLevel level)
+        {
+            if (difficultyButton == null) return;
+            difficultyButton.transform.parent.gameObject.SetActive(level != null);
+            difficultyText.gameObject.SetActive(level != null);
+            if (level == null) return;
+            difficultyButton.text = "Dificultad: " + level.DisplayName + "  ›";
+            difficultyText.text = level.Description;
+        }
+
         // Respuesta de la parte online (por ahora, que todavía no está disponible).
         public void ShowOnlineMessage(string message) { if (onlineMessage != null) onlineMessage.text = message; }
 
@@ -60,7 +78,7 @@ namespace Alarma.UI.MainMenu
 
         private void Build()
         {
-            var canvas = MapUi.Canvas("Menú de inicio", transform, 60);
+            var canvas = MapUi.Canvas("Menú de inicio", transform, 60, MapUi.ScreenScale);
             canvas.gameObject.AddComponent<GraphicRaycaster>();
             root = MapUi.Place(MapUi.Rect("Menú", canvas.transform), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             group = root.gameObject.AddComponent<CanvasGroup>();
@@ -78,9 +96,15 @@ namespace Alarma.UI.MainMenu
 
             main = Page(side.rectTransform, "Inicio");
             MenuUi.Button(main, "Jugar", 340, () => PlayRequested?.Invoke());
-            MenuUi.Button(main, "Jugar online", 340 + MenuUi.Row, () => { ShowOnlineMessage(""); Show(online); });
-            MenuUi.Button(main, "Opciones", 340 + MenuUi.Row * 2, () => OptionsRequested?.Invoke());
-            MenuUi.Button(main, "Salir", 340 + MenuUi.Row * 3, () => QuitRequested?.Invoke());
+            MenuUi.Button(main, "Cómo jugar (tutorial)", 340 + MenuUi.Row, () => TutorialRequested?.Invoke());
+            MenuUi.Button(main, "", 340 + MenuUi.Row * 2, () => difficulty?.Cycle(), out difficultyButton);
+            MenuUi.Button(main, "Jugar online", 340 + MenuUi.Row * 3, () => { ShowOnlineMessage(""); Show(online); });
+            MenuUi.Button(main, "Opciones", 340 + MenuUi.Row * 4, () => OptionsRequested?.Invoke());
+            MenuUi.Button(main, "Salir", 340 + MenuUi.Row * 5, () => QuitRequested?.Invoke());
+            difficultyText = MapUi.Label("Dificultad", MenuUi.RowAt(main, "Explicación de la dificultad", 340 + MenuUi.Row * 6 + 6, 96), "", 19, MapUi.Muted, TextAnchor.UpperLeft);
+            MapUi.Place(difficultyText.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            difficultyText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            OnDifficulty(difficulty != null ? difficulty.Current : null);
 
             online = Page(side.rectTransform, "Online");
             var heading = MapUi.Label("Encabezado", MenuUi.RowAt(online, "Encabezado", 330, 50), "JUGAR ONLINE", 34, MenuUi.Accent, TextAnchor.MiddleLeft);

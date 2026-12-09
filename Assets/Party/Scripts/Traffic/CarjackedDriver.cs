@@ -1,4 +1,5 @@
 using Alarma.AI.CityLife;
+using Alarma.Core.Contracts;
 using Alarma.Core.Events;
 using Alarma.Vehicles;
 using UnityEngine;
@@ -12,8 +13,9 @@ namespace Alarma.Traffic
     [RequireComponent(typeof(VehicleServiceDriver))]
     public sealed class CarjackedDriver : MonoBehaviour, ICarOccupant
     {
-        private const float FleeSpeed = 4.2f, FleeDistance = 32f, FleeSeconds = 10f, CallAfter = 3f, LeanBack = 22f;
+        private const float FleeSpeed = 4.2f, FleeDistance = 32f, FleeSeconds = 10f, CallAfter = 3f, LeanBack = 22f, ScreamRadius = 30f;
         [SerializeField] private CrimeReportChannel reports;
+        [SerializeField] private NoiseChannel noise;
         private VehicleServiceDriver driver;
         private ServiceFootMovement motor;
         private PedestrianPresentation presentation;
@@ -23,8 +25,16 @@ namespace Alarma.Traffic
         private Vector3 start, sill, outside, thief, fleeFrom, fleeTarget;
         private float elapsed, duration, exitLean;
         private bool called;
+        // Sus reacciones de peatón (agacharse, rendirse, huir por su cuenta) quedan apagadas mientras lo arrastran: su
+        // propio grito lo cambiaba por el doble de reacción en la puerta, rendido y tapando la entrada del ladrón.
+        private Behaviour[] reactions;
+        // Sus colisionadores también: al salir atraviesa la carrocería del auto (ya físico, en manos del ladrón) y el
+        // empuje de separación lo volcaba.
+        private Collider[] colliders;
+        private bool solid = true;
+        private const float ClearOfCar = 3f;
 
-        public void Configure(CrimeReportChannel crimeReports) => reports = crimeReports;
+        public void Configure(CrimeReportChannel crimeReports, NoiseChannel noises = null) { reports = crimeReports; noise = noises; }
 
         public bool Present => phase == Phase.Seated && driver != null && !driver.Walking && driver.SeatedBody.activeSelf;
         public Vector3 GrabPoint
@@ -46,11 +56,14 @@ namespace Alarma.Traffic
             presentation = driver.WalkingBody.GetComponent<PedestrianPresentation>();
         }
 
-        public void PullOut(Vector3 to, Vector3 by, float seconds)
+        public void PullOut(Vector3 to, GameObject thief, float seconds)
         {
-            if (!Present) return;
+            if (!Present || thief == null) return;
+            Vector3 by = thief.transform.position;
             Exit(to, by, by, seconds, LeanBack);
             called = false;
+            // «¡Me roban el auto!»: asusta a los que están cerca y alerta a la policía que lo vea (PoliceWitness).
+            if (noise != null) noise.Raise(transform.position, ScreamRadius, NoiseKind.Scream, thief);
         }
 
         // Baja solo y huye del peligro (pánico por disparos, TrafficPanic): sale de cara a la vereda, sin que lo tironeen.
@@ -85,6 +98,7 @@ namespace Alarma.Traffic
             walking.SetActive(true);
             motor ??= new ServiceFootMovement(walking, driver.WalkingAnimator);
             motor.ResetWalking();
+            React(false);
             Place(0f);
             phase = Phase.Dragged;
         }
@@ -107,9 +121,12 @@ namespace Alarma.Traffic
                     fleeTarget = outside + (away.normalized - transform.forward * .5f).normalized * FleeDistance;
                     elapsed = 0f;
                     phase = Phase.Fleeing;
+                    React(true);
                     break;
                 case Phase.Fleeing:
                     elapsed += dt;
+                    // Vuelve a ser sólido recién lejos del auto: pegado a la puerta lo seguiría empujando.
+                    if (!solid && (driver.WalkingBody.transform.position - transform.position).sqrMagnitude > ClearOfCar * ClearOfCar) Solid(true);
                     bool arrived = motor.Walk(fleeTarget, dt, stopAtTarget: false, walkSpeed: FleeSpeed);
                     if (!called && elapsed >= CallAfter)
                     {
@@ -126,6 +143,26 @@ namespace Alarma.Traffic
             }
         }
 
+        private void React(bool on)
+        {
+            if (reactions == null)
+            {
+                var found = new System.Collections.Generic.List<Behaviour>();
+                foreach (var target in driver.WalkingBody.GetComponentsInChildren<IIntimidatable>(true))
+                    if (target is Behaviour behaviour) found.Add(behaviour);
+                reactions = found.ToArray();
+            }
+            foreach (var behaviour in reactions) if (behaviour != null) behaviour.enabled = on;
+            if (!on) Solid(false);
+        }
+
+        private void Solid(bool on)
+        {
+            colliders ??= driver.WalkingBody.GetComponentsInChildren<Collider>(true);
+            foreach (var part in colliders) if (part != null) part.enabled = on;
+            solid = on;
+        }
+
         // Recorrido del arrastre: del asiento al umbral (0–0,4) y del umbral al piso afuera (0,4–1), de cara al ladrón
         // y volcado hacia él (lo tiran de la ropa) hasta recuperar el equilibrio.
         private void Place(float t)
@@ -139,14 +176,28 @@ namespace Alarma.Traffic
             driver.WalkingBody.transform.SetPositionAndRotation(position, facing * Quaternion.Euler(lean, 0f, 0f));
         }
 
-        // De vuelta a la reserva: el cuerpo de peatón vuelve dentro del auto y el conductor, al asiento.
+        // De vuelta a la reserva: se oculta el cuerpo de peatón. Unity no deja cambiar el padre mientras se desactiva la
+        // jerarquía (pasa al apagar un sector), así que el regreso al auto y al asiento queda para OnEnable.
+        private bool restorePending;
+
         private void OnDisable()
         {
             if (phase == Phase.Seated || driver == null) return;
             phase = Phase.Seated;
+            restorePending = true;
+            // Solo si se apagó el auto mismo (reserva); si cae todo el sector, el cuerpo se apaga con él.
+            if (!gameObject.activeSelf && driver.WalkingBody != null) driver.WalkingBody.SetActive(false);
+        }
+
+        private void OnEnable()
+        {
+            if (!restorePending || driver == null) return;
+            restorePending = false;
             var walking = driver.WalkingBody;
             if (walking != null)
             {
+                React(true);
+                Solid(true);
                 walking.transform.SetParent(transform, false);
                 walking.SetActive(false);
             }

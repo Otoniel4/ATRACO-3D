@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Alarma.Player.Items
 {
-    // Reglas de la barra rápida y tamaño de la mochila (GDD 8.2): 1 arma, 2 herramientas, 1 consumible y 1 espacio libre.
+    // Reglas de la barra rápida y tamaño de la mochila. El GDD 8.2 fijaba un tipo por espacio; Alain pidió espacios libres.
     // Cambiar las reglas es editar este asset, no el código.
     [CreateAssetMenu(menuName = "Alarma/Inventario/Reglas", fileName = "InventoryRules")]
     public sealed class InventoryRules : ScriptableObject
@@ -16,13 +16,11 @@ namespace Alarma.Player.Items
             [Tooltip("Lo que se muestra en el espacio vacío.")] public string label;
         }
 
+        // Alain (2026-12-08): los 5 espacios son libres; el jugador arrastra cada objeto adonde quiera.
         [SerializeField] private SlotRule[] hotbar =
         {
-            new SlotRule { category = ItemCategory.Weapon, label = "Arma" },
-            new SlotRule { category = ItemCategory.Tool, label = "Herramienta" },
-            new SlotRule { category = ItemCategory.Tool, label = "Herramienta" },
-            new SlotRule { category = ItemCategory.Consumable, label = "Consumible" },
-            new SlotRule { any = true, label = "Libre" },
+            new SlotRule { any = true }, new SlotRule { any = true }, new SlotRule { any = true },
+            new SlotRule { any = true }, new SlotRule { any = true },
         };
         [SerializeField, Min(1)] private int backpackSize = 20;
 

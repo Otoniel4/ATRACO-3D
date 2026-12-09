@@ -21,7 +21,7 @@ namespace Alarma.UI.Hud
             public CanvasGroup Group;
             public Image Stripe;
             public Text Title, Body;
-            public float Born, Until, Y;
+            public float Born, Until, Y, Size;
         }
 
         private readonly List<Card> cards = new List<Card>();
@@ -45,7 +45,12 @@ namespace Alarma.UI.Hud
                 while (cards.Count > MaxCards) Recycle(cards[cards.Count - 1]);
             }
             card.Title.text = title.ToUpperInvariant();
-            card.Body.text = body;
+            InlineKeys.Write(card.Body, body); // [X], [Esc]...: teclas como botones
+            // Crece con el mensaje: dos líneas ya no tapan el título.
+            var settings = card.Body.GetGenerationSettings(new Vector2(Width - 34f, 0f));
+            float lines = card.Body.cachedTextGeneratorForLayout.GetPreferredHeight(card.Body.text, settings) / card.Body.pixelsPerUnit;
+            card.Size = Mathf.Max(Height, 40f + lines + 10f);
+            card.Root.sizeDelta = new Vector2(Width, card.Size);
             card.Stripe.color = tint;
             card.Title.color = tint;
             card.Until = Time.unscaledTime + seconds;
@@ -85,11 +90,13 @@ namespace Alarma.UI.Hud
             float now = Time.unscaledTime, step = Mathf.Clamp01(Time.unscaledDeltaTime * 12f);
             for (int i = cards.Count - 1; i >= 0; i--)
                 if (now >= cards[i].Until) Recycle(cards[i]);
+            float top = 0f;
             for (int i = 0; i < cards.Count; i++)
             {
                 var card = cards[i];
                 // Las de abajo se corren con suavidad cuando llega una nueva o se va otra.
-                card.Y = Mathf.Lerp(card.Y, i * (Height + Gap), card.Born == now ? 1f : step);
+                card.Y = Mathf.Lerp(card.Y, top, card.Born == now ? 1f : step);
+                top += card.Size + Gap;
                 float slide = 1f - Mathf.SmoothStep(0f, 1f, (now - card.Born) / SlideSeconds);
                 card.Root.anchoredPosition = new Vector2(-Margin + slide * (Width + Margin), -HudLayout.FeedTop - card.Y); // bajo dinero y vida
                 card.Group.alpha = Mathf.Clamp01((card.Until - now) / FadeSeconds) * (1f - slide * .6f);

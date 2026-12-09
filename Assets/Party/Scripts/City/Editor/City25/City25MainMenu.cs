@@ -5,6 +5,7 @@ using Alarma.City.Playtest.Editor;
 using Alarma.UI.MainMenu;
 using Alarma.UI.Map;
 using UnityEngine;
+using Alarma.Core.Editor;
 
 namespace Alarma.City.Editor
 {
@@ -19,6 +20,7 @@ namespace Alarma.City.Editor
         {
             var shots = Shots(map, hideout.transform);
             var screen = new GameObject("Menú de inicio").AddComponent<MainMenuScreen>();
+            screen.UseDifficulty(EventAssets.Difficulty());
             var flyover = rig.Camera.gameObject.AddComponent<MenuFlyover>();
             flyover.Configure(shots, rig.Camera);
             ui.ConfigureMenu(screen, flyover, rig.Camera, new[] { rig.Hud });

@@ -141,7 +141,7 @@ add('bridas', 'tool', 2.2, .72, dict(
     tool=tool(1.4, 'No hay nadie a quien amarrar', consume=True, requireTarget=True))
 
 # Gancho: la izquierda lleva la cuerda, lo hace girar al costado, flexiona las rodillas y lo lanza mirando la azotea.
-add('gancho', 'tool', 1.8, .72, dict(
+add('gancho', 'grapple', 1.8, .72, dict(
     side=K((0, 0), (.15, .08), (.6, .08), (.8, 0), (1, 0)),
     up=K((0, 0), (.15, .45), (.26, .25), (.38, .05), (.49, .25), (.6, .45), (.66, .55), (.72, .6), (.85, .3), (1, 0)),
     forward=K((0, 0), (.15, 0), (.26, .2), (.38, 0), (.49, -.2), (.6, 0), (.66, .28), (.72, .36), (.85, .15), (1, 0)),

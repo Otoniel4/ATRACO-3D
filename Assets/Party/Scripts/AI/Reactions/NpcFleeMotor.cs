@@ -93,6 +93,9 @@ namespace Alarma.AI.Reactions
             maxExitPath = maxPath; avoid = thenAwayFrom; avoidRadius = clearance;
         }
 
+        // Mientras tenga uno, mira hacia él aunque se mueva hacia otro lado (retroceder del golpe, pelear de frente).
+        public Transform FaceTarget { get; set; }
+
         public void Stop() { mode = Mode.Idle; speed = current = 0f; path.Clear(); passage?.Cancel(); pathBlocked = contactBlocked = false; }
 
         private void Restart() { path.Clear(); step = 0; nextSearch = 0f; pathBlocked = contactBlocked = false; }
@@ -112,13 +115,19 @@ namespace Alarma.AI.Reactions
             }
             Vector3 heading = to.normalized;
             // Gira antes de acelerar: con el blanco a un costado o atrás avanza despacio mientras se da vuelta.
-            float aligned = Mathf.Clamp01(Vector3.Dot(transform.forward, heading) * .5f + .5f);
+            float aligned = FaceTarget ? 1f : Mathf.Clamp01(Vector3.Dot(transform.forward, heading) * .5f + .5f);
             float room = Crowding(heading, out Vector3 sidestep);
             current = Mathf.MoveTowards(current, speed * Mathf.Lerp(.35f, 1f, aligned), Acceleration * Time.deltaTime);
             current = Mathf.Min(current, speed * room); // frena en seco detrás de otro, sin chocarlo
             if (PushesDoors) { passage.Cancel(); PushDoors(heading); }
             else passage.Prepare(heading * speed, to.magnitude + ArriveDistance);
             Vector3 look = passage.Active ? passage.Direction : heading;
+            if (FaceTarget)
+            {
+                Vector3 toTarget = FaceTarget.position - transform.position;
+                toTarget.y = 0f;
+                if (toTarget.sqrMagnitude > .01f) look = toTarget;
+            }
             Quaternion facing = Quaternion.RotateTowards(transform.rotation, Quaternion.LookRotation(look), TurnSpeed * Time.deltaTime);
             Vector3 next = transform.position + heading * Mathf.Min(current * Time.deltaTime, to.magnitude);
             Vector3 shifted = next + Vector3.ClampMagnitude(sidestep, 1f) * (SidestepSpeed * Time.deltaTime);

@@ -8,9 +8,9 @@ namespace Alarma.Heist.Loot
     // (hay que intimidar a la cajera antes: asustada o rendida ya no vigila). La palanca lo fuerza con ruido y lo deja
     // abierto aunque la cajera mire; el dinero igual se saca con la bolsa. Al empezar a vaciarlo el cajón se desliza
     // afuera y se ven los fajos; la mano del jugador los toma de a uno (IGrabSource).
-    public sealed class CashRegister : MonoBehaviour, IInteractable, IItemTarget, IGrabSource, IRestockable
+    public sealed class CashRegister : MonoBehaviour, IInteractable, IItemTarget, IGrabSource, IRestockable, IDescribable
     {
-        private const string Crowbar = "palanca";
+        private const string Crowbar = "palanca", Lockpick = "ganzua";
         private const float Travel = .16f, SlideSeconds = .25f; // recorrido del cajón y lo que tarda en abrirse
         private static readonly Collider[] Near = new Collider[24];
         [SerializeField] private LootSettings settings;
@@ -76,27 +76,38 @@ namespace Alarma.Heist.Loot
             if (!forced) wanted = 0f; // forzado, el cajón queda abierto
         }
 
+        public string DescribeTitle => "Caja registradora";
+
+        public string Describe(GameObject viewer)
+        {
+            if (empty) return "Vacía: ya se llevaron el efectivo.";
+            return "Efectivo del local.\n<b>Con el cajero:</b> apúntale (clic derecho) hasta que levante las manos y mantén [E] con la bolsa.\n"
+                + "<b>Sin nadie mirando:</b> ganzúa (sin ruido) o palanca (hace ruido).";
+        }
+
         public string PromptFor(GameObject interactor)
         {
             if (empty) return "";
-            if (!forced && StaffWatching()) return "La cajera te ve: intimídala o usa la palanca";
-            return LootBag.ReadyOn(interactor) ? "Vaciar la caja" : LootBag.NeedBag;
+            if (!forced && StaffWatching()) return "La cajera te ve: intimídala, o fuerza la caja con palanca o ganzúa";
+            return LootBag.ReadyOn(interactor) ? "Vaciar la caja" : LootBag.Missing(interactor);
         }
 
         public bool CanInteract(GameObject interactor) => !empty && LootBag.ReadyOn(interactor) && (forced || !StaffWatching());
 
         public string Interact(GameObject interactor) => Empty(interactor);
 
-        public bool Accepts(string itemId) => itemId == Crowbar && !empty && !forced;
+        public bool Accepts(string itemId) => (itemId == Crowbar || itemId == Lockpick) && !empty && !forced;
 
-        // La palanca abre el cajón a la fuerza (con ruido): el dinero queda a la vista para sacarlo con la bolsa.
+        // La palanca abre el cajón a la fuerza (con ruido); la ganzúa lo abre en silencio (tarda más, según su acción).
+        // En los dos casos el dinero queda a la vista para sacarlo con la bolsa.
         public string UseItem(string itemId, GameObject user)
         {
             if (empty || forced) return "";
-            noise?.Raise(transform.position, settings.BreakNoise, NoiseKind.Breakage, user);
+            bool quiet = itemId == Lockpick;
+            if (!quiet) noise?.Raise(transform.position, settings.BreakNoise, NoiseKind.Breakage, user);
             forced = true;
             BeginGrab();
-            return "Caja forzada: saca el dinero con la bolsa en la mano";
+            return quiet ? "Cerradura abierta sin ruido: saca el dinero con la bolsa [E]" : "Caja forzada: saca el dinero con la bolsa [E]";
         }
 
         public bool NeedsRestock => empty;

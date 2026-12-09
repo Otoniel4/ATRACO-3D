@@ -54,6 +54,7 @@ namespace Alarma.Player.Items
         public Action<string> Feedback;
         public Action<bool> HideModel; // la granada sale de la mano al lanzarla
         public Action<Pose> PlaceUser; // el objetivo pide dónde pararse (bridas: detrás de la persona)
+        public Action<Pose> Climb;     // el gancho pide subir al usuario hasta un borde alto (azotea)
 
         public Transform Part(string name)
         {

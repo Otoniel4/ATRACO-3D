@@ -8,7 +8,7 @@ namespace Alarma.Traffic
     // Conductor de un auto: sigue su carril, frena con calma antes de doblar o detenerse, pone el intermitente,
     // gira las ruedas delanteras en la curva y frena fuerte solo si algo se cruza (autos, peatones, jugador).
     [RequireComponent(typeof(Rigidbody))]
-    public sealed class TrafficCar : MonoBehaviour, IVehicleState, IVehicleAutopilot
+    public sealed class TrafficCar : MonoBehaviour, IVehicleState, IVehicleAutopilot, IVehicleStun, IRecklessDriver
     {
         private const float Acceleration = 2.2f, ComfortBrake = 2.8f, BrakeRate = 7f, StopWait = 1.2f, YieldSpeed = 4f;
         private const float TurnSpeed = 4.5f, MaxSteer = 32f, SignalDistance = 35f;
@@ -19,7 +19,7 @@ namespace Alarma.Traffic
         private static readonly int Obstacles = (1 << 28) | (1 << 29) | (1 << 30); // autos, personajes y jugador
         // Un jugador que se le para delante lo deja frenado mientras siga a HoldRadius m de la carrocería (el conductor se
         // asusta y espera): así puede caminar hasta la puerta y robarlo.
-        private const int PlayerLayer = 30;
+        private const int PlayerLayer = 30, PeopleLayer = 29;
         private const float HoldRadius = 3f;
 
         [SerializeField] private Transform[] wheels = System.Array.Empty<Transform>();
@@ -68,6 +68,8 @@ namespace Alarma.Traffic
         // Oyó disparos cerca (TrafficPanic): quiere salir de ahí. No espera la luz ni el turno, pero entra al cruce solo si
         // está libre, como la patrulla. Las patrullas no entran en pánico.
         public bool Panicked => panicUntil > Time.time && patrolRoute == null;
+        // En pánico no frena por la gente (ScanFollowingSpeed): quien se cruce puede ser atropellado (CarImpact).
+        public bool Reckless => enabled && Panicked;
 
         public void Panic(float seconds)
         {
@@ -95,6 +97,15 @@ namespace Alarma.Traffic
         // Deja de manejar: OnDisable suelta el cruce y la visita al servicio; Begin lo vuelve a poner en un carril.
         public void HandOver() { speed = 0f; Braking = true; enabled = false; }
         public void Resume() => enabled = true;
+
+        // ---- IVehicleStun: un choque o una embestida lo mueve desde afuera (CarShove, PatrolRam) ----
+        private float stunUntil;
+        public void Stun(float seconds, float rolling)
+        {
+            stunUntil = Mathf.Max(stunUntil, Time.time + seconds);
+            speed = rolling;
+            Braking = true;
+        }
 
         private bool FitsServiceBay()
         {
@@ -126,6 +137,7 @@ namespace Alarma.Traffic
 
         public void Begin(RoadNetwork roads, ITrafficSignals lights, int startLink, int startPoint, int seed, VehicleServiceBay destination = null)
         {
+            stunUntil = 0f;
             ReleaseJunction();
             EndVisit();
             patrolRoute = null;
@@ -237,7 +249,8 @@ namespace Alarma.Traffic
 #endif
             path.Clear();
             for (int i = fromPoint; i < network.PointCount(link); i++) path.Add(network.Point(link, i));
-            index = 1;
+            // Desviado al último punto del carril (una patrulla que sale tras el jugador): solo le queda llegar a él.
+            index = Mathf.Min(1, path.Count - 1);
             upcoming = patrolRoute != null && patrolLinkIndex + 1 < patrolRoute.Length
                 ? patrolRoute[patrolLinkIndex + 1] : network.Next(link, random.Next(network.NextCount(link)));
             int last = network.PointCount(link) - 1;
@@ -277,6 +290,12 @@ namespace Alarma.Traffic
             if (network == null || PatrolArrived) return;
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
+            if (Time.time < stunUntil)
+            {
+                AnimateWheels(dt);
+                return;
+            }
+            if (speed < 0f) speed = 0f;
             if (visit != Visit.Road)
             {
                 TickService(dt);
@@ -841,7 +860,10 @@ namespace Alarma.Traffic
             {
                 RaycastHit hit = followingHits[i];
                 if (hit.transform.IsChildOf(transform)) continue;
-                if (hit.collider.gameObject.layer == PlayerLayer && patrolRoute == null && !Emergency) holder = hit.collider;
+                int layer = hit.collider.gameObject.layer;
+                // Con pánico solo esquiva autos: a una persona o al jugador en el camino los atropella.
+                if (Panicked && (layer == PlayerLayer || layer == PeopleLayer)) continue;
+                if (layer == PlayerLayer && patrolRoute == null && !Emergency) holder = hit.collider;
                 float leadSpeed = 0f;
                 Rigidbody other = hit.rigidbody;
                 if (other != null && other.TryGetComponent(out TrafficCar lead))

@@ -11,7 +11,7 @@ namespace Alarma.AI.Reactions
     // queda oculto hasta que ella lo recicle, y el doble no desaparece a mitad de la reacción. Mientras el doble exista
     // (huyendo o como cadáver) el original sigue reservado (IReplacedBody): después la población lo hace aparecer en
     // otra acera, de pie y con su pose normal, porque el original nunca cayó; el que cayó fue el doble.
-    public sealed class NpcReactionTrigger : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IReplacedBody, IVigilant, IRestockable
+    public sealed class NpcReactionTrigger : MonoBehaviour, IIntimidatable, IDamageable, IStrikeable, IItemTarget, IReplacedBody, IVigilant, IRestockable, IDescribable, IProvokable
     {
         [SerializeField] private NpcReactions doublePrefab;
         [SerializeField] private NoiseChannel noise;
@@ -51,7 +51,13 @@ namespace Alarma.AI.Reactions
         // Quien apuntaba sigue teniendo a este civil como objetivo aunque ya lo reemplazó su doble: se lo avisa al doble.
         public void EndIntimidation(GameObject instigator) { if (spawned != null) spawned.EndIntimidation(instigator); }
         public void TakeDamage(float amount, GameObject instigator) => Swap()?.TakeDamage(amount, instigator);
-        public bool Accepts(string itemId) => itemId == "taser";
+        public void Strike(float force, GameObject attacker, Vector3 point) => Swap()?.Strike(force, attacker, point);
+        public void Provoke(GameObject instigator) => Swap()?.Provoke(instigator);
+        public string DescribeTitle => "Persona";
+
+        public string Describe(GameObject viewer) => CivilianText.For(null, false);
+
+        public bool Accepts(string itemId) => itemId == "taser" || itemId == "aturdidora";
         public string UseItem(string itemId, GameObject user) { var reaction = Swap(); return reaction != null ? reaction.UseItem(itemId, user) : ""; }
 
         private NpcReactions Swap()

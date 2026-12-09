@@ -22,6 +22,8 @@ namespace Alarma.AI.Editor
             foreach (ReactionPose pose in Enum.GetValues(typeof(ReactionPose)))
             {
                 if (pose is ReactionPose.Quieto or ReactionPose.Caminar or ReactionPose.Correr) continue;
+                // Pelea: clips reales (UAL) muestreados sobre este cuerpo, no gestos armados a mano.
+                if (UalFightClips.Handles(pose)) { poses[(int)pose] = UalFightClips.Bake(pose, avatar, motion); continue; }
                 string label = pose.ToString();
                 bool kneeling = pose is ReactionPose.Arrodillarse or ReactionPose.Rendido or ReactionPose.Amarrado;
                 float duration = pose switch

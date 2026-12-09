@@ -18,12 +18,17 @@ namespace Alarma.City.Editor
         private const string Ink = "Assets/Party/Art/Props/ShopObjects/Materials/R44_dark.mat";
         private static readonly Regex CaseName = new Regex(@"^(SideCase|ServiceCase|Island)(\.\d+)?$");
 
+        // Estrellas de un golpe con alarma según el local: los chicos dejan escapar; los grandes traen a toda la policía.
+        private static int Heat(string kind) => kind switch { "banco" => 4, "joyeria" => 3, "supermercado" => 2, _ => 1 };
+
         public static (int registers, int cases, int safes) Place(City25World.Result world)
         {
             var settings = LootAssets.Settings();
             var noise = EventAssets.Noise();
             var reports = EventAssets.CrimeReports();
             var suspects = EventAssets.Suspects();
+            var wanted = EventAssets.Wanted();
+            var notoriety = EventAssets.Notoriety();
             int registers = 0, cases = 0, safes = 0, restocked = 0;
             int heists = 0;
             foreach (var (data, instance) in world.Places)
@@ -94,7 +99,8 @@ namespace Alarma.City.Editor
                 if (shop.GetComponentInChildren<Alarma.Core.Contracts.IRestockable>(true) != null)
                 {
                     // Origen del botín: con qué tipo de local se vende y si el golpe sigue limpio (sin alarma).
-                    shop.gameObject.AddComponent<Alarma.Heist.HeistPlace>().Configure(data.place.kind, shop.GetComponent<Alarma.Heist.Alert.ShopAlert>());
+                    shop.gameObject.AddComponent<Alarma.Heist.HeistPlace>().Configure(data.place.kind, shop.GetComponent<Alarma.Heist.Alert.ShopAlert>(),
+                        Heat(data.place.kind), wanted, notoriety);
                     heists++;
                     shop.gameObject.AddComponent<ShopRestock>().Configure(settings, suspects);
                     restocked++;

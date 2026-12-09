@@ -50,6 +50,8 @@ namespace Alarma.City.Editor
                 var transport = police.AddComponent<PolicePatrolTransport>();
                 transport.Configure(network, signals, patrols, observer, PoliceAssets.Settings().CityPatrols, PoliceAssets.Settings().ExitCarSeconds); // de ronda y en servicio (PoliceDispatcher)
                 police.GetComponent<PoliceDispatcher>().UseTransport(transport);
+                police.GetComponent<WantedSearch>().UseTransport(transport);
+                police.GetComponent<PoliceWitness>().UseTransport(transport);
             }
             return population;
         }
@@ -77,6 +79,8 @@ namespace Alarma.City.Editor
                 // Radio real de la rueda para que gire a la velocidad justa.
                 float radius = wheels[0].GetComponentsInChildren<Renderer>(true).Where(t => t.name.StartsWith("Tire_", StringComparison.Ordinal)).Select(t => t.bounds.extents.y).DefaultIfEmpty(.34f).Max();
                 var driver = root.AddComponent<TrafficCar>(); driver.Configure(wheels, bounds.extents, radius);
+                // Choques: si un jugador lo choca sale empujado y girando, y su conductor retoma el carril.
+                root.AddComponent<CarShove>();
                 var seated = Seat(root, driverModel, "Seat_Driver", true);
                 // Solo los autos cuyo conductor tiene cuerpo de peatón (puede bajar y huir) se pueden robar. Todos los civiles
                 // lo tienen, también pickups, SUV y furgonetas; los que no caben en una plaza de servicio igual no van a
@@ -102,18 +106,24 @@ namespace Alarma.City.Editor
                 if (stealable)
                 {
                     // Robar y manejar (E): el conductor sale arrastrado y huye; el auto pasa a física de ruedas.
-                    root.AddComponent<CarjackedDriver>().Configure(EventAssets.CrimeReports());
+                    root.AddComponent<CarjackedDriver>().Configure(EventAssets.CrimeReports(), EventAssets.Noise());
                     var steeringWheel = root.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name.StartsWith("SteeringWheel", StringComparison.Ordinal));
                     root.AddComponent<DrivableCar>().Configure(DrivingSettings(), wheels, radius, City25Kit.Part(root, "Seat_Driver"),
                         City25Kit.Part(model, "SteeringGrip"), steeringWheel, City25Kit.Part(model, "Door_FL"), City25Kit.Part(model, "DoorAccess_FL"),
                         City25Kit.Part(root, "CabinFloor").GetComponent<Renderer>(), rider);
                     // Atropello: daña a las personas que toca mientras lo maneja un jugador.
                     root.AddComponent<CarImpact>();
+                    // Choques contra otros autos: reparte el golpe como entre dos autos de peso parecido.
+                    root.AddComponent<CarCrash>();
                 }
                 if (police)
+                {
+                    // Con el sospechoso manejando, embiste de costado (PIT) en vez de esperar a que se detenga.
+                    root.AddComponent<PatrolRam>();
                     root.AddComponent<PolicePatrolCrew>().Configure(City25Kit.Part(model, "Door_FR"), City25Kit.Part(model, "DoorAccess_FR"),
                         City25Kit.Part(model, "Door_FL"), City25Kit.Part(model, "DoorAccess_FL"), seated, rider,
                         City25Kit.Part(model, "LightBarRed").GetComponent<Renderer>(), City25Kit.Part(model, "LightBarBlue").GetComponent<Renderer>());
+                }
                 else
                 {
                     root.AddComponent<CarAppearance>().Configure(AssetDatabase.LoadAssetAtPath<CarPalette>("Assets/Party/Data/CarPalette.asset"), true, City25Kit.PaintRenderers(root, id), rider);

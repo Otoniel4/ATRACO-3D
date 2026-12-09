@@ -15,6 +15,7 @@ namespace Alarma.Core.Sensing
             Vector3 gap = to - from;
             float distance = gap.magnitude;
             if (distance < .001f) return true;
+            if (SmokeScreens.Blocks(from, to)) return false; // el humo tapa aunque no haya paredes
             int count = Physics.RaycastNonAlloc(from, gap / distance, Hits, distance, mask, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
                 if (!Encloses(Hits[i].collider, to)) return false;

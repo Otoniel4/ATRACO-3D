@@ -281,6 +281,9 @@ namespace Alarma.City.Editor
                         drive.Grip, drive.SteeringWheel, drive.Door, drive.Access, drive.Floor, null);
                     // Atropello: daña a las personas que toca mientras lo maneja un jugador.
                     root.AddComponent<CarImpact>();
+                    // Choques: estacionado sale empujado; manejado reparte el golpe con el otro auto.
+                    root.AddComponent<CarShove>();
+                    root.AddComponent<CarCrash>();
                 }
                 root.AddComponent<CarAppearance>().Configure(palette, false, PaintRenderers(root, id), null);
                 FlatMaterialLibrary.EnsureFolder(output + "/Prefabs");

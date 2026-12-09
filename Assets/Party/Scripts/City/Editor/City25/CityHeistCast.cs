@@ -21,8 +21,8 @@ namespace Alarma.City.Editor
         };
         private static readonly string[] Parts = { "body", "head", "opacity", "equipment", "pistol" };
 
-        internal const float WalkSpeed = 1.30f;
-        internal const float SprintSpeed = 4.45f;
+        internal const float WalkSpeed = 1.65f; // Alain pidió caminar y correr más rápido (antes 1,30 y 4,45)
+        internal const float SprintSpeed = 5.6f;
 
         internal static IEnumerable<string> DriverIds => Roles.Select(role => role.driver);
 

@@ -4,6 +4,7 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using Alarma.Core.Sets;
+using Alarma.UI.Hud;
 
 namespace Alarma.UI.Map
 {
@@ -72,7 +73,7 @@ namespace Alarma.UI.Map
 
         private void Build()
         {
-            var canvas = MapUi.Canvas("Mapa de la ciudad", transform, 60);
+            var canvas = MapUi.Canvas("Mapa de la ciudad", transform, 60, MapUi.ScreenScale);
             root = MapUi.Place(MapUi.Rect("Pantalla", canvas.transform), Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             MapUi.Place(MapUi.Panel("Fondo", root, MapUi.Ink).rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             var topLeft = new Vector2(0, 1);
@@ -81,8 +82,8 @@ namespace Alarma.UI.Map
                 topLeft, topLeft, new Vector2(30, -53), new Vector2(34, -24));
             PlaceLabel("Título", root, map.Title.Split('·')[0].Trim().ToUpperInvariant(), 32, MapUi.Paper, TextAnchor.MiddleLeft,
                 topLeft, topLeft, new Vector2(49, -62), new Vector2(390, -15));
-            PlaceLabel("Cerrar", root, "M  ·  Cerrar", 17, MapUi.Paper, TextAnchor.MiddleRight,
-                Vector2.one, Vector2.one, new Vector2(-190, -62), new Vector2(-34, -15));
+            InlineKeys.Write(PlaceLabel("Cerrar", root, "", 17, MapUi.Paper, TextAnchor.MiddleRight,
+                Vector2.one, Vector2.one, new Vector2(-190, -62), new Vector2(-34, -15)), "[M] Cerrar");
 
             var frame = MapUi.Place(MapUi.Panel("Marco", root, MapUi.Border).rectTransform, Vector2.zero, Vector2.one,
                 new Vector2(28, 54), new Vector2(-28, -72));
@@ -110,14 +111,41 @@ namespace Alarma.UI.Map
                 PlaceLabel("Estado del plano", viewport, "Plano no disponible", 20, MapUi.Paper, TextAnchor.MiddleCenter,
                     new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(-132, -56), new Vector2(132, -12));
 
-            PlaceLabel("Controles", root, "Rueda · Zoom     Arrastra · Mover", 16, MapUi.Muted, TextAnchor.MiddleLeft,
-                Vector2.zero, Vector2.zero, new Vector2(34, 12), new Vector2(330, 44));
+            InlineKeys.Write(PlaceLabel("Controles", root, "", 16, MapUi.Muted, TextAnchor.MiddleLeft,
+                Vector2.zero, Vector2.zero, new Vector2(34, 12), new Vector2(420, 44)), "[Rueda] Zoom     [Arrastrar] Mover");
             scaleBar = MapUi.Panel("Escala", root, MapUi.Muted).rectTransform;
             scaleBar.anchorMin = scaleBar.anchorMax = scaleBar.pivot = bottomRight;
             scaleBar.anchoredPosition = new Vector2(-34, 17);
-            scaleLabel = PlaceLabel("Metros", root, "", 14, MapUi.Muted, TextAnchor.MiddleRight,
+            scaleLabel = PlaceLabel("Metros", root, "", 15, MapUi.Muted, TextAnchor.MiddleRight,
                 bottomRight, bottomRight, new Vector2(-160, 22), new Vector2(-34, 44));
             BuildPlaceCard();
+            BuildLegend();
+        }
+
+        // Leyenda a la derecha: cada símbolo que aparece en el plano, qué es y qué se hace ahí.
+        private void BuildLegend()
+        {
+            var shown = new List<MapCategory>();
+            foreach (var category in map.Categories)
+                if (category.Icon != null && !shown.Exists(c => c.Id == category.Id) && System.Array.Exists(map.Places, p => p.Category == category.Id)) shown.Add(category);
+            if (shown.Count == 0) return;
+            const float RowHeight = 47f, Width = 420f;
+            var right = new Vector2(1, 1);
+            var panel = MapUi.Place(MapUi.Panel("Leyenda", root, new Color(MapUi.Ink.r, MapUi.Ink.g, MapUi.Ink.b, .9f)).rectTransform,
+                right, right, new Vector2(-Width - 44, -100 - 40 - shown.Count * RowHeight), new Vector2(-44, -100));
+            PlaceLabel("Título", panel, "LEYENDA", 15, MapUi.Accent, TextAnchor.MiddleLeft, new Vector2(0, 1), Vector2.one, new Vector2(14, -34), new Vector2(-10, -6));
+            for (int i = 0; i < shown.Count; i++)
+            {
+                float top = -40 - i * RowHeight;
+                var icon = MapUi.Raw("Símbolo", panel, shown[i].Icon, 28).rectTransform;
+                icon.anchorMin = icon.anchorMax = new Vector2(0, 1);
+                icon.anchoredPosition = new Vector2(28, top - RowHeight / 2f);
+                string hint = string.IsNullOrEmpty(shown[i].Hint) ? "" : "\n<size=15><color=#B4BCC6>" + shown[i].Hint + "</color></size>";
+                var text = PlaceLabel("Texto", panel, "<b>" + shown[i].Label + "</b>" + hint, 17, MapUi.Paper, TextAnchor.MiddleLeft,
+                    new Vector2(0, 1), Vector2.one, new Vector2(50, top - RowHeight), new Vector2(-8, top));
+                text.supportRichText = true;
+                text.horizontalOverflow = HorizontalWrapMode.Wrap;
+            }
         }
 
         private void BuildGrid()
@@ -151,8 +179,8 @@ namespace Alarma.UI.Map
             placeName.horizontalOverflow = HorizontalWrapMode.Wrap;
             placeDetail = PlaceLabel("Distancia", placeCard, "", 16, MapUi.Muted, TextAnchor.MiddleLeft,
                 Vector2.zero, Vector2.one, new Vector2(77, 36), new Vector2(-12, -51));
-            PlaceLabel("Acción", placeCard, "Clic · Ir", 15, MapUi.Accent, TextAnchor.MiddleLeft,
-                Vector2.zero, Vector2.one, new Vector2(77, 8), new Vector2(-12, -76));
+            InlineKeys.Write(PlaceLabel("Acción", placeCard, "", 15, MapUi.Accent, TextAnchor.MiddleLeft,
+                Vector2.zero, Vector2.one, new Vector2(77, 8), new Vector2(-12, -76)), "[Clic] Ir");
             placeCard.gameObject.SetActive(false);
         }
 

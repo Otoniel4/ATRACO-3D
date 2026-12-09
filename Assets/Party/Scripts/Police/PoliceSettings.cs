@@ -12,26 +12,44 @@ namespace Alarma.Police
 
         [field: Header("Respuesta")]
         [field: SerializeField, Tooltip("Sin patrullas en la escena: segundos desde la denuncia hasta que llegan los agentes a pie. Con patrullas, llegan cuando llega el auto.")]
-        public float ResponseSeconds { get; private set; } = 10f;
+        public float ResponseSeconds { get; private set; } = 7f;
         [field: SerializeField, Tooltip("A cuántos metros del lugar sale la patrulla (la ruta toma la calle más cercana).")]
-        public float PatrolStartDistance { get; private set; } = 90f;
+        public float PatrolStartDistance { get; private set; } = 55f;
         [field: SerializeField, Tooltip("Agentes en la zona según las estrellas de búsqueda (índice 0 a 5).")]
         public int[] OfficersPerStar { get; private set; } = { 0, 2, 4, 6, 8, 10 };
         [field: SerializeField, Min(0), Tooltip("Patrullas que circulan por la ciudad cerca del jugador; van primero cuando hay una denuncia.")]
-        public int CityPatrols { get; private set; } = 6;
+        public int CityPatrols { get; private set; } = 8;
         [field: SerializeField, Tooltip("Distancia al lugar de la denuncia a la que aparecen (mínima y máxima).")]
         public Vector2 SpawnDistance { get; private set; } = new Vector2(30f, 45f);
 
         [field: Header("Movimiento y búsqueda")]
+        [field: SerializeField, Tooltip("Radio de la zona de búsqueda según las estrellas (índice 0 a 5), en metros.")]
+        public float[] SearchZoneRadius { get; private set; } = { 0f, 60f, 80f, 100f, 120f, 140f };
+        [field: SerializeField, Tooltip("Segundos fuera de la zona y sin que lo vean para perder a la policía (índice 0 a 5).")]
+        public float[] EvadeSeconds { get; private set; } = { 0f, 10f, 15f, 20f, 28f, 35f };
+        [field: SerializeField, Range(0f, 1f), Tooltip("Escondido dentro de la zona sin que lo vean, la huida avanza más lento.")]
+        public float HiddenEvadeRate { get; private set; } = .35f;
+        [field: SerializeField, Min(0f), Tooltip("Hasta dónde un agente o una patrulla oye un disparo del sospechoso.")]
+        public float HearGunshot { get; private set; } = 55f;
+        [field: SerializeField, Min(0f), Tooltip("Hasta dónde ve un delito (robo de auto, arma en la mano) con la vista despejada.")]
+        public float WitnessRange { get; private set; } = 35f;
+
+        public float ZoneRadius(int stars) => SearchZoneRadius[Mathf.Clamp(stars, 0, SearchZoneRadius.Length - 1)];
+        public float EvadeFor(int stars) => EvadeSeconds[Mathf.Clamp(stars, 0, EvadeSeconds.Length - 1)];
+
         [field: SerializeField] public float WalkSpeed { get; private set; } = 1.4f;
-        [field: SerializeField] public float RunSpeed { get; private set; } = 4.2f;
+        [field: SerializeField] public float RunSpeed { get; private set; } = 4.6f;
         [field: SerializeField, Tooltip("Hasta dónde ve a un sospechoso si nada lo tapa.")]
-        public float SightRange { get; private set; } = 40f;
+        public float SightRange { get; private set; } = 45f;
+        [field: SerializeField, Range(30f, 360f), Tooltip("Ángulo de visión del agente (grados, total). Por la espalda no ve: se puede escapar.")]
+        public float SightAngle { get; private set; } = 150f;
+        [field: SerializeField, Min(0f), Tooltip("A esta distancia lo nota aunque esté de espaldas (oye los pasos).")]
+        public float CloseSense { get; private set; } = 7f;
         [field: SerializeField, Tooltip("Segundos sin verlo antes de dejar de perseguir y ponerse a buscar.")]
-        public float LoseSightSeconds { get; private set; } = 6f;
+        public float LoseSightSeconds { get; private set; } = 10f;
         [field: SerializeField, Tooltip("Segundos buscando alrededor del último lugar antes de retirarse.")]
-        public float SearchSeconds { get; private set; } = 25f;
-        [field: SerializeField] public float SearchRadius { get; private set; } = 12f;
+        public float SearchSeconds { get; private set; } = 40f;
+        [field: SerializeField] public float SearchRadius { get; private set; } = 18f;
         [field: SerializeField, Tooltip("Segundos caminando de regreso antes de desaparecer.")]
         public float LeaveSeconds { get; private set; } = 10f;
 
@@ -46,6 +64,12 @@ namespace Alarma.Police
         public float Spread { get; private set; } = 4f;
         [field: SerializeField, Tooltip("Hasta dónde se oye el disparo (asusta a los civiles).")]
         public float GunshotRadius { get; private set; } = 35f;
+
+        [field: Header("Voz de alto")]
+        [field: SerializeField, Min(0f), Tooltip("Segundos que espera, apuntando sin disparar, después de gritar «¡Alto, policía!»: da tiempo a rendirse (X) o a huir.")]
+        public float WarnSeconds { get; private set; } = 3.5f;
+        [field: SerializeField, Min(0f), Tooltip("Distancia a la que da la voz de alto al ver al sospechoso.")]
+        public float WarnRange { get; private set; } = 18f;
 
         [field: Header("Contacto cercano")]
         [field: SerializeField, Min(0f), Tooltip("Distancia a la que deja de apuntar y le pega un puñetazo.")]
@@ -81,6 +105,12 @@ namespace Alarma.Police
         public float HitLift { get; private set; } = .55f;
         [field: SerializeField, Tooltip("Duración del clip de levantarse.")]
         public float GetUpSeconds { get; private set; } = 2.2f;
+        [field: SerializeField, Min(1f), Tooltip("Puñetazos seguidos que aguanta antes de caer noqueado (más que un guardia).")]
+        public float PunchToughness { get; private set; } = 4f;
+        [field: SerializeField, Min(1f), Tooltip("Golpes acumulados (fuerza) que lo matan; tirado cada golpe vale el doble.")]
+        public float PunchLethal { get; private set; } = 9f;
+        [field: SerializeField, Min(0f), Tooltip("Segundos en el suelo tras un nocaut a puñetazos.")]
+        public float KnockoutSeconds { get; private set; } = 5f;
 
         [field: Header("Refuerzos")]
         [field: SerializeField, Min(1), Tooltip("Máximo de agentes vivos a la vez en la zona, con cualquier nivel de búsqueda.")]

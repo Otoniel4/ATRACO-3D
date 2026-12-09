@@ -16,6 +16,8 @@ namespace Alarma.Economy
             public ItemTier unlocks;
         }
 
+        [SerializeField, Min(0), Tooltip("Dinero con que empieza una banda nueva (sin guardado): alcanza para la bolsa y la pistola.")]
+        private int startingMoney = 1000;
         [SerializeField, Tooltip("Locales chicos sin regla propia (minimarket, comida, ropa…).")] private float defaultBonus = .25f;
         [SerializeField] private PlaceRule[] rules =
         {
@@ -23,6 +25,8 @@ namespace Alarma.Economy
             new PlaceRule { kind = "joyeria", cleanBonus = .40f, unlocks = ItemTier.Advanced },
             new PlaceRule { kind = "banco", cleanBonus = .60f, unlocks = ItemTier.Advanced },
         };
+
+        public int StartingMoney => startingMoney;
 
         public float BonusFor(string placeKind) => Find(placeKind, out var rule) ? rule.cleanBonus : defaultBonus;
 

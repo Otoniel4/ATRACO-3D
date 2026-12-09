@@ -21,7 +21,7 @@ namespace Alarma.City.Editor
     // Si nada cambió desde la última preparación, abre la escena guardada directamente.
     public static class City25Builder
     {
-        private const string Version = "ciudad25-242";
+        private const string Version = "ciudad25-249";
         private const float ActiveRadius = 420f, FarClip = 450f;
         private static bool building;
 
@@ -116,10 +116,12 @@ namespace Alarma.City.Editor
                 RenderSettings.ambientEquatorColor = new Color(.46f, .52f, .57f);
                 RenderSettings.ambientGroundColor = new Color(.27f, .30f, .32f);
                 var ui = ReviewPlayerRig.CreateInterface(rig, streamer, doors, map, settings, "Personajes: Microsoft Rocketbox (MIT)");
-                // Dinero de la banda: reducidor cerca de la guarida, tienda en el tablero, guardado y fianza (atracos, entrega 1).
-                City25Economy.Place(hideoutModel, life, shoppers, rig, ui, map);
+                // Dinero de la banda: tienda en el tablero, guardado y cobro del botín al entrar a la guarida, y fianza.
+                City25Economy.Place(hideoutModel, rig, ui);
                 // Menú de inicio con la ciudad de fondo (planos cerca de la guarida).
                 City25MainMenu.Place(ui, rig, map, hideoutModel);
+                // Sonido: disparos, alarmas, caja, pasos, interfaz, fondo de ciudad y música de persecución.
+                City25Audio.Place();
                 // Ajustes de dibujo que no cambian la imagen (sondas de luz sin hornear): medidos con PerformanceProbe.
                 City25RenderBudget.Apply(stage, output);
                 string acceptance = City25Acceptance.Validate(stage, world, city, rig.Player);

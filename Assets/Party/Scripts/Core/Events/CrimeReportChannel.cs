@@ -5,7 +5,8 @@ namespace Alarma.Core.Events
 {
     // Quién da el aviso: un testigo con su celular o la alarma del local (la activa el personal, también cuando una
     // cámara lo ve, o un sensor como el vidrio de una vitrina). Las cámaras y los guardias no llaman solos.
-    public enum CrimeReportSource { Witness, Alarm }
+    // Fight: un testigo de una pelea a puños (sin armas a la vista ni disparos): nunca pasa de 1 estrella.
+    public enum CrimeReportSource { Witness, Alarm, Fight }
 
     // Una denuncia: dónde está la amenaza, quién llamó y por qué medio.
     public readonly struct CrimeReport

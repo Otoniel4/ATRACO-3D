@@ -17,6 +17,7 @@ namespace Alarma.Economy
             if (!entry.Ammo && inventory.RoomFor(entry.Item) < entry.Count) return PurchaseResult.NoRoom;
             if (!account.TrySpend(entry.Price) && entry.Price > 0) return PurchaseResult.NotEnoughMoney;
             if (entry.Ammo) giveAmmo?.Invoke(entry);
+            // Lo comprado va a la mochila; el jugador lo arrastra al número de la barra rápida que quiera (Tab).
             else inventory.Add(entry.Item, entry.Count);
             return PurchaseResult.Bought;
         }

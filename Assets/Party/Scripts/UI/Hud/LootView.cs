@@ -34,7 +34,7 @@ namespace Alarma.UI.Hud
             value.supportRichText = true;
             MapUi.Place(value.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             value.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, .8f);
-            caption = MapUi.Label("Detalle", money, "", 14, MapUi.Muted, TextAnchor.LowerRight);
+            caption = MapUi.Label("Detalle", money, "", 15, MapUi.Muted, TextAnchor.LowerRight);
             caption.fontStyle = FontStyle.Bold;
             MapUi.Place(caption.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
 
@@ -67,7 +67,7 @@ namespace Alarma.UI.Hud
         {
             // El número cuenta desde lo que mostraba hasta el nuevo valor.
             countFrom = counted; countTo = amount; countTime = 0f;
-            caption.text = bag != null && !bag.Owned ? "SIN BOLSA · RECÓGELA" : amount > 0 ? "EN LA BOLSA · G LANZA" : "BOLSA VACÍA";
+            caption.text = bag != null && !bag.Owned ? (bag.Thrown ? "SIN BOLSA · RECÓGELA" : "SIN BOLSA · CÓMPRALA EN EL TABLERO") : amount > 0 ? "EN LA BOLSA · G LANZA" : "BOLSA VACÍA";
             // Solo cuenta como robo lo que sube y no viene de recoger una bolsa lanzada (eso ya se había robado).
             int added = amount - last;
             if (added > 0 && !bag.LastWasPickup)

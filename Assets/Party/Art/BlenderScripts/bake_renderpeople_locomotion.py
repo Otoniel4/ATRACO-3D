@@ -1,4 +1,7 @@
-"""Muestrea la marcha de Quaternius y la carrera de Mixamo sin reexportar las mallas."""
+"""Muestrea la marcha de Quaternius y la carrera de Mixamo sin reexportar las mallas.
+
+La marcha es `Caminata_Mixamo.fbx` si Alain la descargó (Generated/CC5Review, fuera de Git); si no, `Walk_Formal_Loop` de UAL.
+"""
 
 import json
 import sys
@@ -102,8 +105,25 @@ def sample_source(path, takes, mixamo):
 
 
 if __name__ == "__main__":
-    bones, children, motions = sample_source(UAL_SOURCE, {"idle": "Idle_Loop", "walk": "Walk_Loop"}, False)
-    running_bones, _, running = sample_source(ROOT / "Carrera_Mixamo.fbx", {"sprint": None}, True)
+    bones, children, motions = sample_source(UAL_SOURCE, {"idle": "Idle_Loop", "walk": "Walk_Formal_Loop"}, False)
+    # Caminata realista de Mixamo (la descarga Alain; fuera de Git): si está, reemplaza la marcha de la biblioteca UAL.
+    mixamo_walk = ROOT / "Caminata_Mixamo.fbx"
+    if mixamo_walk.exists():
+        walking_bones, _, walking = sample_source(mixamo_walk, {"walk": None}, True)
+        if walking_bones != bones:
+            raise ValueError("La caminata y el reposo deben compartir el orden de huesos Humanoid")
+        motions["walk"] = walking["walk"]
+        # Captura completa: Unity la usa tal cual (sin enderezar torso ni rehacer el balanceo de brazos).
+        motions["walk"]["capture"] = True
+        print("walk: Mixamo (" + mixamo_walk.name + ")")
+    mixamo_run = ROOT / "Carrera_Mixamo.fbx"
+    if mixamo_run.exists():
+        running_bones, _, running = sample_source(mixamo_run, {"sprint": None}, True)
+    else:
+        # El FBX de Mixamo no está en Git: se conserva la carrera ya muestreada en el JSON.
+        previous = json.loads((OUTPUT / "LocomocionHumanoid.json").read_text(encoding="utf-8"))
+        running_bones, running = previous["bones"], {"sprint": previous["sprint"]}
+        print("sprint: se conserva la del JSON (falta " + mixamo_run.name + ")")
     if running_bones != bones:
         raise ValueError("La marcha y la carrera deben compartir el orden de huesos Humanoid")
     document = dict(version=1, bones=bones, children=[children.get(bone, "") for bone in bones], **motions, **running)

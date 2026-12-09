@@ -26,7 +26,7 @@ namespace Alarma.UI.MainMenu
 
         private void Awake()
         {
-            var canvas = MapUi.Canvas("Fundido del menú", transform, 59);
+            var canvas = MapUi.Canvas("Fundido del menú", transform, 59, MapUi.ScreenScale);
             black = MapUi.Panel("Negro", canvas.transform, Color.black);
             MapUi.Place(black.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             black.raycastTarget = false;

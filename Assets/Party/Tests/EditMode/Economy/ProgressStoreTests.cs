@@ -66,5 +66,15 @@ namespace Alarma.Economy.Tests
             created.Add(item);
             return item;
         }
+
+        [Test]
+        public void HotbarSlotsSurviveTheSave()
+        {
+            var crowbar = Item("palanca");
+            string json = BandSave.Write(new BandAccount(10), new UnlockProgress(), new[] { (new ItemStack(crowbar, 1), 3) });
+            var loaded = BandSave.Read(json, id => id == "palanca" ? crowbar : null);
+            Assert.AreEqual(3, loaded.Slots[0], "vuelve al mismo número de la barra rápida");
+            Assert.AreEqual(-1, BandSave.Read("{\"items\":[\"palanca\"],\"counts\":[1]}", id => crowbar).Slots[0], "un guardado viejo va a la mochila");
+        }
     }
 }

@@ -1,12 +1,14 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using Alarma.Core.Events;
 using Alarma.Core.Sets;
 
 namespace Alarma.UI.Map
 {
     // Minimapa en la esquina: muestra el entorno del jugador con el norte arriba y la flecha girando hacia donde va.
     // La policía en servicio aparece como puntos rojo y azul (RadarContactSet); la que está lejos, pegada al borde.
+    // Mientras la policía busca sin verte, el círculo rojo marca la zona de búsqueda (PoliceSearchChannel).
     public sealed class CityMinimap : MonoBehaviour
     {
         private const float IconSize = 25, ArrowSize = 32;
@@ -14,7 +16,10 @@ namespace Alarma.UI.Map
         [SerializeField] private Transform tracked;
         [SerializeField, Min(50), Tooltip("Metros visibles desde el jugador hasta el borde horizontal.")] private float radius = 145;
         [SerializeField] private RadarContactSet radar;
+        [SerializeField] private PoliceSearchChannel search;
         private RadarBlips police;
+        private RawImage zone;
+        private static Texture2D ring;
         private readonly List<(MapPlace place, RectTransform icon)> icons = new List<(MapPlace, RectTransform)>();
         private RectTransform view, arrow;
         private RawImage ground;
@@ -26,6 +31,8 @@ namespace Alarma.UI.Map
             tracked = subject;
             radar = contacts;
         }
+
+        public void UseSearch(PoliceSearchChannel zoneChannel) => search = zoneChannel;
 
         public void SetVisible(bool visible)
         {
@@ -55,6 +62,9 @@ namespace Alarma.UI.Map
                 icon.anchorMin = icon.anchorMax = centerAnchor;
                 icons.Add((place, icon));
             }
+            zone = MapUi.Raw("Zona de búsqueda", view, Ring, 0);
+            zone.rectTransform.anchorMin = zone.rectTransform.anchorMax = centerAnchor;
+            zone.enabled = false;
             police = new RadarBlips(radar, view);
             arrow = MapUi.Raw("Tú", view, map.PlayerIcon, ArrowSize).rectTransform;
             arrow.anchorMin = arrow.anchorMax = centerAnchor;
@@ -81,9 +91,42 @@ namespace Alarma.UI.Map
                 if (icon.gameObject.activeSelf != inside) icon.gameObject.SetActive(inside);
                 if (inside) icon.anchoredPosition = local;
             }
+            bool searching = search != null && search.Active && !search.Seen;
+            zone.enabled = searching;
+            if (searching)
+            {
+                float diameter = 2f * search.Radius * side / map.WorldSize;
+                zone.rectTransform.sizeDelta = new Vector2(diameter, diameter);
+                zone.rectTransform.anchoredPosition = (map.Normalized(search.Center) - center) * side;
+                // Late despacio: se lee aunque el minimapa esté lleno de íconos.
+                zone.color = new Color(1f, 1f, 1f, .75f + .25f * Mathf.Sin(Time.unscaledTime * 3f));
+            }
             police.Refresh(position => (map.Normalized(position) - center) * side, halfView);
             arrow.SetAsLastSibling();
             arrow.localEulerAngles = new Vector3(0, 0, -tracked.eulerAngles.y);
+        }
+
+        // Círculo rojo translúcido con borde marcado, generado una vez.
+        private static Texture2D Ring
+        {
+            get
+            {
+                if (ring != null) return ring;
+                const int size = 256;
+                ring = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Zona de búsqueda" };
+                var red = new Color32(235, 60, 55, 0);
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float d = Vector2.Distance(new Vector2(x + .5f, y + .5f), new Vector2(size / 2f, size / 2f)) / (size / 2f);
+                    float edge = Mathf.Clamp01(1f - Mathf.Abs(d - .975f) / .025f);
+                    float alpha = d > 1f ? 0f : Mathf.Max(.2f, edge * .95f);
+                    red.a = (byte)(alpha * 255f);
+                    ring.SetPixel(x, y, red);
+                }
+                ring.Apply();
+                return ring;
+            }
         }
     }
 }

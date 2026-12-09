@@ -7,19 +7,24 @@ namespace Alarma.UI.Hud
 {
     // Estrellas de búsqueda arriba a la derecha, bajo el dinero (HudLayout): cinco estrellas alineadas a la derecha; las
     // del nivel actual encendidas y las demás apagadas. Al subir, las nuevas laten y crecen un momento; sin búsqueda el
-    // panel se oculta. Solo escucha WantedLevelChannel.
+    // panel se oculta. Mientras la policía te busca sin verte, las estrellas parpadean despacio y una barra muestra cuánto
+    // falta para perderlos (PoliceSearchChannel). Solo escucha canales.
     public sealed class WantedView : MonoBehaviour
     {
         private const float Size = 30f, Gap = 6f, PulseSeconds = 2.2f;
         private static readonly Color Lit = new Color32(255, 255, 255, 255), Dim = new Color(1f, 1f, 1f, .16f);
         private static readonly Color Flash = new Color32(255, 214, 92, 255);
         [SerializeField] private WantedLevelChannel wanted;
+        [SerializeField] private PoliceSearchChannel search;
+        private Image escapeBar;
+        private Text escapeText;
         private readonly RawImage[] stars = new RawImage[WantedLevelChannel.MaxStars];
         private GameObject root;
         private int shown, previous;
         private float raisedAt = -10f;
 
         public void Configure(WantedLevelChannel level) => wanted = level;
+        public void UseSearch(PoliceSearchChannel zone) => search = zone;
 
         private void Awake()
         {
@@ -40,6 +45,14 @@ namespace Alarma.UI.Hud
                 star.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, .8f);
                 stars[i] = star;
             }
+            // Barra fina bajo las estrellas: avance de la huida.
+            var track = MapUi.Panel("Huida", row, new Color(0f, 0f, 0f, .55f));
+            MapUi.Place(track.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, -9), new Vector2(0, -5));
+            escapeBar = MapUi.Panel("Avance", track.rectTransform, new Color32(120, 220, 130, 255));
+            // Estado a la izquierda de las estrellas (abajo está el aviso de la policía).
+            escapeText = MapUi.Label("Estado", row, "", 16, MapUi.Paper, TextAnchor.MiddleRight);
+            escapeText.fontStyle = FontStyle.Bold;
+            MapUi.Place(escapeText.rectTransform, Vector2.zero, Vector2.one, new Vector2(-60, 0), new Vector2(-stars.Length * (Size + Gap) - 4, 0));
             root.SetActive(false);
         }
 
@@ -60,11 +73,22 @@ namespace Alarma.UI.Hud
             float since = Time.unscaledTime - raisedAt;
             bool pulsing = since < PulseSeconds;
             bool on = Mathf.Repeat(since * 4f, 1f) < .5f;
+            bool searching = search != null && search.Active && !search.Seen;
+            float blink = searching ? (Mathf.Repeat(Time.unscaledTime * 1.6f, 1f) < .5f ? 1f : .35f) : 1f;
+            escapeBar.transform.parent.gameObject.SetActive(searching);
+            escapeText.enabled = search != null && search.Active;
+            if (search != null && search.Active)
+            {
+                MapUi.Place(escapeBar.rectTransform, Vector2.zero, new Vector2(search.Progress, 1f), Vector2.zero, Vector2.zero);
+                escapeText.text = search.Seen ? "<color=#FF6B5E>TE ESTÁN VIENDO</color>"
+                    : search.Outside ? $"PERDIÉNDOLOS · {Mathf.CeilToInt(search.SecondsLeft)} s" : "SAL DE LA ZONA ROJA";
+                escapeText.supportRichText = true;
+            }
             for (int i = 0; i < stars.Length; i++)
             {
                 bool lit = i < shown;
                 bool fresh = pulsing && lit && i >= previous;
-                stars[i].color = !lit ? Dim : fresh ? (on ? Flash : Lit) : Lit;
+                stars[i].color = !lit ? Dim : fresh ? (on ? Flash : Lit) : new Color(1f, 1f, 1f, blink);
                 float scale = fresh ? 1f + .25f * Mathf.Sin(Mathf.Clamp01(since / .35f) * Mathf.PI) : 1f;
                 stars[i].rectTransform.localScale = Vector3.one * scale;
             }

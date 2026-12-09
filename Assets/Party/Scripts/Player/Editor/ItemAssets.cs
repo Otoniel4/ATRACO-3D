@@ -35,16 +35,16 @@ namespace Alarma.Player.Editor
             new Spec { Id = "taladro", Hold = HoldStyle.Pistol, Name = "Taladro", Model = "Tool_Drill", Category = ItemCategory.Tool, Tier = ItemTier.Mid, Text = "Perfora cajas fuertes. Lento y ruidoso." },
             new Spec { Id = "cortavidrios", Hold = HoldStyle.OneHandUpright, Name = "Cortavidrios", Model = "Tool_GlassCutter", Category = ItemCategory.Tool, Tier = ItemTier.Mid, Text = "Abre las vitrinas de la joyería sin romperlas ni hacer ruido." },
             new Spec { Id = "hackeo", Hold = HoldStyle.TwoHandTablet, Name = "Dispositivo de hackeo", Model = "Tool_HackingTablet", Category = ItemCategory.Tool, Tier = ItemTier.Mid, Text = "Apaga cámaras y abre puertas electrónicas." },
-            new Spec { Id = "termita", Hold = HoldStyle.TwoHandCanister, Name = "Termita", Model = "Tool_ThermiteCharge", Category = ItemCategory.Tool, Tier = ItemTier.Advanced, Text = "Derrite la puerta de la bóveda del banco." },
+            new Spec { Id = "termita", Hold = HoldStyle.TwoHandCanister, Name = "Termita", Model = "Tool_ThermiteCharge", Category = ItemCategory.Tool, Tier = ItemTier.Advanced, Text = "Derrite de una vez la cerradura de una caja fuerte o bóveda. Se gasta y se oye en toda la cuadra." },
             new Spec { Id = "gancho", Hold = HoldStyle.OneHandUpright, Name = "Gancho para azoteas", Model = "Tool_GrapplingHook", Category = ItemCategory.Tool, Tier = ItemTier.Advanced, Text = "Sube a los techos para entrar o escapar." },
             new Spec { Id = "bridas", Hold = HoldStyle.OneHandPointing, Name = "Bridas", Model = "Tool_ZipTies", Category = ItemCategory.Consumable, Tier = ItemTier.Starter, Stack = 10, Text = "Amarran a un empleado o cliente para que no dé la alarma." },
             new Spec { Id = "humo", Hold = HoldStyle.OneHandUpright, Name = "Granada de humo", Model = "Consumable_Smoke", Category = ItemCategory.Consumable, Tier = ItemTier.Mid, Stack = 3, Text = "Tapa la vista de cámaras, guardias y policías." },
             new Spec { Id = "aturdidora", Hold = HoldStyle.OneHandUpright, Name = "Granada aturdidora", Model = "Consumable_Stun", Category = ItemCategory.Consumable, Tier = ItemTier.Advanced, Stack = 3, Text = "Aturde a todos los que estén cerca." },
             new Spec { Id = "emp", Hold = HoldStyle.OneHandUpright, Name = "EMP", Model = "Consumable_EMP", Category = ItemCategory.Consumable, Tier = ItemTier.Advanced, Stack = 2, Text = "Apaga cámaras, alarmas y luces de la zona por un rato." },
         };
-        // Al empezar solo se tiene la pistola, en su espacio de la barra. La bolsa de botín la agrega el jugador de prueba
-        // (ReviewLootBagItem); herramientas, otras armas y consumibles serán recompensas de los atracos.
-        private static readonly string[] StartingItems = { "pistola" };
+        // Una banda nueva empieza sin nada: la bolsa de botín y la pistola se compran en el tablero de la guarida con el
+        // dinero inicial (EconomySettings.StartingMoney); lo demás se abre robando locales cada vez más grandes.
+        private static readonly string[] StartingItems = { };
 
         public static (InventoryRules rules, StartingLoadout loadout, HoldPoseLibrary poses) Prepare()
         {

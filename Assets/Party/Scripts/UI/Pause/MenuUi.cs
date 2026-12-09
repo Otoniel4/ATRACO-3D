@@ -28,7 +28,7 @@ namespace Alarma.UI.Pause
             button.colors = colors;
             text = MapUi.Label("Texto", r, label, 28, Color.white, TextAnchor.MiddleCenter);
             MapUi.Place(text.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            button.onClick.AddListener(() => onClick());
+            button.onClick.AddListener(() => { Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.UiClick); onClick(); });
             return button;
         }
 

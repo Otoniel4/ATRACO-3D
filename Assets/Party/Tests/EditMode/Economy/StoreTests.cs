@@ -47,6 +47,32 @@ namespace Alarma.Economy.Tests
         }
 
         [Test]
+        public void NewToolGoesToBackpack()
+        {
+            var inventory = Inventory();
+            var entry = Entry("palanca", ItemCategory.Tool, 300, ItemTier.Starter);
+            StorePurchase.TryBuy(entry, new BandAccount(500), new UnlockProgress(), inventory, null);
+            for (int slot = 0; slot < inventory.HotbarSize; slot++)
+                Assert.AreNotEqual(entry.Item, inventory.Hotbar(slot).Item, "lo comprado no se coloca solo en la barra");
+            Assert.AreEqual(entry.Item, inventory.Backpack(0).Item, "va a la mochila para arrastrarlo a la barra");
+        }
+
+        [Test]
+        public void GuideFindsStageOfItem()
+        {
+            var guide = ScriptableObject.CreateInstance<HeistGuide>();
+            created.Add(guide);
+            guide.Configure(new[]
+            {
+                new HeistStage { Title = "Minimarket", Items = new[] { "bolsa_botin", "pistola" } },
+                new HeistStage { Title = "Joyería", Stars = 3, Items = new[] { "cortavidrios" } },
+            }, "");
+            Assert.AreEqual(0, guide.StageOf("pistola"));
+            Assert.AreEqual(1, guide.StageOf("cortavidrios"));
+            Assert.AreEqual(-1, guide.StageOf("termita"));
+        }
+
+        [Test]
         public void NoRoomDoesNotCharge()
         {
             var account = new BandAccount(10000);

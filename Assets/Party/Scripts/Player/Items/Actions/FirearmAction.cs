@@ -59,6 +59,7 @@ namespace Alarma.Player.Items
                 if (!hitSomething) continue;
                 if (stun)
                 {
+                    Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.Taser, hit.point);
                     var target = hit.collider.GetComponentInParent<IItemTarget>();
                     context.Feedback?.Invoke(target != null && target.Accepts(context.Item.Id) ? target.UseItem(context.Item.Id, context.User) : "El dardo no alcanzó a nadie");
                 }

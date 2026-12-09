@@ -1,3 +1,4 @@
+using Alarma.Core.Contracts;
 using UnityEngine;
 
 namespace Alarma.AI.Security
@@ -23,6 +24,7 @@ namespace Alarma.AI.Security
             guard.Body.DrawBaton(false);
             guard.Body.Show(GuardPose.Quieto);
             if (guard.Sentry != null) guard.Sentry.enabled = true;
+            guard.Calm(); // de vuelta en el puesto, olvida la provocación
         }
 
         public override void Tick(SecurityGuard guard, float dt) { }
@@ -74,9 +76,9 @@ namespace Alarma.AI.Security
     // segundos no logra avanzar (lo deja escrito en la consola con el motivo).
     public sealed class GuardChaseState : GuardState
     {
-        private const float StuckWindow = 4f, StuckDistance = .5f, LoseSight = 5f, Reached = .8f;
+        private const float StuckWindow = 4f, StuckDistance = .5f, LoseSight = 5f, Reached = .8f, CalmDown = 2f;
         private Vector3 lastSeen, checkFrom;
-        private float unseen, checkAt;
+        private float unseen, checkAt, calm;
 
         public override void Enter(SecurityGuard guard)
         {
@@ -92,6 +94,9 @@ namespace Alarma.AI.Security
         public override void Tick(SecurityGuard guard, float dt)
         {
             if (!guard.SuspectActive) { guard.Change(new GuardHolsterState()); return; }
+            // Solo lo vio sospechoso y ya guardó el arma (o soltó la bolsa): lo deja ir.
+            calm = !guard.Provoked && !Suspicious.Looks(guard.Suspect) ? calm + dt : 0f;
+            if (calm > CalmDown) { guard.Change(new GuardHolsterState()); return; }
             if (guard.SeesSuspect()) { lastSeen = guard.Suspect.transform.position; unseen = 0f; }
             else if ((unseen += dt) > LoseSight) { guard.Change(new GuardHolsterState()); return; } // lo perdió
             if (guard.CanStrike(guard.Settings.StrikeDistance)) { guard.Change(new StrikeState()); return; }
@@ -143,6 +148,7 @@ namespace Alarma.AI.Security
                 landed = true;
                 if (guard.CanStrike(settings.StrikeReach))
                 {
+                    Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.Punch, guard.transform.position + guard.transform.forward * .8f + Vector3.up * 1.3f);
                     guard.Victim?.TakeDamage(settings.Damage, guard.gameObject);
                     guard.Knockable?.Knock(guard.transform.forward * settings.PushSpeed);
                 }
@@ -217,5 +223,99 @@ namespace Alarma.AI.Security
             guard.SetFacing(guard.PostFacing);
             guard.Change(new PostState());
         }
+    }
+
+    // Aturdido por una granada aturdidora o un táser: cae, queda unos segundos en el piso y se levanta con su clip; si el
+    // sospechoso sigue cerca vuelve a enfrentarlo, si no regresa a su puesto.
+    public sealed class GuardStunnedState : GuardState
+    {
+        private readonly Vector3 from;
+        private float left;
+        private bool rising;
+
+        public GuardStunnedState(Vector3 source, float seconds) { from = source; left = seconds; }
+
+        public override void Enter(SecurityGuard guard)
+        {
+            guard.Motor.Stop();
+            guard.Body.DrawBaton(false);
+            if (guard.Sentry != null) guard.Sentry.enabled = false;
+            Vector3 push = guard.transform.position - from;
+            push.y = 0f;
+            push = push.sqrMagnitude > .001f ? push.normalized : -guard.transform.forward;
+            guard.Ragdoll.Fall((push + Vector3.up * .2f) * guard.Settings.HitImpulse * .3f, guard.transform.position + Vector3.up * 1.2f);
+        }
+
+        public override void Tick(SecurityGuard guard, float dt)
+        {
+            left -= dt;
+            if (left > 0f) return;
+            if (!rising)
+            {
+                rising = true;
+                left = guard.Settings.GetUpSeconds;
+                guard.Body.Resume(guard.Ragdoll.BeginGetUp() ? GuardPose.LevantarseEspalda : GuardPose.LevantarseBoca);
+                return;
+            }
+            if (guard.Sentry != null) guard.Sentry.enabled = true;
+            guard.Change(guard.SuspectActive ? new GuardDrawState() : (GuardState)new ReturnState());
+        }
+    }
+}
+
+namespace Alarma.AI.Security
+{
+    // Le apuntan con un arma: se queda quieto, guarda la porra y levanta las manos mirando a quien le apunta. Mientras le
+    // sigan apuntando no se mueve; cuando dejan de hacerlo cuenta ComplianceSeconds (según la dificultad) y vuelve a
+    // enfrentar al sospechoso, o a su puesto si ya no hay nadie. Con bridas se lo puede amarrar mientras está rendido.
+    public sealed class GuardComplyState : GuardState
+    {
+        private float grace;
+
+        public override void Enter(SecurityGuard guard)
+        {
+            guard.Motor.Stop();
+            guard.Body.DrawBaton(false);
+            guard.Body.Show(GuardPose.Quieto);
+            guard.Hands.Show(GuardHands.Raised);
+            if (guard.Sentry != null) guard.Sentry.enabled = false;
+            grace = guard.ComplianceSeconds;
+        }
+
+        public override void Tick(SecurityGuard guard, float dt)
+        {
+            if (guard.Suspect != null) guard.Face(guard.Suspect.transform.position, dt);
+            if (guard.Aimed) { grace = guard.ComplianceSeconds; return; }
+            grace -= dt;
+            if (grace > 0f) return;
+            guard.Change(guard.SuspectActive && guard.SeesSuspect() ? new GuardDrawState() : (GuardState)new ReturnState());
+        }
+
+        public override void Exit(SecurityGuard guard) => guard.Hands.Show(GuardHands.Free);
+    }
+
+    // Amarrado con bridas: manos atrás, quieto en el lugar. Pasado un buen rato logra soltarse y vuelve a su puesto.
+    public sealed class GuardTiedState : GuardState
+    {
+        private float left;
+
+        public GuardTiedState(float seconds) => left = seconds;
+
+        public override void Enter(SecurityGuard guard)
+        {
+            guard.Motor.Stop();
+            guard.Body.DrawBaton(false);
+            guard.Body.Show(GuardPose.Quieto);
+            guard.Hands.Show(GuardHands.Tied);
+            if (guard.Sentry != null) guard.Sentry.enabled = false;
+        }
+
+        public override void Tick(SecurityGuard guard, float dt)
+        {
+            left -= dt;
+            if (left <= 0f) guard.Change(new ReturnState());
+        }
+
+        public override void Exit(SecurityGuard guard) => guard.Hands.Show(GuardHands.Free);
     }
 }

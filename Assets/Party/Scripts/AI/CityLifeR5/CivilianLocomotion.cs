@@ -74,6 +74,8 @@ namespace Alarma.AI.CityLife
         [SerializeField] private CivilianLocomotionClips clips;
         private float idlePhase, movementPhase, gait, gaitVelocity;
         private bool playerPhaseInitialized;
+        private float phaseDirection = 1f;
+        private bool[] upper;
         private int lastFrame = -1;
         private Quaternion[] fromRotations;
         private Vector3 fromHips;
@@ -96,10 +98,12 @@ namespace Alarma.AI.CityLife
             lastFrame = -1;
         }
 
-        public void Advance(float requestedGait, float groundSpeed) => Advance(requestedGait, groundSpeed, fluidWalk: false);
+        public void Advance(float requestedGait, float groundSpeed) { phaseDirection = 1f; Advance(requestedGait, groundSpeed, fluidWalk: false); }
 
-        public void AdvancePlayer(float speed, float walkSpeed, bool sprintRequested)
+        // direction: 1 avanza; -1 retrocede (la misma marcha al revés, mirando al frente en guardia o apuntando).
+        public void AdvancePlayer(float speed, float walkSpeed, bool sprintRequested, float direction = 1f)
         {
+            phaseDirection = direction < 0f ? -1f : 1f;
             if (!clips.Walk.HasCompactPasses)
             {
                 Advance(speed, speed);
@@ -141,8 +145,8 @@ namespace Alarma.AI.CityLife
             float walkWeight = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.05f, WalkGait, gait));
             idlePhase = Mathf.Repeat(idlePhase + dt / idle.Duration, 1f);
             float stride = Mathf.Lerp(walk.Stride, sprint.Stride, runWeight);
-            float phaseStep = groundSpeed * dt / stride;
-            if (fluidWalk && groundSpeed <= StopSpeed)
+            float phaseStep = groundSpeed * dt / stride * phaseDirection;
+            if (fluidWalk && groundSpeed <= StopSpeed && phaseDirection > 0f)
             {
                 // El pie libre avanza hasta pasar cerca del otro mientras la pose vuelve a reposo.
                 float remaining = walk.NextCompactPass(movementPhase);
@@ -204,6 +208,38 @@ namespace Alarma.AI.CityLife
             if (moving) movementPhase = Mathf.Repeat(movementPhase + speed * Time.deltaTime / walk.Stride, 1f);
             Apply(clips.Idle, 0f, walk, walk.MovementPhase(movementPhase), Mathf.SmoothStep(0f, 1f, gait / WalkGait));
             return gait > 0f;
+        }
+
+        // Pone la parte de arriba del cuerpo (columna, brazos y cabeza) de un clip sobre lo que ya hay: guardia caminando.
+        public void SampleUpper(Clip clip, float phase)
+        {
+            upper ??= UpperBones();
+            var frame = new Frame(clip, phase);
+            int count = bones.Length;
+            // La columna conserva su orientación respecto del cuerpo como en el clip, no respecto de la cadera que camina:
+            // la cadera de la guardia va inclinada y copiarla tal cual encorva el torso sobre la marcha.
+            Quaternion clipHip = frame.Rotation(hip, count), walkHip = bones[hip].localRotation;
+            for (int i = 0; i < count; i++)
+            {
+                if (!upper[i]) continue;
+                Quaternion local = frame.Rotation(i, count);
+                bones[i].localRotation = bones[i].parent == bones[hip] ? Quaternion.Inverse(walkHip) * clipHip * local : local;
+            }
+        }
+
+        // La columna es el hijo de la cadera con más huesos debajo; las piernas son los otros.
+        private bool[] UpperBones()
+        {
+            var mask = new bool[bones.Length];
+            Transform spine = null;
+            int most = -1;
+            foreach (Transform child in bones[hip])
+            {
+                int count = Array.FindAll(bones, b => b != null && b.IsChildOf(child)).Length;
+                if (count > most) { most = count; spine = child; }
+            }
+            for (int i = 0; i < bones.Length; i++) mask[i] = spine != null && i != hip && bones[i] != null && bones[i].IsChildOf(spine);
+            return mask;
         }
 
         private void Apply(Clip first, float firstPhase, Clip second, float secondPhase, float weight)

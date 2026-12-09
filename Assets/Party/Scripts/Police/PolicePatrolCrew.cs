@@ -1,3 +1,4 @@
+using Alarma.Core.Contracts;
 using UnityEngine;
 
 namespace Alarma.Police
@@ -5,9 +6,14 @@ namespace Alarma.Police
     // Lo que se ve de una patrulla: conductor y acompañante sentados, puertas delanteras, luces y sirena.
     // Asiento 0: conductor (puerta izquierda); asiento 1: acompañante (puerta derecha). Cada puerta se abre y se cierra
     // por su cuenta; al bajar un agente su figura sentada se oculta y al volver a subir (Board) aparece otra vez.
-    public sealed class PolicePatrolCrew : MonoBehaviour
+    public sealed class PolicePatrolCrew : MonoBehaviour, IVisionCone
     {
         public const int Seats = 2;
+        // Cono de visión desde el parabrisas: lo ajusta y lo actualiza PolicePatrolTransport cada vez que mira.
+        public float ViewRange { get; private set; } = 30f;
+        public float ViewAngle { get; private set; } = 120f;
+        public bool SeesTarget { get; private set; }
+        internal void Watch(float range, float angle, bool sees) { ViewRange = range; ViewAngle = angle; SeesTarget = sees; }
         [SerializeField] private Transform rightDoor, rightExit, leftDoor, leftExit;
         [SerializeField] private GameObject driver, passenger;
         [SerializeField] private Renderer red, blue;

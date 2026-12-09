@@ -50,6 +50,7 @@ namespace Alarma.Player.Editor
             {
                 case "firearm": return typeof(FirearmAction);
                 case "tool": return typeof(ToolAction);
+                case "grapple": return typeof(GrappleAction);
                 case "throw": return typeof(ThrowAction);
                 case "charge": return typeof(PlaceChargeAction);
                 default: throw new InvalidDataException("Tipo de acción desconocido en item_actions.json: " + entry.type);
@@ -71,6 +72,9 @@ namespace Alarma.Player.Editor
                     break;
                 case ToolAction tool:
                     tool.Configure(entry.tool.range, entry.tool.consume, entry.tool.rope, entry.tool.nothing, entry.tool.requireTarget);
+                    break;
+                case GrappleAction grapple:
+                    grapple.Configure(entry.tool.range, entry.tool.nothing);
                     break;
                 case ThrowAction thrown:
                     thrown.Configure((BlastKind)Enum.Parse(typeof(BlastKind), entry.thrown.kind), entry.thrown.speed, entry.thrown.fuse, entry.thrown.radius);

@@ -1,24 +1,31 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEngine.UI;
 using Alarma.Economy;
 using Alarma.Player.Items;
 using Alarma.UI.Map;
+using Alarma.UI.Hud;
 
 namespace Alarma.UI.Store
 {
-    // Tienda de la banda (GDD 7.1): catálogo por niveles con precio, candado si el nivel no está abierto y botón
-    // Comprar. Solo muestra y pide la compra (StorePurchase decide). Quien la abre decide qué pasa con los controles.
+    // Tienda de la banda (GDD 7.1): productos agrupados por etapa de robo (HeistGuide), del minimarket al banco, con
+    // precio, candado si el nivel no está abierto y botón Comprar. Al empezar no se tiene nada: la bolsa y la pistola se
+    // compran aquí. Una segunda página es el cuaderno de atracos (HeistGuideView), que abre el cuaderno de la mesa.
+    // Solo muestra y pide la compra (StorePurchase decide). Quien la abre decide qué pasa con los controles.
     public sealed class StoreScreen : MonoBehaviour
     {
-        private const float Width = 920, RowHeight = 31, Margin = 32;
+        private const float Width = 980, RowHeight = 30, HeaderHeight = 34, Margin = 32;
         private static readonly string[] TierNames = { "Inicial", "Medio", "Avanzado" };
         [SerializeField] private StoreCatalog catalog;
         [SerializeField] private BandEconomy band;
         [SerializeField] private PlayerInventory owner;
         [SerializeField] private ItemUser user;
         [SerializeField] private StoreTerminal[] terminals = Array.Empty<StoreTerminal>();
+        [SerializeField] private HeistGuide guide;
+        private RectTransform shopCard;
+        private HeistGuideView guideView;
         private readonly List<(StoreEntry entry, Text price, Text state, Button buy)> rows = new List<(StoreEntry, Text, Text, Button)>();
         private RectTransform root;
         private Text money, message;
@@ -31,9 +38,16 @@ namespace Alarma.UI.Store
             catalog = products; band = bandEconomy; owner = playerInventory; user = itemUser; terminals = boards;
         }
 
-        public void Open()
+        public void UseGuide(HeistGuide heistGuide) => guide = heistGuide;
+
+        public void Open() => Open(false);
+
+        // «showGuide»: abre en el cuaderno de atracos en vez de la tienda.
+        public void Open(bool showGuide)
         {
-            if (root == null || IsOpen) return;
+            if (root == null) return;
+            ShowGuide(showGuide);
+            if (IsOpen) return;
             message.text = "";
             root.gameObject.SetActive(true);
             Refresh();
@@ -51,48 +65,80 @@ namespace Alarma.UI.Store
         {
             if (catalog == null || band == null || owner == null) { enabled = false; return; }
             Build();
-            foreach (var terminal in terminals) if (terminal != null) terminal.Opened += OnTerminal;
+            foreach (var terminal in terminals) if (terminal != null) terminal.Opened += terminal.OpensGuide ? OnGuide : OnTerminal;
             band.Account.Changed += OnMoney;
             band.Unlocks.Changed += Refresh;
         }
 
         private void OnDestroy()
         {
-            foreach (var terminal in terminals) if (terminal != null) terminal.Opened -= OnTerminal;
+            foreach (var terminal in terminals) if (terminal != null) { terminal.Opened -= OnTerminal; terminal.Opened -= OnGuide; }
             if (band != null && band.Account != null) band.Account.Changed -= OnMoney;
             if (band != null && band.Unlocks != null) band.Unlocks.Changed -= Refresh;
         }
 
-        private void OnTerminal(GameObject _) => Open();
+        private void OnTerminal(GameObject _) => Open(false);
+        private void OnGuide(GameObject _) => Open(true);
+
+        private void ShowGuide(bool show)
+        {
+            if (shopCard != null) shopCard.gameObject.SetActive(!show || guideView == null);
+            guideView?.SetVisible(show);
+        }
         private void OnMoney(int _) => Refresh();
 
         private void Build()
         {
-            var canvas = MapUi.Canvas("Tienda de la banda", transform, 61);
+            var canvas = MapUi.Canvas("Tienda de la banda", transform, 61, MapUi.ScreenScale);
             canvas.gameObject.AddComponent<GraphicRaycaster>();
             var shade = MapUi.Panel("Oscurecer", canvas.transform, new Color(0, 0, 0, .6f));
             shade.raycastTarget = true;
             root = MapUi.Place(shade.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
-            int headers = 3;
-            float height = 150 + (catalog.Entries.Count + headers) * RowHeight + 60;
+            var groups = Groups();
+            float height = 150 + catalog.Entries.Count * RowHeight + groups.Count * HeaderHeight + 60;
             var card = MapUi.Panel("Tarjeta", root, MapUi.Ink).rectTransform;
             card.anchorMin = card.anchorMax = new Vector2(.5f, .5f);
             card.sizeDelta = new Vector2(Width, height);
+            shopCard = card;
             MapUi.Place(MapUi.Panel("Acento", card, MapUi.Accent).rectTransform, Vector2.up, Vector2.up, new Vector2(Margin, -65), new Vector2(Margin + 4, -28));
             Label(card, "Tienda de la banda", 34, MapUi.Paper, TextAnchor.MiddleLeft, 49, -68, 500, -23);
             money = Label(card, "", 26, new Color32(120, 220, 120, 255), TextAnchor.MiddleRight, Width - 330, -68, Width - Margin, -23);
-            Label(card, "Esc para salir", 17, MapUi.Muted, TextAnchor.MiddleRight, Width - 330, -100, Width - Margin, -76);
-            float y = -120;
-            for (int tier = 0; tier < TierNames.Length; tier++)
+            InlineKeys.Write(Label(card, "Salir", 17, MapUi.Muted, TextAnchor.MiddleRight, Width - 420, -100, Width - Margin, -76),
+                guide != null ? "Cómo se roba cada local: el cuaderno de la mesa.   [Esc] Salir" : "[Esc] Salir");
+            float y = -112;
+            foreach (var (title, entries) in groups)
             {
-                Label(card, TierNames[tier], 20, MapUi.Accent, TextAnchor.MiddleLeft, Margin, y - RowHeight, 300, y);
-                y -= RowHeight;
-                foreach (var entry in catalog.Entries)
-                    if ((int)entry.Tier == tier) { AddRow(card, entry, y); y -= RowHeight; }
+                Label(card, title, 20, MapUi.Accent, TextAnchor.MiddleLeft, Margin, y - HeaderHeight, Width - Margin, y - 4).supportRichText = true;
+                y -= HeaderHeight;
+                foreach (var entry in entries) { AddRow(card, entry, y); y -= RowHeight; }
             }
             message = MapUi.Label("Aviso", card, "", 19, new Color32(255, 160, 131, 255), TextAnchor.MiddleCenter);
             MapUi.Place(message.rectTransform, Vector2.zero, Vector2.right, new Vector2(Margin, 18), new Vector2(-Margin, 52));
+            if (guide != null) guideView = new HeistGuideView(guide, root, id => catalog.Entries.FirstOrDefault(e => e.Item != null && e.Item.Id == id && !e.Ammo)?.Item.DisplayName ?? id);
             root.gameObject.SetActive(false);
+        }
+
+        // Grupos de la tienda: una sección por etapa de la guía (en orden de dificultad) y lo que no esté en ninguna al
+        // final; sin guía, por nivel como antes.
+        private List<(string title, List<StoreEntry> entries)> Groups()
+        {
+            var groups = new List<(string, List<StoreEntry>)>();
+            if (guide == null || guide.Stages.Count == 0)
+            {
+                for (int tier = 0; tier < TierNames.Length; tier++)
+                    groups.Add((TierNames[tier], catalog.Entries.Where(e => (int)e.Tier == tier).ToList()));
+                return groups;
+            }
+            for (int i = 0; i < guide.Stages.Count; i++)
+            {
+                var stage = guide.Stages[i];
+                var entries = catalog.Entries.Where(e => e.Item != null && guide.StageOf(e.Item.Id) == i).ToList();
+                if (entries.Count == 0) continue;
+                groups.Add(($"{i + 1}. {stage.Title}   <size=16><color=#F2C14E>{stage.Stars} estrella{(stage.Stars > 1 ? "s" : "")}</color><color=#A3B7C1> · nivel {TierNames[(int)stage.Tier]}</color></size>", entries));
+            }
+            var rest = catalog.Entries.Where(e => e.Item == null || guide.StageOf(e.Item.Id) < 0).ToList();
+            if (rest.Count > 0) groups.Add(("Otros", rest));
+            return groups;
         }
 
         private void AddRow(RectTransform card, StoreEntry entry, float y)
@@ -126,6 +172,7 @@ namespace Alarma.UI.Store
             message.text = StorePurchase.Describe(result, entry);
             message.color = result == PurchaseResult.Bought ? new Color32(120, 220, 120, 255) : new Color32(255, 160, 131, 255);
             if (result == PurchaseResult.Bought) band.SaveNow();
+            Alarma.Core.Events.GameSounds.Play(result == PurchaseResult.Bought ? Alarma.Core.Events.SoundCue.UiConfirm : Alarma.Core.Events.SoundCue.UiError);
             Refresh();
         }
 

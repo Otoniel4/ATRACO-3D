@@ -43,7 +43,7 @@ namespace Alarma.UI.Hud
             switch (report.Source)
             {
                 case CrimeReportSource.Alarm: feed.Post("denuncia-alarma", "Alarma del local", "Sonó la alarma. La policía ya lo sabe.", Danger, Seconds); break;
-                default: feed.Post("denuncia-testigo", "Testigo", "Alguien llamó a la policía.", Danger, Seconds); break;
+                default: feed.Post("denuncia-testigo", "Testigo", "Un ciudadano llamó a la policía.", Danger, Seconds); break;
             }
         }
     }

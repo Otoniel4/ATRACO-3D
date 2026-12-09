@@ -37,7 +37,7 @@ namespace Alarma.AI.Reactions
         [field: SerializeField, Tooltip("Distancia mínima a la amenaza para animarse a grabar; si la amenaza se acerca a la mitad, corta y huye.")]
         public float WitnessMinDistance { get; private set; } = 7f;
         [field: SerializeField, Tooltip("Segundos que tarda la llamada a la policía (la barra sobre el testigo): cada testigo, al azar entre x e y.")]
-        public Vector2 CallSeconds { get; private set; } = new Vector2(5f, 6f);
+        public Vector2 CallSeconds { get; private set; } = new Vector2(5f, 5f);
         [field: SerializeField, Range(0f, 1f), Tooltip("Parte de la llamada que pasa grabando con el celular en alto; el resto lo tiene en la oreja.")]
         public float FilmShare { get; private set; } = .45f;
         [field: SerializeField, Tooltip("Dentro de un local, si el camino a la salida mide más que esto (está al fondo), no corre: se queda agachado.")]
@@ -59,6 +59,24 @@ namespace Alarma.AI.Reactions
         public Vector2 CorpseSeconds { get; private set; } = new Vector2(6f, 9f);
         [field: SerializeField, Tooltip("Segundos aturdido tras el táser.")]
         public Vector2 TaserSeconds { get; private set; } = new Vector2(4f, 6f);
+        [field: SerializeField, Tooltip("Segundos en el suelo tras un puñetazo (un civil cae al primero).")]
+        public Vector2 PunchSeconds { get; private set; } = new Vector2(3f, 4.5f);
+        [field: SerializeField, Min(.5f), Tooltip("Aguante a los puños: la suma de golpes recientes que lo tumba (jab .8, cross 1.1, gancho 1, uppercut 1.3).")]
+        public float PunchToughness { get; private set; } = 2.6f;
+        [field: SerializeField, Min(1f), Tooltip("Golpes acumulados (fuerza) que lo matan; tirado cada golpe vale el doble.")]
+        public float PunchLethal { get; private set; } = 6f;
+        [field: SerializeField, Tooltip("Segundos que retrocede tambaleándose tras un golpe que no lo tumba.")]
+        public float StaggerSeconds { get; private set; } = .45f;
+        [field: SerializeField, Tooltip("Velocidad con que retrocede al recibir el golpe (m/s).")]
+        public float StaggerSpeed { get; private set; } = 2.2f;
+        [field: SerializeField, Range(0f, 1f), Tooltip("Probabilidad de que un civil se defienda a puños en vez de huir (el personal nunca).")]
+        public float FightBackChance { get; private set; } = .4f;
+        [field: SerializeField, Tooltip("Segundos que pelea antes de rendirse e irse.")]
+        public float FightSeconds { get; private set; } = 14f;
+        [field: SerializeField, Tooltip("Segundos entre sus golpes (mín. y máx.).")]
+        public Vector2 FightPunchEvery { get; private set; } = new Vector2(.9f, 1.6f);
+        [field: SerializeField, Tooltip("Fuerza de su golpe sobre el jugador (1 = 7 de vida).")]
+        public float FightPunchForce { get; private set; } = 1f;
         [field: SerializeField, Tooltip("Duración de la animación de recuperación.")]
         public float GetUpSeconds { get; private set; } = 2.2f;
         [field: SerializeField, Tooltip("Empujón del disparo sobre el cuerpo (impulso, kg·m/s).")]

@@ -5,13 +5,16 @@ using Alarma.Core.Sets;
 namespace Alarma.Police
 {
     // Sube las estrellas de búsqueda con lo que pasa en la ciudad (como en las persecuciones de mundo abierto):
-    // - una denuncia (testigo, cámara o guardia): 1 estrella; la alarma de un local: 2;
-    // - con búsqueda activa, cada ReportsPerStar denuncias nuevas suman una estrella (hasta 3);
+    // - una denuncia (testigo, cámara, guardia o la alarma de un local): 1 estrella. El golpe en sí suma según el
+    //   local (HeistPlace: minimarket 1, supermercado 2, joyería 3, banco 4);
+    // - con búsqueda activa, cada ReportsPerStar denuncias nuevas suman una estrella (hasta 2): muchos testigos de un
+    //   delito chico no deben traer a media policía;
+    // - una pelea a puños (CrimeReportSource.Fight): 1 estrella como mucho;
     // - un sospechoso dispara con búsqueda activa: 2; un estallido: 3.
     // Los agentes caídos los suma la central. Solo escucha canales: no conoce a la policía ni a los jugadores.
     public sealed class WantedTracker : MonoBehaviour
     {
-        private const int ReportsPerStar = 3, ReportCap = 3;
+        private const int ReportsPerStar = 6, ReportCap = 2;
         [SerializeField] private CrimeReportChannel reports;
         [SerializeField] private NoiseChannel noise;
         [SerializeField] private SuspectSet suspects;
@@ -45,13 +48,15 @@ namespace Alarma.Police
         {
             // Una llamada que llega con todos presos (el testigo tardó) ya no abre otro caso.
             if (wanted == null || !AnyoneFree()) return;
+            // Una pelea a puños da 1 estrella y no suma más por muchos testigos que llamen: viene una sola patrulla.
+            if (report.Source == CrimeReportSource.Fight) { wanted.RaiseTo(1); return; }
             if (wanted.Stars > 0 && ++reportsWhileWanted % ReportsPerStar == 0 && wanted.Stars < ReportCap) wanted.Add(1);
-            wanted.RaiseTo(report.Source == CrimeReportSource.Alarm ? 2 : 1);
+            wanted.RaiseTo(1);
         }
 
         private void OnNoise(NoiseEvent heard)
         {
-            if (wanted == null || heard.Source == null || !IsSuspect(heard.Source)) return;
+            if (wanted == null || heard.Source == null || heard.Contained || !IsSuspect(heard.Source)) return;
             if (heard.Kind == NoiseKind.Explosion) wanted.RaiseTo(3);
             else if (heard.Kind == NoiseKind.Gunshot && wanted.Stars > 0) wanted.RaiseTo(2);
         }

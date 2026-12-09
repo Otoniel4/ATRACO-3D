@@ -13,7 +13,11 @@ namespace Alarma.AI.Reactions
         private const int MaxPanes = 4;      // vidrios que se pueden atravesar en una misma mirada
         private const float PastPane = .06f; // cuánto se avanza para pasar al otro lado de un vidrio
 
-        public static bool Clear(Vector3 from, Vector3 to)
+        // Vista: la tapan las paredes y también el humo de una granada.
+        public static bool Clear(Vector3 from, Vector3 to) => !Alarma.Core.Sensing.SmokeScreens.Blocks(from, to) && ThroughWalls(from, to);
+
+        // Solo paredes (para el sonido: el humo no apaga un disparo).
+        public static bool ThroughWalls(Vector3 from, Vector3 to)
         {
             for (int pane = 0; pane <= MaxPanes; pane++)
             {

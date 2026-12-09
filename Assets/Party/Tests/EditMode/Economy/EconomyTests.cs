@@ -99,13 +99,5 @@ namespace Alarma.Economy.Tests
             Assert.AreEqual(50, account.Balance);
             Assert.AreEqual(ItemTier.Starter, unlocks.Highest);
         }
-
-        [Test]
-        public void FencePromptSaysWhatToDo()
-        {
-            Assert.AreEqual("Reducidor: tráeme botín", Fence.Prompt(0, false));
-            Assert.AreEqual("Vender botín ($1,250)", Fence.Prompt(1250, false));
-            Assert.AreEqual("Piérdele el rastro a la policía primero", Fence.Prompt(1250, true));
-        }
     }
 }

@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using UnityEngine;
+using Alarma.Core.Settings;
 using Alarma.Core.Events;
 using Alarma.Core.Sets;
+using Alarma.Core.Sensing;
 
 namespace Alarma.Police
 {
@@ -16,6 +18,9 @@ namespace Alarma.Police
         private const int WorldMask = ~((1 << 29) | (1 << 30) | (1 << 31));
         private const int Tries = 16;
         private const float NoRouteSeconds = 8f;
+        // Cada cuánto, con la persecución caliente (algún agente lo ve), repone los agentes que faltan (muertos o retirados).
+        private const float TopUpSeconds = 4f;
+        private float nextTopUp;
         [SerializeField] private CrimeReportChannel reports;
         [SerializeField] private PoliceResponseChannel response;
         [SerializeField] private WantedLevelChannel wanted;
@@ -31,12 +36,25 @@ namespace Alarma.Police
         private bool announcedScene, closed; // closed: hubo un arresto y los agentes que quedan solo se retiran
         private float nextDispatch, noRouteSince;
         private int serial;
+        private DifficultySelection difficulty;
+        private Notoriety notoriety;
 
         public void Configure(CrimeReportChannel crimeReports, PoliceResponseChannel responseChannel, WantedLevelChannel wantedLevel,
             PoliceSettings policeSettings, PoliceOfficerPool officerPool, RadarContactSet radarContacts)
         {
             reports = crimeReports; response = responseChannel; wanted = wantedLevel; settings = policeSettings; pool = officerPool; radar = radarContacts;
         }
+
+        // Dificultad: cuántos agentes vienen, cuánto tarda la central en despacharlos y cuánto dura la voz de alto.
+        public void UseDifficulty(DifficultySelection selection) => difficulty = selection;
+
+        // Notoriedad de la banda: con cada atraco exitoso vienen más agentes y la central despacha antes.
+        public void UseNotoriety(Notoriety bandNotoriety) => notoriety = bandNotoriety;
+
+        private float DispatchDelay => Mathf.Max(0f, (difficulty != null ? difficulty.PoliceDelaySeconds : 0f) - (notoriety != null ? notoriety.FasterDispatchSeconds : 0f));
+
+        private int OfficersWanted => settings.OfficersFor(Stars) <= 0 ? 0
+            : Mathf.Max(1, Mathf.RoundToInt(settings.OfficersFor(Stars) * (difficulty != null ? difficulty.OfficerScale : 1f) * (notoriety != null ? notoriety.OfficerScale : 1f)));
 
         public void UseTransport(PolicePatrolTransport patrols)
         {
@@ -60,6 +78,37 @@ namespace Alarma.Police
 
         private int Stars => wanted != null ? wanted.Stars : 0;
 
+        // Último lugar conocido de la amenaza (la denuncia o donde lo vieron por última vez).
+        public Vector3 Scene => scene;
+
+        // Algún agente en servicio ve ahora al sospechoso.
+        public bool AnyOfficerSees(out Vector3 at)
+        {
+            foreach (var officer in active)
+                if (!officer.Dead && officer.SuspectVisible && officer.Suspect != null) { at = officer.Suspect.transform.position; return true; }
+            at = default;
+            return false;
+        }
+
+        // Algún agente está a «range» metros de un punto (y, si se pide, lo ve sin paredes en medio).
+        public bool AnyOfficerNear(Vector3 point, float range, bool needSight)
+        {
+            foreach (var officer in active)
+            {
+                if (officer.Dead || officer.Stunned || officer.DistanceTo(point) > range) continue;
+                if (!needSight || SightLine.Clear(officer.transform.position + Vector3.up * 1.6f, point + Vector3.up * 1.2f, WorldMask)) return true;
+            }
+            return false;
+        }
+
+        // Lo vieron ahí: los refuerzos van a ese punto y los agentes que no lo ven lo buscan ahí.
+        public void Track(Vector3 at)
+        {
+            scene = at;
+            transport?.Retarget(at);
+            foreach (var officer in active) officer.Report(at);
+        }
+
         // Dónde está la amenaza: los agentes en la zona van ahí (las estrellas las sube WantedTracker).
         private void OnReport(CrimeReport report)
         {
@@ -71,13 +120,15 @@ namespace Alarma.Police
         private void OnSpotted(Vector3 position)
         {
             scene = position;
+            transport?.Retarget(position);
             foreach (var officer in active) officer.Report(scene);
         }
 
         private void OnStars(int stars)
         {
-            if (transport != null) transport.Pursue(stars > 0);
-            if (stars == 0) return;
+            // Dos agentes por patrulla: tantas como pide el nivel, contando las de ronda que se suman al verlo.
+            if (transport != null) transport.Pursue(stars > 0, Mathf.CeilToInt(Mathf.Min(settings.MaxOfficers, OfficersWanted) / (float)PolicePatrolCrew.Seats), stars);
+            if (stars == 0) { EndSearch(); return; }
             closed = false; // delito nuevo: se abre otro caso
             if (active.Count == 0 && awaiting == 0 && countdown < 0f) { shown = int.MaxValue; announcedScene = false; }
             Replenish();
@@ -88,23 +139,30 @@ namespace Alarma.Police
         {
             int alive = 0;
             foreach (var officer in active) if (!officer.Dead) alive++;
-            int missing = Mathf.Min(settings.MaxOfficers, settings.OfficersFor(Stars)) - alive - awaiting;
+            int missing = Mathf.Min(settings.MaxOfficers, OfficersWanted) - alive - awaiting;
             if (missing <= 0) return;
             if (transport != null) { Await(missing); return; }
-            if (active.Count == 0 && countdown < 0f) { countdown = settings.ResponseSeconds; return; } // sin patrullas: llegan a pie
+            if (active.Count == 0 && countdown < 0f) { countdown = settings.ResponseSeconds + DispatchDelay; return; } // sin patrullas: llegan a pie
             for (int i = 0; i < missing; i++) SpawnOfficer(SpawnPoint(), serial++);
         }
 
         // Pide «officers» agentes más en patrulla.
         private void Await(int officers)
         {
-            if (awaiting == 0) { nextDispatch = Time.time; noRouteSince = -1f; }
+            if (awaiting == 0) { nextDispatch = Time.time + DispatchDelay; noRouteSince = -1f; }
             awaiting += officers;
             countdown = Mathf.Max(countdown, 0f);
         }
 
         private void Update()
         {
+            // Mientras lo vean, si escasean agentes llegan más (los que pide el nivel); si se esconde y nadie lo ve, no se
+            // reponen y la búsqueda puede terminar: así se escapa.
+            if (Stars > 0 && !closed && Time.time >= nextTopUp)
+            {
+                nextTopUp = Time.time + TopUpSeconds;
+                if (AnyOfficerSees(out Vector3 seen)) { scene = seen; Replenish(); }
+            }
             if (transport != null)
             {
                 // Mientras haya búsqueda, también bajan los agentes de patrullas que frenaron por su cuenta al verlo.
@@ -117,7 +175,7 @@ namespace Alarma.Police
             if (seconds != shown && seconds > 0) { shown = seconds; Announce(PoliceResponsePhase.OnTheWay, seconds); }
             if (countdown > 0f) return;
             countdown = -1f;
-            int officers = Mathf.Min(settings.MaxOfficers, settings.OfficersFor(Stars));
+            int officers = Mathf.Min(settings.MaxOfficers, OfficersWanted);
             for (int i = 0; i < officers; i++) SpawnOfficer(SpawnPoint(), serial++);
             Arrived();
         }
@@ -189,6 +247,10 @@ namespace Alarma.Police
             officer.Finished += OnFinished;
             officer.Killed += OnKilled;
             officer.Arrested += OnArrested;
+            officer.Warned += OnWarned;
+            // Con 3 estrellas o más dan menos tiempo tras el «¡Alto!»: la búsqueda se pone intensa.
+            officer.WarnScale = (difficulty != null ? difficulty.WarnScale : 1f) * (Stars >= 3 ? .6f : 1f);
+            officer.CaseOpen = true;
             active.Add(officer);
             if (radar != null) radar.Add(officer.transform, RadarContactKind.Officer);
             return officer;
@@ -199,6 +261,7 @@ namespace Alarma.Police
             officer.Finished -= OnFinished;
             officer.Killed -= OnKilled;
             officer.Arrested -= OnArrested;
+            officer.Warned -= OnWarned;
             active.Remove(officer);
             if (radar != null) radar.Remove(officer.transform);
             pool.Release(officer);
@@ -207,6 +270,18 @@ namespace Alarma.Police
             Announce(PoliceResponsePhase.Withdrawn);
             if (wanted != null) wanted.Clear();
             if (transport != null) transport.Recall();
+        }
+
+        // Sin estrellas (el sospechoso escapó o se retiraron todos): nadie más viene, los que quedan se retiran sin
+        // perseguir y las patrullas vuelven a su ronda.
+        private void EndSearch()
+        {
+            bool anyone = active.Count > 0 || awaiting > 0;
+            awaiting = enRoute = 0;
+            countdown = -1f;
+            foreach (var officer in active) officer.StandDown();
+            if (transport != null) transport.Recall();
+            if (anyone && !closed) Announce(PoliceResponsePhase.Withdrawn);
         }
 
         // Un arresto cierra el caso si ya no queda nadie buscado: las estrellas vuelven a cero, no sale ningún auto más, los
@@ -235,6 +310,17 @@ namespace Alarma.Police
 
         // De dónde sale la patrulla nueva: un punto al azar a PatrolStartDistance del lugar (la ruta toma la calle más cercana).
         private Vector3 PatrolStart() => scene + Quaternion.Euler(0f, Random.value * 360f, 0f) * Vector3.forward * settings.PatrolStartDistance;
+
+        // Un agente da la voz de alto: se avisa en pantalla una vez cada tanto aunque griten varios.
+        private void OnWarned(PoliceOfficer officer)
+        {
+            if (Time.time < nextWarning) return;
+            nextWarning = Time.time + WarningCooldown;
+            Announce(PoliceResponsePhase.Warning);
+        }
+
+        private const float WarningCooldown = 8f;
+        private float nextWarning;
 
         private void Announce(PoliceResponsePhase phase, int seconds = 0) { if (response != null) response.Raise(phase, seconds); }
 

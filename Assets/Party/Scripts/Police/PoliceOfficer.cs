@@ -3,6 +3,7 @@ using UnityEngine;
 using Alarma.AI.Security;
 using Alarma.AI.Reactions;
 using Alarma.Core.Contracts;
+using Alarma.Core.Events;
 using Alarma.Core.Sets;
 using Alarma.Core.Sensing;
 
@@ -13,8 +14,11 @@ namespace Alarma.Police
     // ve), el movimiento (NpcFleeMotor), la postura (PoliceAnimator), la pistola (PoliceSidearm) y la caída (NpcRagdoll).
     // Encuentra a los sospechosos por el conjunto SuspectSet y los trata por sus interfaces (IDetectable, IArrestable):
     // no conoce al jugador. Con red, todo esto corre solo en el host.
-    public sealed class PoliceOfficer : MonoBehaviour, IHitPointDamageable
+    public sealed class PoliceOfficer : MonoBehaviour, IHitPointDamageable, IItemTarget, Alarma.Core.Contracts.IDescribable, IStrikeable, IVisionCone
     {
+        // Lo que lo aturde: la granada aturdidora (en el radio de la explosión) y el dardo del táser.
+        private const string FlashBang = "aturdidora", Taser = "taser";
+        private const float FlashSeconds = 5f, TaserSeconds = 4f;
         private const int WorldMask = ~((1 << 29) | (1 << 30) | (1 << 31)); // lo que tapa la vista: todo menos personajes e interfaz
         private const float EyeHeight = 1.6f, LookInterval = .2f;
         [SerializeField] private PoliceSettings settings;
@@ -44,7 +48,43 @@ namespace Alarma.Police
         public event Action<PoliceOfficer> Killed;
         // Arrestó a su sospechoso: la central decide si el caso se cierra.
         public event Action<PoliceOfficer> Arrested;
+        // Gritó «¡Alto, policía!»: la central lo avisa en pantalla.
+        public event Action<PoliceOfficer> Warned;
+        // Ya le dio la voz de alto a su sospechoso (no la repite).
+        public bool HasWarned { get; private set; }
+        // Factor de la dificultad para el tiempo de la voz de alto (lo pone la central al despacharlo).
+        public float WarnScale { get; set; } = 1f;
+        // Sigue habiendo búsqueda: al terminar de revisar la zona vuelve a empezar en vez de retirarse.
+        public bool CaseOpen { get; set; }
+        // Lo trata como peligroso: lo vio con un arma en la mano o lo hirieron. Solo entonces dispara; a un sospechoso
+        // desarmado lo persigue y lo reduce cuerpo a cuerpo, y a uno rendido o derribado lo encañona y lo arresta.
+        public bool Hostile { get; private set; }
+        private IArmed armed;
+        public string DescribeTitle => "Policía";
+
+        public string Describe(GameObject viewer)
+        {
+            if (Dead) return "Fuera de combate.";
+            if (Stunned) return "Aturdido: tienes unos segundos para escapar.";
+            return "Te da la voz de «¡Alto!». <b>Guarda el arma y pulsa X</b> para rendirte sin que te disparen.\n"
+                + "Si estás armado o le disparas, dispara. <b>Táser o aturdidora:</b> lo derriban unos segundos. <b>Puños</b> (manos vacías, [Clic izq.]): cuatro seguidos lo noquean, pero responde con fuego.";
+        }
+
         public bool Dead => state is DeadState;
+        public bool Stunned => state is StunnedState;
+        private StrikeTally punches;
+        private BeatingTally beating;
+
+        public bool Accepts(string itemId) => (itemId == FlashBang || itemId == Taser) && state != null && !Dead && !Stunned
+                                              && !(state is DisembarkState);
+
+        public string UseItem(string itemId, GameObject user)
+        {
+            if (!Accepts(itemId)) return "";
+            Change(new StunnedState(user != null ? user.transform.position : transform.position - transform.forward,
+                itemId == Taser ? TaserSeconds : FlashSeconds));
+            return "Policía aturdido";
+        }
 
         public void Configure(PoliceSettings policeSettings, NpcFleeMotor movement, PoliceAnimator poses, NpcRagdoll fall, PoliceSidearm pistol, SuspectSet set,
             NpcVitality health = null)
@@ -57,8 +97,10 @@ namespace Alarma.Police
         {
             ragdoll.Restore(); // puede venir de la reserva después de morir
             if (vitality != null) vitality.Restore();
+            beating.Reset();
             motor.PushesDoors = true; // de servicio siempre va apurado: empuja las puertas en vez de abrirlas con la mano
             SetSuspect(null);
+            HasWarned = Hostile = false;
             LastKnown = reported;
             Change(new ArriveState());
         }
@@ -92,6 +134,7 @@ namespace Alarma.Police
         // terminan de cubrirlo por su cuenta (CoverState) y los caídos siguen su caída.
         public void StandDown()
         {
+            CaseOpen = false;
             if (state == null || Dead || state is CoverState) return;
             Change(new LeaveState(caseClosed: true));
         }
@@ -105,6 +148,24 @@ namespace Alarma.Police
             Finished?.Invoke(this);
         }
 
+        // Puñetazo: lo vuelve hostil contra quien le pegó, varios seguidos lo noquean unos segundos y muchos lo matan
+        // (noqueado en el piso cada golpe vale el doble). Muerto vuelve a la reserva y la central manda otro.
+        public void Strike(float force, GameObject attacker, Vector3 point)
+        {
+            if (state == null || Dead || state is DisembarkState) return;
+            if (beating.Hit(force, settings.PunchLethal, Stunned))
+            {
+                Change(new DeadState(attacker != null ? attacker.transform.position : transform.position - transform.forward));
+                Killed?.Invoke(this);
+                return;
+            }
+            if (Stunned) return;
+            Hostile = true;
+            if (attacker != null && attacker.GetComponent<IDetectable>() != null) { SetSuspect(attacker); LastKnown = attacker.transform.position; }
+            if (!punches.Hit(force, settings.PunchToughness)) return;
+            Change(new StunnedState(attacker != null ? attacker.transform.position : transform.position - transform.forward, settings.KnockoutSeconds));
+        }
+
         // Un disparo lo mata desde cualquier estado; muerto no recibe más.
         public void TakeDamage(float amount, GameObject instigator) => TakeDamage(amount, instigator, transform.position + Vector3.up * 1.2f);
 
@@ -112,6 +173,7 @@ namespace Alarma.Police
         public void TakeDamage(float amount, GameObject instigator, Vector3 point)
         {
             if (state == null || Dead) return;
+            Hostile = true; // le dispararon: desde ahora responde con fuego
             if (vitality != null && !vitality.Hit(amount, point, out _)) return;
             Change(new DeadState(instigator != null ? instigator.transform.position : transform.position - transform.forward));
             Killed?.Invoke(this);
@@ -120,7 +182,8 @@ namespace Alarma.Police
         private void Update()
         {
             if (state == null) return;
-            if (Time.time >= nextLook) { nextLook = Time.time + LookInterval; Look(); }
+            if (!Stunned && Time.time >= nextLook) { nextLook = Time.time + LookInterval; Look(); }
+            else if (Stunned) SuspectVisible = false; // aturdido no ve a nadie
             state.Tick(this, Time.deltaTime);
         }
 
@@ -148,17 +211,51 @@ namespace Alarma.Police
             LastKnown = found.transform.position;
         }
 
+        // Ve hacia adelante, en su cono (SightAngle); de muy cerca lo nota igual. Lo que dibuja el radar es esto mismo.
         private bool Sees(IDetectable target)
         {
             if (!target.IsDetectable) return false;
             Vector3 eye = transform.position + Vector3.up * EyeHeight, point = target.DetectionPoint.position;
-            return (point - eye).sqrMagnitude <= settings.SightRange * settings.SightRange
-                   && SightLine.Clear(eye, point, WorldMask); // dentro de un auto se lo ve por los vidrios
+            Vector3 gap = point - eye;
+            if (gap.sqrMagnitude > settings.SightRange * settings.SightRange) return false;
+            Vector3 flat = new Vector3(gap.x, 0f, gap.z);
+            bool close = flat.sqrMagnitude <= settings.CloseSense * settings.CloseSense;
+            if (!close && Vector3.Angle(transform.forward, flat) > settings.SightAngle * .5f) return false;
+            return SightLine.Clear(eye, point, WorldMask); // dentro de un auto se lo ve por los vidrios
         }
+
+        public float ViewRange => settings != null ? settings.SightRange : 0f;
+        public float ViewAngle => settings != null ? settings.SightAngle : 0f;
+        public bool SeesTarget => SuspectVisible && !Dead && !Stunned;
+
+        // Gritar «¡Alto, policía!» (ConfrontState): una sola vez por sospechoso.
+        internal void Warn()
+        {
+            if (HasWarned) return;
+            HasWarned = true;
+            GameSounds.Play(SoundCue.Whistle, transform.position + Vector3.up * 1.6f);
+            Warned?.Invoke(this);
+        }
+
+        // ¿El sospechoso tiene ahora un arma en la mano? Si la vio una vez, lo recuerda (Hostile).
+        public bool SuspectArmed
+        {
+            get
+            {
+                bool drawn = armed != null && armed.WeaponDrawn;
+                if (drawn && SuspectVisible) Hostile = true;
+                return drawn;
+            }
+        }
+
+        // Dispara solo a quien es peligroso (armado o le disparó) y sigue de pie.
+        public bool MayShoot => Hostile || SuspectArmed;
 
         private void SetSuspect(GameObject suspect)
         {
+            if (suspect != Suspect) HasWarned = false;
             Suspect = suspect;
+            armed = suspect != null ? suspect.GetComponentInChildren<IArmed>() : null;
             detectable = suspect != null ? suspect.GetComponent<IDetectable>() : null;
             Arrestable = suspect != null ? suspect.GetComponent<IArrestable>() : null;
             SuspectVisible = false;

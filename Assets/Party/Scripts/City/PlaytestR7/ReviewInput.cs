@@ -4,7 +4,7 @@ using Alarma.Player.Items;
 using Alarma.Vehicles;
 namespace Alarma.City.Playtest
 {
-    // Controles de la prueba: WASD, Shift, ratón, E (puertas y objetos; se mantiene para acciones largas), R (recargar), C (agacharse), G (lanzar la bolsa), Espacio (freno de mano), M (mapa), Esc (menú), 1–5 y rueda (barra rápida), Tab (inventario)
+    // Controles de la prueba: WASD, Shift, ratón, E (puertas y objetos; se mantiene para acciones largas), R (recargar), C (agacharse), X (rendirse), H (ayuda), G (lanzar la bolsa), Espacio (freno de mano), M (mapa), Esc (menú), 1–5 y rueda (barra rápida), Tab (inventario)
     // clic derecho (apuntar), clic izquierdo (disparar o usar) y F1–F4 (atajos para elegir personaje).
     [DefaultExecutionOrder(-300)]
     public sealed class ReviewInput:MonoBehaviour,IItemControls,ICarControls
@@ -31,21 +31,26 @@ namespace Alarma.City.Playtest
         public bool UseHeld{get;private set;}
         public bool ReloadPressed{get;private set;}
         public bool CrouchPressed{get;private set;}
+        public bool SurrenderPressed{get;private set;}
+        public bool HelpPressed{get;private set;}
+        // Tutorial: Enter sigue o salta el paso; Retroceso sale del tutorial.
+        public bool ConfirmPressed{get;private set;}
+        public bool SkipTutorialPressed{get;private set;}
         public int RolePressed{get;private set;}=-1;
         private void Start()=>ApplyCursor();
         public void SetMenu(bool open){MenuOpen=open;ApplyCursor();}
         private void ApplyCursor(){Cursor.lockState=MenuOpen?CursorLockMode.None:CursorLockMode.Locked;Cursor.visible=MenuOpen;}
         private void Update()
         {
-            var k=Keyboard.current;var m=Mouse.current;Move=Look=Vector2.zero;RolePressed=SlotPressed=-1;Scroll=0;InteractPressed=InteractHeld=ThrowPressed=MapPressed=PausePressed=InventoryPressed=AimHeld=UsePressed=UseHeld=ReloadPressed=CrouchPressed=Handbrake=false;Run=false;
+            var k=Keyboard.current;var m=Mouse.current;Move=Look=Vector2.zero;RolePressed=SlotPressed=-1;Scroll=0;InteractPressed=InteractHeld=ThrowPressed=MapPressed=PausePressed=InventoryPressed=AimHeld=UsePressed=UseHeld=ReloadPressed=CrouchPressed=SurrenderPressed=HelpPressed=ConfirmPressed=SkipTutorialPressed=Handbrake=false;Run=false;
             if(k==null || m==null)return;
-            PausePressed=k.escapeKey.wasPressedThisFrame;MapPressed=k.mKey.wasPressedThisFrame;InventoryPressed=k.tabKey.wasPressedThisFrame;
+            PausePressed=k.escapeKey.wasPressedThisFrame;MapPressed=k.mKey.wasPressedThisFrame;InventoryPressed=k.tabKey.wasPressedThisFrame;HelpPressed=k.hKey.wasPressedThisFrame;
             if(!Active)return;
             Move=new Vector2((k.dKey.isPressed?1:0)-(k.aKey.isPressed?1:0),(k.wKey.isPressed?1:0)-(k.sKey.isPressed?1:0));Move=Vector2.ClampMagnitude(Move,1);
             Look=m.delta.ReadValue();Run=k.leftShiftKey.isPressed||k.rightShiftKey.isPressed;InteractPressed=k.eKey.wasPressedThisFrame;InteractHeld=k.eKey.isPressed;ThrowPressed=k.gKey.wasPressedThisFrame;
             for(int i=0;i<5;i++)if(k[Key.Digit1+i].wasPressedThisFrame)SlotPressed=i;
             float wheel=m.scroll.ReadValue().y;Scroll=wheel>0?1:wheel<0?-1:0;
-            AimHeld=m.rightButton.isPressed;UsePressed=m.leftButton.wasPressedThisFrame;UseHeld=m.leftButton.isPressed;ReloadPressed=k.rKey.wasPressedThisFrame;CrouchPressed=k.cKey.wasPressedThisFrame;Handbrake=k.spaceKey.isPressed;
+            AimHeld=m.rightButton.isPressed;UsePressed=m.leftButton.wasPressedThisFrame;UseHeld=m.leftButton.isPressed;ReloadPressed=k.rKey.wasPressedThisFrame;CrouchPressed=k.cKey.wasPressedThisFrame;SurrenderPressed=k.xKey.wasPressedThisFrame;ConfirmPressed=k.enterKey.wasPressedThisFrame||k.numpadEnterKey.wasPressedThisFrame;SkipTutorialPressed=k.backspaceKey.wasPressedThisFrame;Handbrake=k.spaceKey.isPressed;
             if(k.f1Key.wasPressedThisFrame)RolePressed=0;if(k.f2Key.wasPressedThisFrame)RolePressed=1;if(k.f3Key.wasPressedThisFrame)RolePressed=2;if(k.f4Key.wasPressedThisFrame)RolePressed=3;
         }
         private void OnDisable(){Cursor.lockState=CursorLockMode.None;Cursor.visible=true;}

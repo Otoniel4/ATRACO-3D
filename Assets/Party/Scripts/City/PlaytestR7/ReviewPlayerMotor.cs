@@ -5,7 +5,7 @@ using Alarma.Core.Contracts;
 namespace Alarma.City.Playtest
 {
     [RequireComponent(typeof(CharacterController))]
-    public sealed class ReviewPlayerMotor:MonoBehaviour,IKnockable
+    public sealed class ReviewPlayerMotor:MonoBehaviour,IKnockable,ICrouchPose
     {
         // Umbrales del Blend Tree de locomoción (CityLifeAnimatorFactory): caminar 1,6 m/s y correr 3,6 m/s.
         private const float WalkSpeed=1.6f,RunSpeed=3.6f,Acceleration=9f,Deceleration=12f,TurnSpeed=720f,Gravity=20f;
@@ -25,6 +25,11 @@ namespace Alarma.City.Playtest
         public float Speed{get;private set;}
         // Apuntando: el cuerpo mira hacia la cámara, camina de costado más despacio y no corre.
         public bool FaceView{get;set;}
+        // En guardia de pelea (ReviewMelee): igual que al apuntar, mira hacia la cámara y se desplaza sin darse vuelta.
+        public bool GuardFacing{get;set;}
+        public bool FacingLocked=>FaceView||GuardFacing;
+        // Velocidad horizontal actual (para que las piernas sepan si avanza, retrocede o va de costado).
+        public Vector3 Velocity=>planar;
         // Quieto mientras dura una acción de cuerpo completo (forzar con la palanca, abrir con la ganzúa, colocar la termita).
         public bool HoldStill{get;set;}
         // Derribado o arrestado (ReviewPlayerLife): no camina ni gira hasta quedar libre.
@@ -53,6 +58,10 @@ namespace Alarma.City.Playtest
         private Pose alignTarget;private float alignLeft;
         // Lo pide un objeto que necesita que el jugador se pare en un lugar (bridas: detrás de la persona arrodillada).
         public void AlignTo(Pose pose){alignTarget=pose;alignLeft=AlignSeconds;}
+        // Gancho: sube en línea recta hasta la altura del borde y después avanza sobre él, sin chocar (la cuerda tira).
+        public void Hoist(Pose target,float seconds){hoistFrom=transform.position;hoistTo=target;hoistLeft=hoistTotal=Mathf.Max(.2f,seconds);}
+        public bool Hoisting=>hoistLeft>0f;
+        private Vector3 hoistFrom;private Pose hoistTo;private float hoistLeft,hoistTotal;
         // Lo lleva caminando (o corriendo) hacia «point», con su animación de pasos y sin atravesar nada; se pide cada
         // cuadro mientras dure (ir sola hasta la puerta de un auto). Vale también con HoldStill.
         private Vector3 guide;private bool guideRun;private int guideFrame=-1;
@@ -66,15 +75,17 @@ namespace Alarma.City.Playtest
         public Vector3 DoorFacing { get; set; }
         internal bool HasGroundContact => controller != null && controller.enabled && controller.isGrounded;
         internal float AppearanceWalkSpeed => appearanceWalkSpeed;
+        // Paso agachado: 1 a la velocidad agachada normal (para mezclar quieto y caminando agachado).
+        public float CrouchWalk => Crouched ? Mathf.Clamp01(Speed / Mathf.Max(.1f, appearanceWalkSpeed * CrouchSpeedRatio)) : 0f;
         internal bool SprintRequested => input != null && input.Active && input.Run && input.Move.sqrMagnitude > .001f
-            && !Blocked && !HoldStill && !FaceView && !Crouched && !Seated && alignLeft <= 0f;
+            && !Blocked && !HoldStill && !FacingLocked && !Crouched && !Seated && alignLeft <= 0f;
         internal const float TightTurnSpeedRatio = .58f;
         public float BodyRadius => controller != null ? controller.radius : .24f;
         public bool CanUseDoor => input != null && input.Active && !Blocked && !HoldStill
             && !needsGround && alignLeft <= 0f && controller != null && controller.enabled
             && world != null && world.ReadyAt(transform.position);
         public Vector3 DoorApproachVelocity => MoveDirection * MovementSpeed;
-        private float MovementSpeed => (Crouched ? appearanceWalkSpeed * CrouchSpeedRatio : FaceView ? appearanceWalkSpeed * .6f
+        private float MovementSpeed => (Crouched ? appearanceWalkSpeed * CrouchSpeedRatio : FacingLocked ? appearanceWalkSpeed * .6f
             : input.Run ? appearanceRunSpeed : appearanceWalkSpeed) * Carried;
         // Lo que lleva encima (la bolsa de botín) lo frena.
         private ISpeedModifier[] modifiers=Array.Empty<ISpeedModifier>();
@@ -99,6 +110,7 @@ namespace Alarma.City.Playtest
         {
             if(input==null || view==null || world==null)return;
             if(Seated){Publish(0);return;}
+            if(hoistLeft>0f){StepHoist();return;}
             if(!world.ReadyAt(transform.position)){planar=Vector3.zero;Publish(0);return;}
             if(needsGround)
             {
@@ -131,7 +143,7 @@ namespace Alarma.City.Playtest
                 }
                 planar = Vector3.MoveTowards(planar, target,
                     (target.sqrMagnitude > planar.sqrMagnitude ? Acceleration : Deceleration) * Time.deltaTime);
-                if(FaceView && !Blocked && !guided)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.Euler(0,view.Yaw,0),TurnSpeed*Time.deltaTime);
+                if(FacingLocked && !Blocked && !guided)transform.rotation=Quaternion.RotateTowards(transform.rotation,Quaternion.Euler(0,view.Yaw,0),TurnSpeed*Time.deltaTime);
                 else if(direction.sqrMagnitude>.001f)
                 {
                     Vector3 heading = followMovement && planar.sqrMagnitude > .16f ? planar : direction;
@@ -150,6 +162,19 @@ namespace Alarma.City.Playtest
             // Contra una pared la velocidad real baja y la animación también, sin correr en el sitio.
             Vector3 real=controller.velocity;real.y=0;
             Publish(Mathf.Min(planar.magnitude,real.magnitude+(followMovement ? 0f : .25f)));
+        }
+        private void StepHoist()
+        {
+            hoistLeft-=Time.deltaTime;
+            float t=1f-Mathf.Clamp01(hoistLeft/hoistTotal);
+            Vector3 top=new Vector3(hoistFrom.x,hoistTo.position.y+.35f,hoistFrom.z);
+            // 0–0,7: sube pegado a la pared; 0,7–1: pasa por encima del borde y apoya los pies.
+            Vector3 p=t<.7f?Vector3.Lerp(hoistFrom,top,Mathf.SmoothStep(0f,1f,t/.7f)):Vector3.Lerp(top,hoistTo.position,Mathf.SmoothStep(0f,1f,(t-.7f)/.3f));
+            controller.enabled=false;transform.position=p;
+            transform.rotation=Quaternion.RotateTowards(transform.rotation,hoistTo.rotation,TurnSpeed*Time.deltaTime);
+            planar=Vector3.zero;shove=Vector3.zero;vertical=0;
+            if(hoistLeft<=0f){transform.position=hoistTo.position;controller.enabled=true;spawn=hoistTo.position;}
+            Publish(0);
         }
         private void UpdateCrouch()
         {

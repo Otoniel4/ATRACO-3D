@@ -19,11 +19,15 @@ namespace Alarma.City.Playtest
         private ReviewCc5NativeMotion nativeMotion;
         private CivilianLocomotion bakedLocomotion;
         private float bakedSpeed;
-        private int torsoLayer, bodyLayer, vehicleLayer;
+        private int torsoLayer, bodyLayer, vehicleLayer, crouchLayer, fightLayer, weaponLayer;
         private bool nativeLocomotion;
         private ReviewFootPlant footPlant;
         private Quaternion previousFootHeading;
-        private Transform frame, sourceHip, targetHip;
+        private Transform frame, sourceHip, targetHip, targetSpine, targetChest;
+        private int spineEnd;          // los huesos [1, spineEnd) son la columna (abdomen, torso, pecho)
+        private float legYaw;          // giro de las piernas hacia donde va, con el torso mirando al frente
+        private float legDirection = 1f;
+        private const float MaxLegYaw = 50f;
         private Transform sourceLeftFoot, sourceRightFoot, targetLeftFoot, targetRightFoot;
         private Vector3 sourceHipRest, targetHipRest;
         private float sourceFloor, targetFloor, legScale;
@@ -41,12 +45,17 @@ namespace Alarma.City.Playtest
             torsoLayer = source.GetLayerIndex("Acciones torso");
             bodyLayer = source.GetLayerIndex("Acciones cuerpo");
             vehicleLayer = source.GetLayerIndex(Alarma.Core.Contracts.CarRideAnimation.Layer);
+            crouchLayer = source.GetLayerIndex(Alarma.Core.Contracts.CrouchAnimation.Layer);
+            fightLayer = source.GetLayerIndex(Alarma.Core.Contracts.CombatAnimation.Layer);
+            weaponLayer = source.GetLayerIndex(Alarma.Core.Contracts.WeaponAnimation.Layer);
             frame = transform.parent;
             var nodes = source.GetComponentsInChildren<Transform>(true);
             Transform Old(string name) => Array.Find(nodes, bone => bone.name == name);
             Transform Human(HumanBodyBones bone) => avatar.GetBoneTransform(bone);
             sourceHip = Old("Body");
             targetHip = Human(HumanBodyBones.Hips);
+            targetSpine = Human(HumanBodyBones.Spine);
+            targetChest = Human(HumanBodyBones.Chest);
             sourceLeftFoot = Old("Foot.L");
             sourceRightFoot = Old("Foot.R");
             targetLeftFoot = Human(HumanBodyBones.LeftFoot);
@@ -64,6 +73,7 @@ namespace Alarma.City.Playtest
             Link(Old("Abdomen"), Human(HumanBodyBones.Spine));
             Link(Old("Torso"), Human(HumanBodyBones.Chest));
             Link(Old("Chest"), Human(HumanBodyBones.UpperChest) ?? FindInAvatar("CC_Base_Spine02"));
+            spineEnd = bones.Count;
             Link(Old("Neck"), Human(HumanBodyBones.Neck));
             Link(Old("Head"), Human(HumanBodyBones.Head));
             BindSide(false, "R", HumanBodyBones.RightShoulder, HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm,
@@ -158,19 +168,31 @@ namespace Alarma.City.Playtest
 
         public void CopyPose()
         {
+            CopyLayers();
+            SpreadTwist();
+        }
+
+        private void CopyLayers()
+        {
             if (locomotionRotations == null) return;
             if (bakedLocomotion != null)
             {
                 if (motor != null)
-                    bakedLocomotion.AdvancePlayer(bakedSpeed, motor.AppearanceWalkSpeed, motor.SprintRequested);
+                {
+                    StepDirection();
+                    bakedLocomotion.AdvancePlayer(bakedSpeed, motor.AppearanceWalkSpeed, motor.SprintRequested, legDirection);
+                    TwistLegs();
+                }
                 else bakedLocomotion.Advance(bakedSpeed, bakedSpeed);
             }
             if (nativeMotion != null)
                 nativeMotion.Apply(motor != null ? motor.Speed : 0f,
                     visualAnimator.GetCurrentAnimatorStateInfo(0).normalizedTime, AuthoredSprintBlend());
-            // Los clips de cuerpo entero (uso de objetos y autos) pasan del esqueleto del pack al cuerpo que se ve.
-            float fullWeight = !nativeLocomotion || (motor != null && motor.Blocked) ? 1f : Mathf.Max(LayerWeight(bodyLayer), LayerWeight(vehicleLayer));
-            float upperWeight = Mathf.Max(fullWeight, LayerWeight(torsoLayer));
+            // Los clips de cuerpo entero (uso de objetos, autos, agachado y pelea) pasan del esqueleto del pack al cuerpo que se ve.
+            float fullWeight = !nativeLocomotion || (motor != null && motor.Blocked) ? 1f : FullBodyWeight();
+            // La pelea siempre manda en brazos y torso; las piernas solo quieto (caminando en guardia, los pies siguen la marcha).
+            // La postura con arma (Mixamo) también va solo arriba; las manos las corrige después el IK sobre el arma.
+            float upperWeight = Mathf.Max(Mathf.Max(fullWeight, LayerWeight(torsoLayer)), Mathf.Max(LayerWeight(fightLayer), LayerWeight(weaponLayer)));
             if (upperWeight <= .001f) return;
             for (int i = 0; i < bones.Count; i++) locomotionRotations[i] = bones[i].target.rotation;
             if (fullWeight > .001f)
@@ -179,12 +201,20 @@ namespace Alarma.City.Playtest
                 Vector3 actionHip = frame.TransformPoint(targetHipRest + displacement * legScale);
                 targetHip.position = Vector3.Lerp(targetHip.position, actionHip, fullWeight);
             }
+            // Caminando en guardia la columna sigue la marcha (la guardia de boxeo viene inclinada y ladeada sobre su propia
+            // cadera; puesta encima de una cadera que camina, deforma la cintura). Cuello, cabeza y brazos conservan la guardia
+            // respecto del pecho: se les aplica el mismo giro que separa el pecho final del de la pose («chest»).
+            float spineWeight = Mathf.Max(Mathf.Max(fullWeight, LayerWeight(torsoLayer)), Mathf.Max(LayerWeight(weaponLayer), FightLegsWeight()));
+            Quaternion chest = Quaternion.identity;
             for (int i = 0; i < bones.Count; i++)
             {
                 var bone = bones[i];
-                float weight = bone.fullBody ? fullWeight : upperWeight;
-                if (weight > .001f)
-                    bone.target.rotation = Quaternion.Slerp(locomotionRotations[i], bone.source.rotation * bone.offset, weight);
+                bool spine = i > 0 && i < spineEnd && !bone.fullBody;
+                float weight = bone.fullBody ? fullWeight : spine ? spineWeight : upperWeight;
+                Quaternion pose = bone.source.rotation * bone.offset;
+                if (!spine && !bone.fullBody) pose = chest * pose;
+                if (weight > .001f) bone.target.rotation = Quaternion.Slerp(locomotionRotations[i], pose, weight);
+                if (spine && i == spineEnd - 1) chest = bone.target.rotation * Quaternion.Inverse(pose);
             }
 
             if (fullWeight <= .001f) return;
@@ -193,7 +223,49 @@ namespace Alarma.City.Playtest
             targetHip.position += frame.up * (Mathf.Clamp(sourceStep * legScale - targetStep, -.15f, .15f) * fullWeight);
         }
 
+        // Mirando al frente (guardia o apuntando): hacia atrás la marcha va al revés; de costado o en diagonal, las piernas
+        // giran hacia donde va (hasta 50°) y la columna gira al revés para que el torso siga mirando al frente.
+        private void StepDirection()
+        {
+            float yaw = 0f, direction = 1f;
+            Vector3 velocity = motor.Velocity;
+            if (motor.FacingLocked && velocity.sqrMagnitude > .04f)
+            {
+                Vector3 local = motor.transform.InverseTransformDirection(velocity);
+                float angle = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
+                if (Mathf.Abs(angle) > 110f) { direction = -1f; angle -= 180f * Mathf.Sign(angle); }
+                yaw = Mathf.Clamp(angle, -MaxLegYaw, MaxLegYaw);
+            }
+            legDirection = direction;
+            legYaw = Mathf.MoveTowardsAngle(legYaw, yaw, 360f * Time.deltaTime);
+        }
+
+        // El giro de las piernas no cae entero en la cintura (se estrangula la malla): la columna toma la mitad y el pecho
+        // conserva la orientación final del torso (la de la guardia o la de apuntar).
+        private void SpreadTwist()
+        {
+            if (Mathf.Abs(legYaw) < .5f || motor == null || targetSpine == null || targetChest == null) return;
+            Quaternion chest = targetChest.rotation;
+            targetSpine.rotation = Quaternion.AngleAxis(legYaw * .5f, motor.transform.up) * targetSpine.rotation;
+            targetChest.rotation = chest;
+        }
+
+        private void TwistLegs()
+        {
+            if (Mathf.Abs(legYaw) < .5f || targetHip == null || targetSpine == null) return;
+            Vector3 up = motor.transform.up;
+            targetHip.rotation = Quaternion.AngleAxis(legYaw, up) * targetHip.rotation;
+            targetSpine.rotation = Quaternion.AngleAxis(-legYaw, up) * targetSpine.rotation;
+        }
+
         private float LayerWeight(int layer) => layer >= 0 ? sourceAnimator.GetLayerWeight(layer) : 0f;
+
+        private float FullBodyWeight()
+            => Mathf.Max(Mathf.Max(LayerWeight(bodyLayer), LayerWeight(vehicleLayer)), Mathf.Max(LayerWeight(crouchLayer), FightLegsWeight()));
+
+        // Piernas de la pose de pelea: enteras quieto, nada al caminar (la guardia se mueve con pasos reales).
+        private float FightLegsWeight()
+            => LayerWeight(fightLayer) * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.2f, .8f, motor != null ? motor.Speed : 0f)));
 
         private float AuthoredSprintBlend()
         {
@@ -211,8 +283,8 @@ namespace Alarma.City.Playtest
         {
             CopyPose();
             if (footPlant == null) return;
-            bool grounded = motor.HasGroundContact && !motor.Blocked && !motor.HoldStill && !motor.FaceView
-                && !motor.DoorHandBusy && LayerWeight(bodyLayer) < .01f && LayerWeight(vehicleLayer) < .01f;
+            bool grounded = motor.HasGroundContact && !motor.Blocked && !motor.HoldStill && !motor.FacingLocked
+                && !motor.DoorHandBusy && FullBodyWeight() < .01f;
             if (bakedLocomotion != null)
             {
                 Vector2 contact = bakedLocomotion.WalkSupport;

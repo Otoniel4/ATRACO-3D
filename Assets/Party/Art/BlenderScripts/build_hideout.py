@@ -161,6 +161,13 @@ def interior(root):
     for x, y in ((-.6, -1.4), (.5, -2.1), (1.1, -1.5), (-1.2, -2.2)):
         C('Pin', (x, y, z + .86), .025, .1, 'Pin', 8, parent=room)
     B('Target', (.55, -1.55, z + .815), (.32, .22, .004), 'Gold', 0, parent=room)
+    # Cuaderno de atracos (E en Unity abre la guía): tapa roja, hojas crema y lápiz, en la esquina de la mesa.
+    nb_rot = (0, 0, math.radians(-12))
+    B('Notebook', (-1.22, -1.22, z + .83), (.34, .25, .03), 'Red', .006, rot=nb_rot, parent=room)
+    B('Detail_NotebookPages', (-1.22, -1.22, z + .847), (.32, .23, .006), 'Cream', 0, rot=nb_rot, parent=room)
+    for k in range(4):
+        B('Detail_NotebookLine', (-1.22 + .02, -1.30 + k * .045, z + .851), (.22, .006, .002), 'Navy', 0, rot=nb_rot, parent=room)
+    C('Detail_NotebookPencil', (-.98, -1.30, z + .856), .006, .17, 'Yellow', 6, rot=(math.pi / 2, 0, math.radians(70)), parent=room)
     for x in (-1.0, 0.0, 1.0):
         for side in (-1, 1):
             y = -1.8 + side * 1.2

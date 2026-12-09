@@ -35,7 +35,7 @@ namespace Alarma.AI.Security
         public float DrawSeconds { get; private set; } = .7f;
         [field: SerializeField, Min(.2f), Tooltip("Guardar la porra en el cinturón antes de volver al puesto.")]
         public float HolsterSeconds { get; private set; } = .8f;
-        [field: SerializeField] public float Damage { get; private set; } = 18f;
+        [field: SerializeField] public float Damage { get; private set; } = 12f;
         [field: SerializeField, Min(0f), Tooltip("Retroceso que deja el porrazo (m/s): un paso atrás, se frena solo. El golpe se ve en la reacción del jugador.")]
         public float PushSpeed { get; private set; } = 1.2f;
 
@@ -53,5 +53,11 @@ namespace Alarma.AI.Security
         public float HitImpulse { get; private set; } = 70f;
         [field: SerializeField, Tooltip("Duración del clip de levantarse.")]
         public float GetUpSeconds { get; private set; } = 2.2f;
+        [field: SerializeField, Min(1f), Tooltip("Puñetazos seguidos que aguanta antes de caer noqueado.")]
+        public float PunchToughness { get; private set; } = 3f;
+        [field: SerializeField, Min(1f), Tooltip("Golpes acumulados (fuerza) que lo matan; tirado cada golpe vale el doble.")]
+        public float PunchLethal { get; private set; } = 8f;
+        [field: SerializeField, Min(0f), Tooltip("Segundos en el suelo tras un nocaut a puñetazos.")]
+        public float KnockoutSeconds { get; private set; } = 7f;
     }
 }

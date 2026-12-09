@@ -32,6 +32,8 @@ namespace Alarma.City.Playtest
         private readonly List<Vector3> route = new List<Vector3>();
         private int leg;
         private bool atDoor, running;
+        private float closest, stuckFor;
+        private const float StuckSeconds = 3f, AlignReach = .6f;
 
         public CarRidePose RidePose => step switch
         {
@@ -105,6 +107,8 @@ namespace Alarma.City.Playtest
             route.Clear();
             leg = 0;
             atDoor = false;
+            closest = float.PositiveInfinity;
+            stuckFor = 0f;
             Bounds body = car.BodyLocal;
             Vector3 local = car.transform.InverseTransformPoint(transform.position);
             float side = car.transform.InverseTransformDirection(car.Outward).x; // -1 o 1: lado de la puerta
@@ -139,7 +143,13 @@ namespace Alarma.City.Playtest
                 Vector3 gap = route[leg] - transform.position;
                 gap.y = 0f;
                 bool last = leg == route.Count - 1;
-                if (gap.magnitude < (last ? .2f : .35f) && !last) leg++;
+                // Algo tapa el camino (una pared, la persiana cerrada del garaje): no avanza y desiste, sin aparecer
+                // del otro lado. Solo se acomoda solo si ya está a un paso de la puerta.
+                float left = gap.magnitude;
+                if (left < closest - .05f) { closest = left; stuckFor = 0f; }
+                else stuckFor += Time.deltaTime;
+                if ((stuckFor > StuckSeconds || time >= WalkLimit) && left > AlignReach) { Abort(); return; }
+                if (left < (last ? .2f : .35f) && !last) { leg++; closest = float.PositiveInfinity; stuckFor = 0f; }
                 // Corriendo sigue corriendo hasta un paso antes de la puerta; ahí frena caminando.
                 else if (gap.magnitude >= .2f && time < WalkLimit) motor.Guide(route[leg], running && (!last || gap.magnitude > 1.2f));
                 else
@@ -199,7 +209,24 @@ namespace Alarma.City.Playtest
             if (k < 1f) return;
             car.TakeControl(input);
             view.Vehicle = car.transform;
+            FeelCrashes(car.GetComponent<CarCrash>());
             Go(Step.Drive);
+        }
+
+        // Al manejar, cada choque sacude la cámara según la fuerza y el lado del golpe.
+        private CarCrash felt;
+        private void FeelCrashes(CarCrash crashes)
+        {
+            if (felt != null) felt.Crashed -= OnCrash;
+            felt = crashes;
+            if (felt != null) felt.Crashed += OnCrash;
+        }
+
+        private void OnCrash(Vector3 point, float impact)
+        {
+            if (view == null || felt == null) return;
+            float side = Vector3.Dot(point - felt.transform.position, felt.transform.right);
+            view.Jolt(impact / 12f, side > 0f ? 1f : -1f);
         }
 
         private void ExitOpen(float k)
@@ -225,6 +252,7 @@ namespace Alarma.City.Playtest
             if (k < 1f) return;
             motor.Stand(stand, outward);
             view.Vehicle = null;
+            FeelCrashes(null);
             motor.AlignTo(new Pose(stand, Facing(-car.Outward)));
             Go(Step.ExitClose);
         }
@@ -246,7 +274,7 @@ namespace Alarma.City.Playtest
             {
                 // Cae a un costado del ladrón, un poco hacia atrás del auto.
                 Vector3 landing = car.StandPoint + car.Outward * .55f - car.transform.forward * .9f;
-                car.Occupant.PullOut(landing, transform.position, PullSeconds * .8f);
+                car.Occupant.PullOut(landing, gameObject, PullSeconds * .8f);
                 // Da un paso atrás mientras lo saca.
                 motor.AlignTo(new Pose(car.StandPoint + car.Outward * .4f, transform.rotation));
             }
@@ -273,6 +301,7 @@ namespace Alarma.City.Playtest
         private void Abort()
         {
             if (view != null) view.Vehicle = null;
+            FeelCrashes(null);
             if (car != null)
             {
                 car.Release();

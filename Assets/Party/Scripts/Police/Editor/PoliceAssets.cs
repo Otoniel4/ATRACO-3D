@@ -23,10 +23,15 @@ namespace Alarma.Police.Editor
             var root = new GameObject("Policía");
             var pool = root.AddComponent<PoliceOfficerPool>();
             pool.Configure(officers);
-            root.AddComponent<PoliceDispatcher>().Configure(EventAssets.CrimeReports(), EventAssets.PoliceResponse(), EventAssets.Wanted(),
-                settings, pool, EventAssets.Radar());
+            var dispatcher = root.AddComponent<PoliceDispatcher>();
+            dispatcher.Configure(EventAssets.CrimeReports(), EventAssets.PoliceResponse(), EventAssets.Wanted(), settings, pool, EventAssets.Radar());
+            dispatcher.UseDifficulty(EventAssets.Difficulty());
+            dispatcher.UseNotoriety(EventAssets.Notoriety());
             // Estrellas de búsqueda: suben con denuncias, alarmas y disparos.
             root.AddComponent<WantedTracker>().Configure(EventAssets.CrimeReports(), EventAssets.Noise(), EventAssets.Suspects(), EventAssets.Wanted());
+            // Zona de búsqueda y huida (como en los juegos de mundo abierto) y la policía como testigo directo.
+            root.AddComponent<WantedSearch>().Configure(EventAssets.Wanted(), EventAssets.PoliceSearch(), EventAssets.Suspects(), settings, dispatcher);
+            root.AddComponent<PoliceWitness>().Configure(EventAssets.Noise(), EventAssets.CrimeReports(), EventAssets.Wanted(), EventAssets.Suspects(), settings, dispatcher);
             return root;
         }
 

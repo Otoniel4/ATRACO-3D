@@ -19,6 +19,8 @@ namespace Alarma.Player.Items
         [SerializeField] private string id;
         [SerializeField] private string displayName;
         [SerializeField, TextArea] private string description;
+        [SerializeField, TextArea, Tooltip("Cómo se usa: teclas y sobre qué funciona. Se muestra en el inventario y la tienda.")] private string usage;
+        [SerializeField, TextArea, Tooltip("Sobre qué sirve (cajas, vitrinas, guardias...). Se muestra al equiparlo, en el inventario y en la tienda.")] private string worksOn;
         [SerializeField] private ItemCategory category;
         [SerializeField] private ItemTier tier;
         [SerializeField, Min(1), Tooltip("Cuántos caben en un espacio (bridas y granadas se apilan).")] private int maxStack = 1;
@@ -32,6 +34,8 @@ namespace Alarma.Player.Items
         public string Id => id;
         public string DisplayName => displayName;
         public string Description => description;
+        public string Usage => usage;
+        public string WorksOn => worksOn;
         public ItemCategory Category => category;
         public ItemTier Tier => tier;
         public int MaxStack => maxStack;

@@ -15,11 +15,13 @@ namespace Alarma.UI.Hud
         private static readonly Color Red = new Color32(235, 64, 64, 255), Blue = new Color32(70, 140, 255, 255);
         [SerializeField] private PoliceResponseChannel response;
         [SerializeField] private NotificationFeed feed;
+        [SerializeField] private PoliceSearchChannel search;
         private GameObject badge;
         private Image left, right;
         private Text label;
 
         public void Configure(PoliceResponseChannel channel, NotificationFeed notifications) { response = channel; feed = notifications; }
+        public void UseSearch(PoliceSearchChannel zone) => search = zone;
 
         private void Awake()
         {
@@ -39,8 +41,15 @@ namespace Alarma.UI.Hud
             badge.SetActive(false);
         }
 
-        private void OnEnable() { if (response != null) response.Raised += OnResponse; }
-        private void OnDisable() { if (response != null) response.Raised -= OnResponse; }
+        private void OnEnable() { if (response != null) response.Raised += OnResponse; if (search != null) search.Evaded += OnEvaded; }
+        private void OnDisable() { if (response != null) response.Raised -= OnResponse; if (search != null) search.Evaded -= OnEvaded; }
+
+        // Perdió a la policía: reemplaza el aviso de retirada (misma clave).
+        private void OnEvaded()
+        {
+            badge.SetActive(false);
+            feed?.Post(Key, "¡Perdiste a la policía!", "Ya no te buscan. Si llevas botín, llévalo a tu guarida para cobrarlo.", Calm, 6f);
+        }
 
         private void Update()
         {
@@ -52,6 +61,12 @@ namespace Alarma.UI.Hud
 
         private void OnResponse(PoliceResponse state)
         {
+            if (state.Phase == PoliceResponsePhase.Warning)
+            {
+                // El grito del agente: qué opciones hay (rendirse o huir) dichas en pantalla.
+                feed?.Post("policia-alto", "¡Alto, policía!", "Guarda el arma y pulsa [X] para rendirte, o huye. Arrestado pierdes el botín.", Siren, 5f);
+                return;
+            }
             badge.SetActive(state.Phase != PoliceResponsePhase.Withdrawn);
             if (state.Phase == PoliceResponsePhase.OnTheWay)
             {

@@ -98,7 +98,8 @@ namespace Alarma.Police
             if (officer.SuspectVisible) { officer.Change(new ChaseState()); return; }
             left -= dt;
             nextPoint -= dt;
-            if (left <= 0f || !officer.AnyoneAtLarge) { officer.Change(new LeaveState()); return; }
+            if (!officer.AnyoneAtLarge || (left <= 0f && !officer.CaseOpen)) { officer.Change(new LeaveState()); return; }
+            if (left <= 0f) left = officer.Settings.SearchSeconds; // con búsqueda activa, sigue revisando la zona
             if (nextPoint <= 0f || officer.DistanceTo(point) < 1f)
             {
                 Vector2 offset = Random.insideUnitCircle * officer.Settings.SearchRadius;
@@ -109,8 +110,9 @@ namespace Alarma.Police
         }
     }
 
-    // Corre tras el sospechoso con la pistola en la mano: si está derribado va a esposarlo; si lo tiene a tiro se
-    // detiene a apuntar; si lo tiene encima, lo golpea; si lo pierde de vista un rato, lo busca.
+    // Corre tras el sospechoso con la pistola en la mano: la primera vez que lo ve cerca le da la voz de alto
+    // (ConfrontState); si está derribado o rendido va a encañonarlo; si es peligroso (armado o le disparó) y lo tiene a
+    // tiro se detiene a apuntar; si lo tiene encima, lo golpea; si lo pierde de vista un rato, lo busca.
     public sealed class ChaseState : PoliceState
     {
         private float unseen;
@@ -130,8 +132,9 @@ namespace Alarma.Police
             float distance = officer.DistanceTo(officer.LastKnown);
             bool down = officer.Arrestable != null && officer.Arrestable.CanBeArrested;
             if (down && officer.SuspectVisible && distance <= officer.Settings.ArrestDistance + .4f) { officer.Change(new CoverState()); return; }
+            if (!down && officer.SuspectVisible && !officer.HasWarned && distance <= officer.Settings.WarnRange) { officer.Change(new ConfrontState()); return; }
             if (officer.CloseTarget() != null) { officer.Change(new CloseControlState()); return; }
-            if (!down && officer.SuspectVisible && distance <= officer.Settings.ShootRange) { officer.Change(new AimState()); return; }
+            if (!down && officer.SuspectVisible && distance <= officer.Settings.ShootRange && officer.MayShoot) { officer.Change(new AimState()); return; }
             if (down) { officer.Motor.MoveTowards(CoverSpot(officer), officer.Settings.RunSpeed, .5f); return; }
             officer.Motor.MoveTowards(officer.LastKnown, officer.Settings.RunSpeed);
         }
@@ -144,6 +147,39 @@ namespace Alarma.Police
             from.y = 0f;
             if (from.sqrMagnitude < .01f) from = officer.transform.forward;
             return officer.LastKnown + from.normalized * officer.Settings.ArrestDistance;
+        }
+    }
+
+    // Voz de alto: se detiene, le apunta y grita «¡Alto, policía! ¡Manos arriba!» (la central lo avisa en pantalla). Le da
+    // WarnSeconds para rendirse (X) sin disparar. Si se rinde va a encañonarlo; si saca el arma, dispara; si huye o se
+    // termina el tiempo, lo persigue (y solo le dispara si es peligroso).
+    public sealed class ConfrontState : PoliceState
+    {
+        private const float FleeMargin = 4f;
+        private float left, startDistance;
+
+        public override void Enter(PoliceOfficer officer)
+        {
+            officer.Motor.Stop();
+            officer.Body.Show(PolicePose.Apuntar);
+            officer.Sidearm.Draw();
+            officer.Sidearm.AimAt(officer.AimPoint);
+            officer.Warn();
+            left = officer.Settings.WarnSeconds * officer.WarnScale;
+            startDistance = officer.DistanceTo(officer.LastKnown);
+        }
+
+        public override void Tick(PoliceOfficer officer, float dt)
+        {
+            if (!officer.SuspectAtLarge) { officer.Change(new SearchState()); return; }
+            bool down = officer.Arrestable != null && officer.Arrestable.CanBeArrested;
+            if (down) { officer.Change(new ChaseState()); return; } // se rindió: va a encañonarlo
+            officer.Face(officer.LastKnown, dt);
+            officer.Sidearm.AimAt(officer.AimPoint);
+            if (officer.SuspectArmed && officer.SuspectVisible) { officer.Change(new AimState()); return; }
+            left -= dt;
+            bool fleeing = officer.DistanceTo(officer.LastKnown) > startDistance + FleeMargin || !officer.SuspectVisible;
+            if (left <= 0f || fleeing) officer.Change(new ChaseState());
         }
     }
 
@@ -167,7 +203,7 @@ namespace Alarma.Police
             if (!officer.SuspectAtLarge) { officer.Change(new SearchState()); return; }
             unseen = officer.SuspectVisible ? 0f : unseen + dt;
             bool down = officer.Arrestable != null && officer.Arrestable.CanBeArrested;
-            if (down || unseen > UnseenLimit || officer.DistanceTo(officer.LastKnown) > officer.Settings.ShootRange * RangeSlack)
+            if (down || !officer.MayShoot || unseen > UnseenLimit || officer.DistanceTo(officer.LastKnown) > officer.Settings.ShootRange * RangeSlack)
             {
                 officer.Change(new ChaseState());
                 return;
@@ -217,6 +253,7 @@ namespace Alarma.Police
                 var victim = Vector3.Dot(officer.transform.forward, direction.normalized) >= .7f ? officer.CloseTarget() : null;
                 if (victim != null)
                 {
+                    Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.Punch, target.transform.position + Vector3.up * 1.3f);
                     victim.TakeDamage(officer.Settings.CloseDamage, officer.gameObject);
                     if (target.TryGetComponent<IKnockable>(out var knock)) knock.Knock(direction.normalized * officer.Settings.CloseKnock);
                 }
@@ -316,6 +353,41 @@ namespace Alarma.Police
             officer.Motor.MoveAwayFrom(officer.LastKnown, officer.Settings.WalkSpeed);
             left -= dt;
             if (left <= 0f) officer.Finish();
+        }
+    }
+
+    // Aturdido por una granada aturdidora o un táser: cae sin fuerza, queda unos segundos en el piso sin ver a nadie y
+    // se levanta con su clip; después vuelve a perseguir (o a buscar si perdió al sospechoso). No muere ni pide refuerzos.
+    public sealed class StunnedState : PoliceState
+    {
+        private readonly Vector3 from;
+        private float left;
+        private bool rising;
+
+        public StunnedState(Vector3 source, float seconds) { from = source; left = seconds; }
+
+        public override void Enter(PoliceOfficer officer)
+        {
+            officer.Motor.Stop();
+            officer.Sidearm.Holster();
+            Vector3 push = officer.transform.position - from;
+            push.y = 0f;
+            push = push.sqrMagnitude > .001f ? push.normalized : -officer.transform.forward;
+            officer.Ragdoll.Fall((push + Vector3.up * .2f) * officer.Settings.HitImpulse * .25f, officer.transform.position + Vector3.up * 1.2f);
+        }
+
+        public override void Tick(PoliceOfficer officer, float dt)
+        {
+            left -= dt;
+            if (left > 0f) return;
+            if (!rising)
+            {
+                rising = true;
+                left = officer.Settings.GetUpSeconds;
+                officer.Body.Resume(officer.Ragdoll.BeginGetUp() ? PolicePose.LevantarseEspalda : PolicePose.LevantarseBoca);
+                return;
+            }
+            officer.Change(officer.SuspectAtLarge ? new ChaseState() : (PoliceState)new SearchState());
         }
     }
 }

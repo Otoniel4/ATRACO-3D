@@ -63,7 +63,7 @@ namespace Alarma.UI.Hud
 
         private void ShowMessage(string message)
         {
-            notice.text = message;
+            InlineKeys.Write(notice, message); // [E]: tecla como botón
             noticeUntil = Time.unscaledTime + NoticeSeconds;
         }
 

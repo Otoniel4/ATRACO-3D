@@ -1,0 +1,78 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4ccc0b872a795d045b321ccb74199ed1, type: 3}
+  m_Name: GuiaDeAtracos
+  m_EditorClassIdentifier: Alarma.Economy::Alarma.Economy.HeistGuide
+  stages:
+  - Title: Minimarket
+    Stars: 1
+    Tier: 0
+    HowTo: "Tu primer golpe. Compra la bolsa y la pistola en el tablero. Entra, apunta
+      al cajero con [Clic der.]: levanta las manos y no aprieta la alarma. Frente
+      a la caja, [E] saca la bolsa y mantener [E] la vac\xEDa. Amarra con bridas
+      a quien quiera llamar. Sal por donde nadie mire."
+    Police: una patrulla y dos agentes. Rompe la vista doblando esquinas y vuelve
+      a la guarida sin estrellas para cobrar.
+    Items:
+    - bolsa_botin
+    - pistola
+    - bridas
+  - Title: Supermercado
+    Stars: 2
+    Tier: 0
+    HowTo: "M\xE1s cajas y m\xE1s clientes que pueden grabarte o llamar. Si una cajera
+      te mira, la caja no se abre: intim\xEDdala apuntando, o fuerza la caja con
+      la ganz\xFAa (sin ruido) o la palanca (con ruido, pero la deja abierta). Vac\xEDa
+      varias cajas r\xE1pido: cuanto m\xE1s tardas, m\xE1s testigos."
+    Police: "dos patrullas. Te siguen si te ven, pero no te embisten todav\xEDa."
+    Items:
+    - ganzua
+    - palanca
+  - Title: "Joyer\xEDa"
+    Stars: 3
+    Tier: 1
+    HowTo: "Vitrinas y un guardia con porra. El cortavidrios o la ganz\xFAa abren
+      una vitrina sin ruido; la palanca o un disparo rompen el vidrio y salta la
+      alarma. Al guardia lo derriban el t\xE1ser o tres golpes seguidos con las manos
+      vac\xEDas [Clic izq.], o ap\xFAntale de cerca. La caja fuerte se abre con el
+      taladro o con el c\xF3digo de una nota. El humo tapa la vista de todos para
+      escapar."
+    Police: "llegan r\xE1pido, dan menos tiempo tras el \xAB\xA1Alto!\xBB y, si huyes
+      en auto, te embisten para hacerte girar."
+    Items:
+    - cortavidrios
+    - taser
+    - taladro
+    - hackeo
+    - humo
+    - escopeta
+  - Title: Banco
+    Stars: 4
+    Tier: 2
+    HowTo: "El golpe grande. El EMP apaga c\xE1maras y alarma un rato; la granada
+      aturdidora tumba a los guardias de una vez. La b\xF3veda se abre con termita.
+      Planea la salida antes de entrar: el gancho sube a los techos y un auto esperando
+      ayuda a escapar."
+    Police: 'muchas patrullas que te cortan el paso y chocan fuerte contra tu auto.
+      Ni pienses en pelear: huye.'
+    Items:
+    - emp
+    - aturdidora
+    - termita
+    - gancho
+    - rifle
+  footer: "Cada atraco exitoso sube la notoriedad de la banda: el siguiente da m\xE1s
+    estrellas y trae m\xE1s polic\xEDa, pero el reducidor paga m\xE1s.\n\nSolo cobras
+    al entrar a la guarida con la bolsa y sin estrellas. Si te arrestan, pierdes
+    el bot\xEDn y la banda paga la fianza.\n\nEn el minimapa, cada polic\xEDa tiene
+    un cono: si entras en \xE9l te ve (se pone rojo). Escapa por fuera de los conos
+    y del c\xEDrculo de b\xFAsqueda."

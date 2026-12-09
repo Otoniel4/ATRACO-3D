@@ -5,7 +5,7 @@ using UnityEngine;
 
 namespace Alarma.Heist.Loot
 {
-    // La bolsa de botín del jugador. Es parte de su equipo desde el inicio («Owned») y solo sirve para robar si está en
+    // La bolsa de botín del jugador. Se compra en la tienda (al empezar no se tiene: «startsOwned») y solo sirve para robar si está en
     // la mano («Ready»: elegida en la barra rápida; lo decide quien conoce el inventario). Suma lo robado, lo frena con
     // botín adentro (ISpeedModifier) y, llena, lo delata ante cámaras y guardias (IConspicuous). Con G, si está en la
     // mano, sale lanzada con todo lo que lleva y queda en el piso para recogerla. Dónde se ve lo decide otra pieza que
@@ -14,6 +14,7 @@ namespace Alarma.Heist.Loot
     {
         [SerializeField] private LootSettings settings;
         [SerializeField, Tooltip("Modelo de la bolsa (Prop_LootBag), para la que queda en el piso al lanzarla.")] private GameObject model;
+        [SerializeField, Tooltip("Falso: el jugador empieza sin bolsa y la compra en la tienda.")] private bool startsOwned = true;
 
         private readonly LootLedger ledger = new LootLedger();
         public int Value => ledger.Value;
@@ -22,6 +23,8 @@ namespace Alarma.Heist.Loot
         // La tiene en la mano, lista para meter botín.
         public bool Ready { get; set; }
         public bool HasLoot => Owned && Value > 0;
+        // La lanzó y quedó en el piso (distinto de no haberla comprado nunca).
+        public bool Thrown { get; private set; }
         public float SpeedMultiplier => HasLoot ? settings.BagSpeed : 1f;
         public bool Conspicuous => HasLoot;
         // El último aumento vino de recoger una bolsa del piso (no es botín nuevo).
@@ -29,19 +32,41 @@ namespace Alarma.Heist.Loot
         // Cambió lo que lleva o si la tiene. Lo oyen el HUD, el inventario y la vista de la bolsa.
         public event Action<int> Changed;
 
-        public void Configure(LootSettings lootSettings, GameObject bagModel) { settings = lootSettings; model = bagModel; }
+        public void Configure(LootSettings lootSettings, GameObject bagModel, bool owned = true)
+        {
+            settings = lootSettings; model = bagModel; startsOwned = owned;
+        }
+
+        private void Awake() => Owned = startsOwned;
+
+        // Compró una bolsa (o la recuperó del guardado): ya puede robar. Una bolsa nueva viene vacía.
+        public void Acquire()
+        {
+            if (Owned) return;
+            Owned = true;
+            Thrown = false;
+            LastWasPickup = false;
+            Changed?.Invoke(Value);
+        }
 
         // ¿Quien interactúa tiene la bolsa en la mano? Lo preguntan la caja, la vitrina y la caja fuerte.
         public static bool ReadyOn(GameObject who) => who != null && who.TryGetComponent(out LootBag bag) && bag.Owned && bag.Ready;
 
-        public const string NeedBag = "Equipa la bolsa de botín (inventario) para robar";
+        // Al pulsar E se saca sola (ReviewLootBagItem); sin bolsa (la lanzó o no la compró), hay que conseguirla.
+        public const string NeedBag = "Sacar la bolsa de botín";
+        public const string NoBag = "Necesitas una bolsa de botín: cómprala en el tablero EL GOLPE de tu guarida";
+
+        // Qué le falta a quien quiere robar: sacar la bolsa (la tiene) o conseguirla (no tiene ninguna).
+        public static string Missing(GameObject who) => who != null && who.TryGetComponent(out LootBag bag) && bag.Owned ? NeedBag : NoBag;
 
         // Botín robado en «origin» (null: local sin registro, cuenta como chico y limpio).
         public void Add(int amount, HeistPlace origin)
         {
             if (amount <= 0 || !Owned) return;
             LastWasPickup = false;
+            origin?.Robbed();
             ledger.Add(origin != null ? origin.Kind : "minimarket", amount, origin != null ? origin.Probe() : null);
+            Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.Cash);
             Changed?.Invoke(Value);
         }
 
@@ -65,6 +90,7 @@ namespace Alarma.Heist.Loot
         public void PickUp(IEnumerable<LootLedger.Entry> lots)
         {
             Owned = true;
+            Thrown = false;
             LastWasPickup = true;
             ledger.AddEntries(lots);
             Changed?.Invoke(Value);
@@ -80,6 +106,7 @@ namespace Alarma.Heist.Loot
             Vector3 start = transform.position + Vector3.up * 1.2f + flat * .55f;
             DroppedLootBag.Spawn(model, start, (flat + Vector3.up * .35f).normalized * settings.ThrowSpeed, ledger.TakeEntries());
             Owned = false;
+            Thrown = true;
             Ready = false;
             Changed?.Invoke(0);
             return true;

@@ -10,9 +10,10 @@ namespace Alarma.Player.Items
     // Las armas con cargador (IMagazine) gastan una bala por disparo; vacías no disparan y R (o intentar disparar sin
     // balas) recarga desde la reserva. Las balas las guarda AmmoPouch.
     [DefaultExecutionOrder(80)]
-    public sealed class ItemUser : MonoBehaviour, IArmed
+    public sealed class ItemUser : MonoBehaviour, IArmed, IWeaponPosture
     {
         private const float AimSpeed = 7f;
+        private const float DrawSeconds = .6f; // dura «sacar el arma» después de que llega a la mano
         [SerializeField] private PlayerInventory owner;
         [SerializeField] private HeldItemView view;
         [SerializeField, Tooltip("Componente que implementa IItemControls.")] private MonoBehaviour controlsSource;
@@ -30,6 +31,8 @@ namespace Alarma.Player.Items
         private ItemDefinition reloadingItem;
         private ReloadMotion reloadMotion;
         private float reloadTime;
+        private ItemDefinition drawnItem; // arma de fuego que ya se sacó (para no repetir el gesto)
+        private float drawTime = 1f;
 
         // Balas de cada arma del jugador.
         public AmmoPouch Ammo { get; } = new AmmoPouch();
@@ -52,9 +55,39 @@ namespace Alarma.Player.Items
         public bool HoldsStill => running != null && running.FullBody;
         // El objetivo pidió dónde pararse antes de usarlo (bridas): lo atiende quien mueve al jugador.
         public event Action<Pose> PlacementRequested;
+        // El gancho pide subir hasta un borde alto: lo atiende quien mueve al jugador.
+        public event Action<Pose> ClimbRequested;
         public bool HoldingFirearm => view != null && view.Ready && view.HeldItem.Action != null && view.HeldItem.Action.CanAim;
         // Arma a la vista: los civiles rendidos esperan más para escapar mientras siga en la mano.
         public bool WeaponDrawn => HoldingFirearm;
+        // Postura del cuerpo con el arma (clips de Mixamo): ninguna durante una acción de cuerpo completo; al recargar y
+        // justo después de sacarla, su gesto propio.
+        public WeaponPosture Posture
+        {
+            get
+            {
+                if (!HoldingFirearm || (running != null && running.FullBody)) return WeaponPosture.None;
+                bool longGun = view.HeldItem.HoldStyle == HoldStyle.Long;
+                if (Reloading) return longGun ? WeaponPosture.LongReload : WeaponPosture.PistolReload;
+                bool aimed = aim > .5f;
+                if (drawTime < 1f && !aimed) return longGun ? WeaponPosture.LongDraw : WeaponPosture.PistolDraw;
+                return longGun
+                    ? aimed ? WeaponPosture.LongAim : WeaponPosture.LongReady
+                    : aimed ? WeaponPosture.PistolAim : WeaponPosture.PistolReady;
+            }
+        }
+        public float PostureTime => Reloading ? ReloadProgress : drawTime < 1f ? drawTime : 0f;
+
+        // Cada arma de fuego que llega a la mano empieza el gesto de sacarla una sola vez; se olvida al cambiar de objeto
+        // o guardarlo (no cuando la mano se ocupa un momento, como al abrir una puerta: ahí no se repite el gesto).
+        private void TrackDraw()
+        {
+            var item = view != null ? view.HeldItem : null;
+            if (item == null || item.Action == null || !item.Action.CanAim) { drawnItem = null; drawTime = 1f; return; }
+            if (!HoldingFirearm) return;
+            if (item != drawnItem) { drawnItem = item; drawTime = 0f; }
+            drawTime = Mathf.Min(1f, drawTime + Time.deltaTime / DrawSeconds);
+        }
         public event Action<string> Feedback;
 
         public void Configure(PlayerInventory playerInventory, HeldItemView heldView, IItemControls input, Transform camera)
@@ -76,6 +109,7 @@ namespace Alarma.Player.Items
 
         private void Update()
         {
+            TrackDraw();
             var item = view.HeldItem;
             var action = item != null ? item.Action : null;
             bool ready = view.Ready && action != null;
@@ -120,7 +154,7 @@ namespace Alarma.Player.Items
             if (controls.UsePressed)
             {
                 if (Ammo.CanReload(item, gun)) StartReload(item, gun);
-                else Feedback?.Invoke("Sin balas");
+                else { Feedback?.Invoke("Sin balas"); Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.EmptyClick, transform.position); }
             }
             return false;
         }
@@ -135,6 +169,7 @@ namespace Alarma.Player.Items
             reloading = gun; reloadingItem = item; reloadTime = 0f;
             reloadMotion = context != null ? new ReloadMotion(context) : null;
             Feedback?.Invoke("Recargando…");
+            Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.Reload, transform.position);
         }
 
         // Cambia el cargador (ReloadMotion: lo saca, trae otro y tira de la corredera); al terminar pasan las balas.
@@ -177,6 +212,7 @@ namespace Alarma.Player.Items
             Feedback = message => { if (!string.IsNullOrEmpty(message)) Feedback?.Invoke(message); },
             HideModel = view.HideModel,
             PlaceUser = pose => PlacementRequested?.Invoke(pose),
+            Climb = pose => ClimbRequested?.Invoke(pose),
         };
 
         private Ray AimRay()

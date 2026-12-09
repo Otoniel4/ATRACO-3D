@@ -6,7 +6,7 @@ using Alarma.AI.CityLife;
 
 namespace Alarma.AI.Reactions
 {
-    public enum ReactionState { Cowering, Surrendered, OfferingWrists, Tied, Fleeing, Recording, Stunned, GettingUp, Leaving, Startled, SneakRecording, Dead }
+    public enum ReactionState { Cowering, Surrendered, OfferingWrists, Tied, Fleeing, Recording, Stunned, GettingUp, Leaving, Startled, SneakRecording, Dead, Staggered, Fighting }
 
     // Cerebro del doble de reacción de un civil (Task 13 y parte de Task 18), con una máquina de estados:
     // - Oye un disparo o el grito de alguien a quien le apuntan: pierde valentía; si queda con poca se agacha pidiendo
@@ -28,9 +28,9 @@ namespace Alarma.AI.Reactions
     //   fondo o la amenaza le tapa la salida, no corre: se queda agachado hasta que la amenaza se vaya.
     // Percepción (ruido, mira, golpes), decisión (aquí), movimiento (NpcFleeMotor), postura (NpcReactionAnimator) y
     // caída (NpcRagdoll) están separados.
-    public sealed class NpcReactions : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IUseAnchor, IVigilant
+    public sealed class NpcReactions : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IUseAnchor, IVigilant, IDescribable, IStrikeable, IProvokable
     {
-        private const string ZipTies = "bridas", Taser = "taser";
+        private const string ZipTies = "bridas", Taser = "taser", FlashBang = "aturdidora";
         private const float OfferSeconds = 4f, LeaveSeconds = 25f;
         [SerializeField] private NpcReactionSettings settings;
         [SerializeField] private NoiseChannel noise;
@@ -45,6 +45,7 @@ namespace Alarma.AI.Reactions
         private Vector3 threatPoint;
         private float timer, call, callSeconds;
         private bool reported;
+        private bool sawWeapon;    // oyó un disparo o una explosión, o le apuntaron: no fue solo una pelea a puños
         private IArmed armedThreat;
         private bool tiedBeforeFall;
         private bool filmsOutside; // estaba dentro de un local: grabará cuando ya esté en la calle
@@ -53,6 +54,14 @@ namespace Alarma.AI.Reactions
         private bool willFilm;     // después de la sorpresa graba (si no, huye)
         private float distracted;  // segundos seguidos sin que la amenaza lo mire
         private bool trapped;      // no encontró por dónde irse: sigue agachado mientras la amenaza ande cerca
+        // Pelea a puños: aguante, si se defiende (se decide al primer golpe) y su golpe en curso.
+        private StrikeTally punches;
+        private BeatingTally beating;
+        private bool? fighter;
+        private bool punchLanded;
+        private float punchTime = float.PositiveInfinity, nextPunch;
+        private ReactionPose punchPose;
+        private const float PunchDuration = .55f, PunchContact = .45f, FightReach = 1.15f, FightClose = .82f, GuardWalkRange = 2.6f;
 
         public ReactionState State { get; private set; } = ReactionState.Leaving;
         // El doble aparece porque la persona se asustó: ya no vigila su mostrador.
@@ -94,8 +103,9 @@ namespace Alarma.AI.Reactions
             float distance = Vector3.Distance(sound.Position, transform.position);
             float radius = NoiseReach.RadiusAt(sound, transform.position); // con una pared en medio llega menos o nada
             if (distance > radius || State == ReactionState.Dead || State == ReactionState.Tied || State == ReactionState.Stunned
-                || State == ReactionState.GettingUp) return;
+                || State == ReactionState.GettingUp || State == ReactionState.Staggered || State == ReactionState.Fighting) return;
             bravery.Frighten(NpcBravery.FearAt(distance, radius, sound.Kind == NoiseKind.Scream ? settings.AimFear : settings.GunshotFear));
+            if (sound.Kind is NoiseKind.Gunshot or NoiseKind.Explosion) sawWeapon = true;
             threatPoint = sound.Position;
             if (sound.Source != null) threat = sound.Source.transform;
             if (State == ReactionState.Surrendered || State == ReactionState.OfferingWrists) return; // ya está rendido
@@ -124,6 +134,7 @@ namespace Alarma.AI.Reactions
             threat = instigator.transform;
             threatPoint = threat.position;
             armedThreat = instigator.GetComponentInParent<IArmed>();
+            sawWeapon = true; // le apuntaron con un arma
             bravery.Frighten(settings.AimFear);
             if (State == ReactionState.Tied || State == ReactionState.Stunned || State == ReactionState.GettingUp
                 || State == ReactionState.OfferingWrists || State == ReactionState.Surrendered) return;
@@ -155,15 +166,61 @@ namespace Alarma.AI.Reactions
             timer = Random.Range(settings.CorpseSeconds.x, settings.CorpseSeconds.y);
         }
 
+        // Se le plantan en guardia: el que se defiende se pone en guardia y pelea; el resto se aleja (el personal se agacha).
+        public void Provoke(GameObject instigator)
+        {
+            if (instigator == null || State is ReactionState.Dead or ReactionState.Tied or ReactionState.Stunned or ReactionState.GettingUp
+                or ReactionState.OfferingWrists or ReactionState.Surrendered or ReactionState.Staggered or ReactionState.Fighting) return;
+            threat = instigator.transform;
+            threatPoint = threat.position;
+            fighter ??= !staff && Random.value < settings.FightBackChance;
+            if (phone != null && State is ReactionState.Recording or ReactionState.SneakRecording) phone.Stow(false);
+            if (fighter == true && body.CanShow(ReactionPose.Guardia)) Enter(ReactionState.Fighting);
+            else if (State != ReactionState.Fleeing) Enter(staff ? ReactionState.Cowering : ReactionState.Leaving);
+        }
+
+        // Un golpe lo hace retroceder tambaleándose (clip real); varios seguidos lo tumban unos segundos. Al primero decide
+        // si se defiende a puños o huye. Amarrado, aturdido o sin poses de pelea, cae al primer golpe como antes.
+        public void Strike(float force, GameObject attacker, Vector3 point)
+        {
+            if (State == ReactionState.Dead) return;
+            bool helpless = State is ReactionState.Tied or ReactionState.Stunned or ReactionState.GettingUp or ReactionState.OfferingWrists;
+            // Muchos golpes lo matan (el cuerpo queda y después desaparece; el barrio trae otra persona).
+            if (beating.Hit(force, settings.PunchLethal, State is ReactionState.Stunned or ReactionState.GettingUp))
+            {
+                TakeDamage(0f, attacker);
+                return;
+            }
+            if (helpless || !body.CanShow(ReactionPose.Golpeado) || punches.Hit(force, settings.PunchToughness))
+            {
+                Stun(attacker, settings.HitImpulse * .22f * force, settings.PunchSeconds);
+                return;
+            }
+            if (attacker != null) threat = attacker.transform;
+            fighter ??= !staff && Random.value < settings.FightBackChance;
+            if (phone != null && State is ReactionState.Recording or ReactionState.SneakRecording) phone.Stow(false);
+            State = ReactionState.Staggered;
+            motor.FaceTarget = threat; // retrocede de espaldas, mirando a quien le pegó (no se da vuelta)
+            timer = settings.StaggerSeconds;
+            punchTime = float.PositiveInfinity; // su golpe se corta
+            motor.MoveAwayFrom(ThreatPosition, settings.StaggerSpeed);
+            body.Show(point.y - transform.position.y > 1.45f ? ReactionPose.GolpeadoCabeza : ReactionPose.Golpeado);
+        }
+
+        public string DescribeTitle => staff ? "Empleado" : "Persona";
+
+        public string Describe(GameObject viewer) => CivilianText.For(State, staff);
+
         public bool Accepts(string itemId)
             => State == ReactionState.Dead ? false
-             : itemId == Taser ? State != ReactionState.Stunned
+             : itemId == Taser || itemId == FlashBang ? State != ReactionState.Stunned
              : itemId == ZipTies && (State == ReactionState.Surrendered || State == ReactionState.Cowering || State == ReactionState.OfferingWrists);
 
         public string UseItem(string itemId, GameObject user)
         {
             if (!Accepts(itemId)) return itemId == ZipTies ? "Tiene que estar rendido para amarrarlo" : "";
             if (itemId == Taser) { Stun(user, settings.HitImpulse * .3f, settings.TaserSeconds); return "Aturdido con el táser"; }
+            if (itemId == FlashBang) { Stun(user, settings.HitImpulse * .15f, settings.TaserSeconds); return "Aturdido"; }
             Enter(ReactionState.Tied);
             return "Amarrado";
         }
@@ -227,6 +284,8 @@ namespace Alarma.AI.Reactions
             bool filming = State == ReactionState.Recording || State == ReactionState.SneakRecording;
             if (filming && next != State && phone != null) phone.Stow(completedCall);
             State = next;
+            // Peleando, mira siempre a su rival aunque se acerque o retroceda.
+            motor.FaceTarget = next == ReactionState.Fighting ? threat : null;
             switch (next)
             {
                 case ReactionState.Cowering:
@@ -257,7 +316,63 @@ namespace Alarma.AI.Reactions
                 case ReactionState.Leaving:
                     motor.MoveAwayFrom(ThreatPosition, settings.WalkSpeed); body.Show(ReactionPose.Caminar); timer = LeaveSeconds;
                     break;
+                case ReactionState.Fighting:
+                    motor.Stop(); body.Show(ReactionPose.Guardia); timer = settings.FightSeconds;
+                    nextPunch = Time.time + Random.Range(.3f, .7f);
+                    break;
             }
+        }
+
+        // Se defiende: se acerca en guardia, tira jab o cross de cerca y le pega al jugador (IStrikeable) en el contacto.
+        // Se va si el otro saca un arma, se aleja o pasa el tiempo.
+        private void Fight(float dt)
+        {
+            if (threat == null || timer <= 0f || !Near(12f)) { Enter(ReactionState.Leaving); return; }
+            if (threat.TryGetComponent(out IArmed armed) && armed.WeaponDrawn) { Enter(ReactionState.Fleeing); return; }
+            Face(ThreatPosition, dt * 2f);
+            float distance = Vector3.Distance(new Vector3(threat.position.x, 0f, threat.position.z), new Vector3(transform.position.x, 0f, transform.position.z));
+            if (punchTime < PunchDuration)
+            {
+                punchTime += dt;
+                if (!punchLanded && punchTime >= PunchDuration * PunchContact)
+                {
+                    punchLanded = true;
+                    var victim = threat.GetComponentInParent<IStrikeable>();
+                    float height = punchPose == ReactionPose.PunoJab ? 1.6f : 1.3f; // el jab a la cara, el cross al pecho
+                    Vector3 aim = threat.position - transform.position;
+                    aim.y = 0f;
+                    if (victim != null && distance <= FightReach && Vector3.Angle(transform.forward, aim) < 45f) // de frente y a un brazo
+                        victim.Strike(settings.FightPunchForce, gameObject, threat.position + Vector3.up * height);
+                }
+                if (punchTime >= PunchDuration) body.Show(ReactionPose.Guardia);
+                return;
+            }
+            if (distance > FightClose)
+            {
+                // Lejos camina; ya cerca se acerca en guardia, con los puños arriba.
+                bool close = distance < GuardWalkRange;
+                motor.MoveTowards(threat.position, settings.WalkSpeed * (close ? .9f : 1.4f), FightClose * .9f);
+                body.Show(close ? ReactionPose.Guardia : ReactionPose.Caminar);
+                return;
+            }
+            motor.Stop();
+            body.Show(ReactionPose.Guardia);
+            // Solo pega de frente: si todavía está girando hacia él, espera a tenerlo delante.
+            Vector3 toThreat = threat.position - transform.position;
+            toThreat.y = 0f;
+            if (Time.time < nextPunch || Vector3.Angle(transform.forward, toThreat) > 20f) return;
+            punchPose = Random.value < .55f ? ReactionPose.PunoJab : ReactionPose.PunoCross;
+            punchTime = 0f;
+            punchLanded = false;
+            nextPunch = Time.time + Random.Range(settings.FightPunchEvery.x, settings.FightPunchEvery.y);
+            body.Show(punchPose);
+        }
+
+        // Lo que denuncia: si vio un arma (o la oyó), un delito; si solo vio golpes de puño, una pelea (1 estrella como mucho).
+        private CrimeReportSource ReportKind()
+        {
+            bool armedNow = threat != null && threat.TryGetComponent(out IArmed weapon) && weapon.WeaponDrawn;
+            return sawWeapon || armedNow ? CrimeReportSource.Witness : CrimeReportSource.Fight;
         }
 
         private bool SeesThreat() => Sightline.Clear(transform.position + Vector3.up * 1.5f, ThreatPosition + Vector3.up * 1.2f);
@@ -290,7 +405,7 @@ namespace Alarma.AI.Reactions
                     if (phone != null) phone.Show(call, false);
                     if (call < 1f) break;
                     reported = true;
-                    if (reports != null) reports.Raise(ThreatPosition, gameObject);
+                    if (reports != null) reports.Raise(ThreatPosition, gameObject, ReportKind());
                     Enter(ReactionState.Cowering);
                     break;
                 case ReactionState.Surrendered:
@@ -333,8 +448,17 @@ namespace Alarma.AI.Reactions
                     body.Show(call < settings.FilmShare ? ReactionPose.Grabar : ReactionPose.Llamar);
                     if (call < 1f) break; // la denuncia sale solo con la barra llena: si lo matan antes, no llama
                     reported = true;
-                    if (reports != null) reports.Raise(ThreatPosition, gameObject);
+                    if (reports != null) reports.Raise(ThreatPosition, gameObject, ReportKind());
                     Enter(staff ? ReactionState.Cowering : ReactionState.Fleeing, completedCall: true);
+                    break;
+                case ReactionState.Staggered:
+                    if (timer > 0f) break;
+                    motor.Stop();
+                    bool armedThreatNow = threat != null && threat.TryGetComponent(out IArmed weapon) && weapon.WeaponDrawn;
+                    Enter(fighter == true && !armedThreatNow && body.CanShow(ReactionPose.PunoJab) ? ReactionState.Fighting : ReactionState.Fleeing);
+                    break;
+                case ReactionState.Fighting:
+                    Fight(dt);
                     break;
                 case ReactionState.Stunned:
                     if (timer > 0f) break;

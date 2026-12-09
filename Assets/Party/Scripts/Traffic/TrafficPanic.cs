@@ -59,7 +59,7 @@ namespace Alarma.Traffic
 
         private void Heard(NoiseEvent heard)
         {
-            if (settings == null || abandoned || !car.enabled) return;
+            if (settings == null || abandoned || !car.enabled || !heard.Reaches(transform.position)) return;
             if (heard.Kind != NoiseKind.Gunshot && heard.Kind != NoiseKind.Explosion) return;
             float reach = Mathf.Min(settings.Radius, heard.Radius);
             if ((heard.Position - transform.position).sqrMagnitude > reach * reach) return;

@@ -9,8 +9,8 @@ namespace Alarma.Vehicles
         bool Present { get; }
         // Dónde lo agarra el ladrón (el pecho).
         Vector3 GrabPoint { get; }
-        // Lo sacan por la puerta hasta «outside» en «seconds» segundos, tirado por el ladrón que está en «thief».
-        // Después se las arregla solo (huye).
-        void PullOut(Vector3 outside, Vector3 thief, float seconds);
+        // Lo sacan por la puerta hasta «outside» en «seconds» segundos, tirado por el ladrón «thief».
+        // Grita (lo oyen la gente y la policía cerca) y después se las arregla solo (huye).
+        void PullOut(Vector3 outside, GameObject thief, float seconds);
     }
 }

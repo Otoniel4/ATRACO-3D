@@ -4,7 +4,8 @@ using UnityEngine;
 
 namespace Alarma.AI.Reactions
 {
-    public enum ReactionPose { Quieto = 0, Correr = 1, Caminar = 2, Suplicar = 3, Rendido = 4, Amarrado = 5, LevantarseEspalda = 6, LevantarseBoca = 7, Grabar = 8, Llamar = 9, Sorprendido = 10, GrabarAgachado = 11, Arrodillarse = 12 }
+    public enum ReactionPose { Quieto = 0, Correr = 1, Caminar = 2, Suplicar = 3, Rendido = 4, Amarrado = 5, LevantarseEspalda = 6, LevantarseBoca = 7, Grabar = 8, Llamar = 9, Sorprendido = 10, GrabarAgachado = 11, Arrodillarse = 12,
+        Golpeado = 13, GolpeadoCabeza = 14, Guardia = 15, PunoJab = 16, PunoCross = 17 }
 
     // Resuelve la pose antes de que el ragdoll mezcle su recuperación.
     [DefaultExecutionOrder(180)]
@@ -73,11 +74,18 @@ namespace Alarma.AI.Reactions
             rightArm?.Fingers.Restore();
         }
 
+        // Tiene esa pose en su biblioteca (los civiles hechos antes de las poses de pelea no las traen).
+        public bool CanShow(ReactionPose pose) => locomotion ? reactions != null && reactions.TryGet(pose, out _) : false;
+
+        // Golpes dados y recibidos: pedirlos otra vez los vuelve a empezar.
+        private static bool Repeats(ReactionPose pose)
+            => pose is ReactionPose.Golpeado or ReactionPose.GolpeadoCabeza or ReactionPose.PunoJab or ReactionPose.PunoCross;
+
         public void Show(ReactionPose pose)
         {
             if (locomotion)
             {
-                if (pose == current) return;
+                if (pose == current && !Repeats(pose)) return;
                 reactionStart = 0f;
                 if (pose == ReactionPose.Rendido && reactions.TryGet(ReactionPose.Arrodillarse, out var descent))
                 {
@@ -135,14 +143,17 @@ namespace Alarma.AI.Reactions
             }, reactionStart);
             elapsed += Time.deltaTime;
             bool recovering = current is ReactionPose.LevantarseEspalda or ReactionPose.LevantarseBoca;
+            delta.y = 0f;
+            float moved = Time.deltaTime > 0f && delta.sqrMagnitude <= .36f ? Mathf.Min(delta.magnitude / Time.deltaTime, 5.5f) : 0f;
+            // En guardia y moviéndose: las piernas caminan y arriba se mantiene la guardia (no se desliza quieto).
+            bool guardWalk = current == ReactionPose.Guardia && moved > .2f && reactions.TryGet(ReactionPose.Guardia, out _);
             bool travelling = current is ReactionPose.Correr or ReactionPose.Caminar;
             float speed = 0f;
-            if (travelling)
+            if (travelling || guardWalk)
             {
-                delta.y = 0f;
-                speed = Time.deltaTime > 0f && delta.sqrMagnitude <= .36f
-                    ? Mathf.Min(delta.magnitude / Time.deltaTime, 5.5f) : 0f;
+                speed = moved;
                 locomotion.Travel(speed, current == ReactionPose.Correr);
+                if (guardWalk) { var guardClip = reactions.Get(ReactionPose.Guardia); locomotion.SampleUpper(guardClip, Mathf.Repeat(elapsed / Mathf.Max(.1f, guardClip.Duration), 1f)); }
             }
             else if (current == ReactionPose.Quieto) locomotion.SampleIdle();
             else
@@ -180,8 +191,10 @@ namespace Alarma.AI.Reactions
             }
             float duration = recovering ? Mathf.Max(.01f, getUpSeconds) : clip.Duration;
             float phase = clipTime / duration;
-            locomotion.Sample(clip, recovering || current == ReactionPose.Sorprendido
-                ? Mathf.Clamp01(phase) : Mathf.Repeat(phase, 1f));
+            // Los que pasan una vez (sorpresa, golpe recibido, puñetazo) se quedan en el último cuadro; el resto se repite.
+            bool once = recovering || current is ReactionPose.Sorprendido or ReactionPose.Golpeado or ReactionPose.GolpeadoCabeza
+                or ReactionPose.PunoJab or ReactionPose.PunoCross;
+            locomotion.Sample(clip, once ? Mathf.Clamp01(phase) : Mathf.Repeat(phase, 1f));
         }
 
         private void ApplyCallGesture(PhoneCapture.Sample gesture, float weight)
