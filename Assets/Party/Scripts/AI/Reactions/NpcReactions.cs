@@ -163,6 +163,7 @@ namespace Alarma.AI.Reactions
             if (State == ReactionState.Dead) return;
             Knock(instigator, settings.HitImpulse);
             State = ReactionState.Dead;
+            Casualties.Report(CasualtyKind.Civilian, instigator);
             timer = Random.Range(settings.CorpseSeconds.x, settings.CorpseSeconds.y);
         }
 

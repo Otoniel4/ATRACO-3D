@@ -87,7 +87,7 @@ namespace Alarma.City.Playtest.Editor
             new GameObject("Ajustes del juego").AddComponent<GameSettingsApplier>().Configure(settings);
             var pause=new GameObject("Menú de pausa").AddComponent<PauseMenuScreen>();pause.Configure(settings, artCredit);
             var mapObject=new GameObject("Mapa y minimapa");
-            var screen=mapObject.AddComponent<CityMapScreen>();screen.Configure(map,rig.Player.transform,EventAssets.Radar());
+            var screen=mapObject.AddComponent<CityMapScreen>();screen.Configure(map,rig.Player.transform,EventAssets.Radar());screen.UseSearch(EventAssets.PoliceSearch());
             var minimap=mapObject.AddComponent<CityMinimap>();minimap.Configure(map,rig.Player.transform,EventAssets.Radar());minimap.UseSearch(EventAssets.PoliceSearch());
             var items=new GameObject("Inventario");rig.Hud=items;
             var hotbar=items.AddComponent<HotbarView>();hotbar.Configure(rig.Inventory,rig.Items,rig.Interaction);

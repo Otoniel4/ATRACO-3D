@@ -156,6 +156,7 @@ namespace Alarma.Police
             if (beating.Hit(force, settings.PunchLethal, Stunned))
             {
                 Change(new DeadState(attacker != null ? attacker.transform.position : transform.position - transform.forward));
+                Casualties.Report(CasualtyKind.Officer, attacker);
                 Killed?.Invoke(this);
                 return;
             }
@@ -176,13 +177,14 @@ namespace Alarma.Police
             Hostile = true; // le dispararon: desde ahora responde con fuego
             if (vitality != null && !vitality.Hit(amount, point, out _)) return;
             Change(new DeadState(instigator != null ? instigator.transform.position : transform.position - transform.forward));
+            Casualties.Report(CasualtyKind.Officer, instigator);
             Killed?.Invoke(this);
         }
 
         private void Update()
         {
             if (state == null) return;
-            if (!Stunned && Time.time >= nextLook) { nextLook = Time.time + LookInterval; Look(); }
+            if (!Stunned && Time.time >= nextLook) { nextLook = Time.time + LookInterval; Look(); SuspectDriving = DrivingNow(); }
             else if (Stunned) SuspectVisible = false; // aturdido no ve a nadie
             state.Tick(this, Time.deltaTime);
         }
@@ -248,8 +250,24 @@ namespace Alarma.Police
             }
         }
 
-        // Dispara solo a quien es peligroso (armado o le disparó) y sigue de pie.
-        public bool MayShoot => Hostile || SuspectArmed;
+        // Dispara solo a quien es peligroso (armado o le disparó) o a quien escapa manejando (al auto, para detenerlo).
+        public bool MayShoot => Hostile || SuspectArmed || (SuspectDriving && SuspectVisible);
+
+        // El sospechoso va manejando: no sirve darle la voz de alto, se le dispara al auto. Se revisa al mirar.
+        public bool SuspectDriving { get; private set; }
+        private static readonly Collider[] nearCars = new Collider[8];
+
+        private bool DrivingNow()
+        {
+            if (Suspect == null) return false;
+            int count = Physics.OverlapSphereNonAlloc(Suspect.transform.position + Vector3.up * .8f, 1.5f, nearCars, 1 << 28, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < count; i++)
+            {
+                var car = nearCars[i].GetComponentInParent<Alarma.Vehicles.DrivableCar>();
+                if (car != null && car.Driven) return true;
+            }
+            return false;
+        }
 
         private void SetSuspect(GameObject suspect)
         {

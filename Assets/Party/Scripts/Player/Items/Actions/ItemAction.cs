@@ -49,6 +49,7 @@ namespace Alarma.Player.Items
         public Ray Aim;
         public Vector3 Forward;        // hacia dónde apunta el objeto en la mano (cañón, broca)
         public float Aiming;           // 0 a la cadera, 1 apuntando con clic derecho
+        public float Moving;           // 0 quieto, 1 corriendo: moverse abre la dispersión
         public LayerMask HitMask;
         public Func<bool> Consume;     // gasta una unidad del objeto en la mano
         public Action<string> Feedback;
@@ -131,6 +132,8 @@ namespace Alarma.Player.Items
         public bool FullBody => fullBody;
         // Solo las armas se apuntan con clic derecho.
         public virtual bool CanAim => false;
+        // Dispersión en grados según cuánto se apunta (0–1) y cuánto se mueve (0–1); la mira la muestra abierta o cerrada.
+        public virtual float Spread(float aiming, float moving) => 0f;
 
         public ActionPose Evaluate(float t)
         {

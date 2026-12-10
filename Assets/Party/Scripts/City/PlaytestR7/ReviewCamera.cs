@@ -19,8 +19,10 @@ namespace Alarma.City.Playtest
         public Transform Vehicle{get;set;}
         // Auto que se está usando (subir, manejar, bajar): no empuja la cámara contra la cabeza del jugador.
         public Transform Ignored{get;set;}
-        private const float RecenterAfter=1.2f;
-        private float drive,idleLook;
+        private const float RecenterAfter=1.2f, DriveRecenterAfter=.5f;
+        private float drive,idleLook,carSpeed;
+        private Vector3 lastCar,carPivot;
+        private bool hadCar;
         private readonly RaycastHit[] hits=new RaycastHit[16];
         private Camera lens;
         private const float JoltSeconds=.35f;
@@ -35,14 +37,26 @@ namespace Alarma.City.Playtest
             if(input.Active){float sensitivity=settings!=null?settings.MouseSensitivity:1;yaw+=input.Look.x*.12f*sensitivity;pitch=Mathf.Clamp(pitch-input.Look.y*.10f*sensitivity,-35,70);}
             idleLook=input.Look.sqrMagnitude>.25f?0f:idleLook+Time.deltaTime;
             drive=Mathf.MoveTowards(drive,Vehicle!=null?1f:0f,Time.deltaTime*1.5f);
-            if(Vehicle!=null && idleLook>RecenterAfter)
+            // Manejando: la cámara sigue al auto desde atrás, centrada en el auto (no en el asiento del conductor, que queda
+            // adelante y a un costado) y se acomoda detrás más rápido cuanto más rápido va.
+            if(Vehicle!=null)
             {
-                yaw=Mathf.MoveTowardsAngle(yaw,Vehicle.eulerAngles.y,120f*Time.deltaTime);
-                pitch=Mathf.MoveTowards(pitch,12f,30f*Time.deltaTime);
+                float step=Vector3.Distance(Vehicle.position,lastCar)/Mathf.Max(.0001f,Time.deltaTime);
+                carSpeed=Mathf.Lerp(carSpeed,hadCar?step:0f,1f-Mathf.Exp(-4f*Time.deltaTime));
+                lastCar=Vehicle.position;hadCar=true;
+                if(idleLook>DriveRecenterAfter)
+                {
+                    float follow=Mathf.Lerp(2.5f,6f,Mathf.InverseLerp(2f,20f,carSpeed));
+                    yaw=Mathf.LerpAngle(yaw,Vehicle.eulerAngles.y,1f-Mathf.Exp(-follow*Time.deltaTime));
+                    pitch=Mathf.Lerp(pitch,10f,1f-Mathf.Exp(-3f*Time.deltaTime));
+                }
             }
+            else{hadCar=false;carSpeed=0f;}
             if (lens == null) lens = GetComponent<Camera>();
             float blend = Mathf.SmoothStep(0f, 1f, Aim);
-            float field = Mathf.Lerp(60f, 51f, blend);
+            float driving = Mathf.SmoothStep(0f, 1f, drive);
+            // Rápido se abre un poco el ángulo: da sensación de velocidad.
+            float field = Mathf.Lerp(60f, 51f, blend) + 8f * driving * Mathf.InverseLerp(5f, 25f, carSpeed);
             if (lens != null) lens.fieldOfView = field;
             Quaternion rotation = Quaternion.Euler(pitch, yaw, 0f);
             if (joltLeft > 0f)
@@ -52,9 +66,10 @@ namespace Alarma.City.Playtest
                 float shake = Mathf.Sin(joltLeft * 70f);
                 rotation *= Quaternion.Euler(-3.5f * k + 1.2f * k * shake, 1.5f * k * shake, -4f * joltSide * k);
             }
-            float driving = Mathf.SmoothStep(0f, 1f, drive);
-            Vector3 pivot = player.position + Vector3.up * (Mathf.Lerp(1.35f, 1.50f, blend) - Lower + .35f * driving);
-            float depth = Mathf.Lerp(Mathf.Lerp(4f, 1.80f, blend), 6.4f, driving);
+            Vector3 pivot = player.position + Vector3.up * (Mathf.Lerp(1.35f, 1.50f, blend) - Lower);
+            if (Vehicle != null) carPivot = Vehicle.position + Vector3.up * 1.55f; // al bajar se vuelve suave al jugador
+            if (driving > 0f) pivot = Vector3.Lerp(pivot, carPivot, driving);
+            float depth = Mathf.Lerp(Mathf.Lerp(4f, 1.80f, blend), 7.2f, driving);
             float halfWidth = depth * Mathf.Tan(field * Mathf.Deg2Rad * .5f) * (lens != null ? lens.aspect : 1f);
             float side = Mathf.Min(.87f, halfWidth * .56f) * blend;
             Vector3 boom = rotation * new Vector3(side, 0f, -depth);

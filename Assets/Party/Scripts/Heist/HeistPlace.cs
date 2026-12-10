@@ -24,7 +24,8 @@ namespace Alarma.Heist
         public string Kind => kind;
         public int Heat => heat;
         // Estrellas que da hoy: las del local más las de la notoriedad de la banda.
-        public int Stars => Mathf.Min(WantedLevelChannel.MaxStars, heat + (notoriety != null ? notoriety.ExtraStars : 0));
+        // La notoriedad suma como mucho una: un local chico (1) nunca pasa de 2.
+        public int Stars => Mathf.Min(WantedLevelChannel.MaxStars, heat + Mathf.Min(1, notoriety != null ? notoriety.ExtraStars : 0));
 
         public void Configure(string placeKind, ShopAlert shopAlert) { kind = placeKind; alert = shopAlert; }
         public void Configure(string placeKind, ShopAlert shopAlert, int stars, WantedLevelChannel wantedLevel, Notoriety bandNotoriety)
@@ -50,7 +51,7 @@ namespace Alarma.Heist
             record.MarkAlarm();
             if (!robbed || raised || wanted == null) return;
             raised = true;
-            wanted.RaiseTo(Stars);
+            wanted.RaiseHeist(Stars);
         }
     }
 }

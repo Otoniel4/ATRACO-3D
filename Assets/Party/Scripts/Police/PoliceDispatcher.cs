@@ -29,6 +29,7 @@ namespace Alarma.Police
         [SerializeField] private PolicePatrolTransport transport;
         [SerializeField] private RadarContactSet radar;
         private readonly List<PoliceOfficer> active = new List<PoliceOfficer>();
+        private readonly HashSet<PoliceOfficer> fallen = new HashSet<PoliceOfficer>(); // muertos que todavía no volvieron a la reserva
         private Vector3 scene;
         private float countdown = -1f;
         private int shown;
@@ -60,6 +61,7 @@ namespace Alarma.Police
         {
             transport = patrols;
             transport.UseRadar(radar);
+            transport.CountOnFoot(() => Alive);
         }
 
         private void OnEnable()
@@ -77,6 +79,16 @@ namespace Alarma.Police
         }
 
         private int Stars => wanted != null ? wanted.Stars : 0;
+
+        private int Alive
+        {
+            get
+            {
+                int alive = 0;
+                foreach (var officer in active) if (!officer.Dead) alive++;
+                return alive;
+            }
+        }
 
         // Último lugar conocido de la amenaza (la denuncia o donde lo vieron por última vez).
         public Vector3 Scene => scene;
@@ -127,7 +139,8 @@ namespace Alarma.Police
         private void OnStars(int stars)
         {
             // Dos agentes por patrulla: tantas como pide el nivel, contando las de ronda que se suman al verlo.
-            if (transport != null) transport.Pursue(stars > 0, Mathf.CeilToInt(Mathf.Min(settings.MaxOfficers, OfficersWanted) / (float)PolicePatrolCrew.Seats), stars);
+            if (transport != null) transport.Pursue(stars > 0, Mathf.CeilToInt(Mathf.Min(settings.MaxOfficers, OfficersWanted) / (float)PolicePatrolCrew.Seats), stars,
+                settings.OfficersOnMap(stars));
             if (stars == 0) { EndSearch(); return; }
             closed = false; // delito nuevo: se abre otro caso
             if (active.Count == 0 && awaiting == 0 && countdown < 0f) { shown = int.MaxValue; announcedScene = false; }
@@ -162,6 +175,8 @@ namespace Alarma.Police
             {
                 nextTopUp = Time.time + TopUpSeconds;
                 if (AnyOfficerSees(out Vector3 seen)) { scene = seen; Replenish(); }
+                // Nadie en pie y nadie en camino (los mataron o la patrulla no pudo salir): vuelven a mandar al último lugar.
+                else if (Alive == 0 && awaiting == 0) Replenish();
             }
             if (transport != null)
             {
@@ -268,6 +283,8 @@ namespace Alarma.Police
             active.Remove(officer);
             if (radar != null) radar.Remove(officer.transform);
             pool.Release(officer);
+            // Un caído no termina la búsqueda: si era el último, la central manda otros.
+            if (fallen.Remove(officer) && !closed && Stars > 0) { Replenish(); if (awaiting > 0 || active.Count > 0) return; }
             if (active.Count > 0 || countdown >= 0f || awaiting > 0 || closed) return;
             // Se retiraron todos: termina la búsqueda y las patrullas se van.
             Announce(PoliceResponsePhase.Withdrawn);
@@ -282,9 +299,16 @@ namespace Alarma.Police
             bool anyone = active.Count > 0 || awaiting > 0;
             awaiting = enRoute = 0;
             countdown = -1f;
-            foreach (var officer in active) officer.StandDown();
+            foreach (var officer in active) StandDown(officer);
             if (transport != null) transport.Recall();
             if (anyone && !closed) Announce(PoliceResponsePhase.Withdrawn);
+        }
+
+        // Se retira sin perseguir: deja de marcarse en el mapa (ya no lo busca).
+        private void StandDown(PoliceOfficer officer)
+        {
+            officer.StandDown();
+            if (radar != null) radar.Remove(officer.transform);
         }
 
         // Un arresto cierra el caso si ya no queda nadie buscado: las estrellas vuelven a cero, no sale ningún auto más, los
@@ -295,20 +319,22 @@ namespace Alarma.Police
             closed = true;
             awaiting = enRoute = 0;
             countdown = -1f;
-            foreach (var other in active) if (other != officer) other.StandDown();
-            if (wanted != null) wanted.Clear();
+            foreach (var other in active) if (other != officer) StandDown(other);
+            if (radar != null) radar.Remove(officer.transform);
+            if (wanted != null) wanted.CloseCase();
             if (transport != null) transport.Recall();
             Announce(PoliceResponsePhase.Withdrawn);
         }
 
-        // Un agente muerto: sube una estrella y llegan más, adonde cayó (que es donde está el tirador).
+        // Un agente muerto: llegan otros adonde cayó (que es donde está el agresor). Las estrellas no suben solas por esto:
+        // lo decide WantedTracker según cuánta violencia viene haciendo el sospechoso.
         private void OnKilled(PoliceOfficer officer)
         {
             scene = officer.transform.position;
+            fallen.Add(officer);
             if (radar != null) radar.Remove(officer.transform); // caído ya no se marca
             foreach (var other in active) if (other != officer && !other.Dead) other.Report(scene);
-            if (wanted != null && wanted.Stars < WantedLevelChannel.MaxStars) wanted.Add(1); // OnStars completa los agentes
-            else Replenish();
+            if (!closed && Stars > 0) Replenish();
         }
 
         // De dónde sale la patrulla nueva: un punto al azar a PatrolStartDistance del lugar (la ruta toma la calle más cercana).

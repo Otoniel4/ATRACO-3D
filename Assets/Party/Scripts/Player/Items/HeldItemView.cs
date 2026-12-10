@@ -202,15 +202,17 @@ namespace Alarma.Player.Items
             Vector3 target = anchor + frame * Vector3.Lerp(Holster, offset, drawn);
 
             bool firearmPose = shown.HoldStyle == HoldStyle.Pistol || shown.HoldStyle == HoldStyle.Long;
+            // La pistola no cuelga de la mano animada: va siempre en guardia baja con las dos manos (IK), recta y con el
+            // cañón hacia adelante y abajo; así no la tuerce la muñeca del clip.
             bool compactCarry = rightHand.IsHumanoid && shown.HoldStyle == HoldStyle.Pistol
-                && shown.Category == ItemCategory.Weapon;
+                && shown.Category == ItemCategory.Weapon && !pistol;
             // En reposo y al desplazarse, el objeto corto acompaña la mano animada y la izquierda queda libre.
             raisedWeight = pistol ? PistolGrip.AdvanceRaise(raisedWeight, usingItem ? 1f : 0f, dt)
                 : Mathf.MoveTowards(raisedWeight, usingItem ? 1f : aimWeight, dt / RaiseSeconds);
             float raised = Mathf.SmoothStep(0f, 1f, raisedWeight);
             float heldPose = compactCarry ? (pistol ? Mathf.Max(propMotion.Lift, raised) : raised) : 1f;
             float actionSupport = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.32f, .92f, raisedWeight));
-            float supportPose = pistol ? Mathf.Max(propMotion.Join, actionSupport) : heldPose;
+            float supportPose = pistol ? 1f : heldPose;
             float leftWeight = Mathf.Max(TwoHanded(shown.HoldStyle) ? supportPose : 0f, action.LeftHand) * drawn;
             var rightContact = pistolGrip?.RightContact(heldPose) ?? default;
             Vector3 fingersR = pistolGrip != null ? rightContact.Fingers : firearmPose ? Vector3.forward : pose.rightFingers.normalized;
@@ -299,9 +301,7 @@ namespace Alarma.Player.Items
                 if (pistol && action.LeftHeld != null) leftHand.Curl(leftWeight, false); // cierra la mano sobre el cargador
                 else if (pistol)
                 {
-                    float actionFlex = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(.65f, 1f, Mathf.Max(actionSupport, action.LeftHand)));
-                    float closure = Mathf.Max(propMotion.SupportFlex, actionFlex) * drawn;
-                    leftHand.FitToPistol(closure, pistolGrip, padding: leftHand.UsesRocketboxRig ? .007f : .008f);
+                    leftHand.FitToPistol(drawn, pistolGrip, padding: leftHand.UsesRocketboxRig ? .007f : .008f);
                 }
                 else leftHand.Curl(leftWeight, false);
             }

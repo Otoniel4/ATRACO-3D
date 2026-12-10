@@ -4,27 +4,35 @@ using Alarma.Core.Sets;
 
 namespace Alarma.Police
 {
-    // Sube las estrellas de búsqueda con lo que pasa en la ciudad (como en las persecuciones de mundo abierto):
-    // - una denuncia (testigo, cámara, guardia o la alarma de un local): 1 estrella. El golpe en sí suma según el
-    //   local (HeistPlace: minimarket 1, supermercado 2, joyería 3, banco 4);
-    // - con búsqueda activa, cada ReportsPerStar denuncias nuevas suman una estrella (hasta 2): muchos testigos de un
-    //   delito chico no deben traer a media policía;
-    // - una pelea a puños (CrimeReportSource.Fight): 1 estrella como mucho;
-    // - un sospechoso dispara con búsqueda activa: 2; un estallido: 3.
-    // Los agentes caídos los suma la central. Solo escucha canales: no conoce a la policía ni a los jugadores.
+    // Sube las estrellas de búsqueda con lo que pasa en la ciudad:
+    // - una denuncia (testigo, pelea, alarma de un local): 1 estrella. Por muchos testigos que llamen, no sube más;
+    // - el atraco a un local sube a sus estrellas (HeistPlace: minimarket 1, supermercado 2, joyería 3, banco 4);
+    // - lo que sube después es la «violencia» reciente del sospechoso: cada muerte suma (un policía, más) y cada
+    //   disparo con la policía encima suma un poco; se olvida de a poco. Con StepHeat corresponde una estrella más y
+    //   con dos veces StepHeat, otra. Sube de a una y con al menos RaiseEvery segundos entre una y otra: de a poco.
+    // - Delitos de la calle (sin atraco): hasta 2 por violencia; la 3.ª solo si mató policías. Tope StreetCap (3).
+    //   Con un atraco, una estrella más que la del local como mucho: pasar de 3 queda para los atracos grandes.
+    // - Tras un arresto, durante el perdón (WantedLevelChannel.PardonSeconds) no cuenta lo de antes.
+    // Solo escucha canales: no conoce a la policía ni a los jugadores.
     public sealed class WantedTracker : MonoBehaviour
     {
-        private const int ReportsPerStar = 6, ReportCap = 2;
+        private const int StreetCap = 3;
+        private const float StepHeat = 5f, ForgetPerSecond = 1f / 30f, RaiseEvery = 30f;
+        private const float KillHeat = 1f, OfficerKillHeat = 2.5f, GunshotHeat = .25f, ExplosionHeat = 3f, ShotEvery = 1f;
         [SerializeField] private CrimeReportChannel reports;
         [SerializeField] private NoiseChannel noise;
         [SerializeField] private SuspectSet suspects;
         [SerializeField] private WantedLevelChannel wanted;
-        private int reportsWhileWanted;
+        private float heat, nextShot, nextRaise;
+        private int officersKilled;
 
         public void Configure(CrimeReportChannel crimeReports, NoiseChannel noises, SuspectSet suspectSet, WantedLevelChannel wantedLevel)
         {
             reports = crimeReports; noise = noises; suspects = suspectSet; wanted = wantedLevel;
         }
+
+        // Violencia reciente (para la consola de pruebas y la interfaz si hace falta).
+        public float Heat => heat;
 
         private void Awake() { if (wanted != null) wanted.Clear(); }
 
@@ -33,6 +41,7 @@ namespace Alarma.Police
             if (reports != null) reports.Raised += OnReport;
             if (noise != null) noise.Raised += OnNoise;
             if (wanted != null) wanted.Changed += OnStars;
+            Casualties.Killed += OnKilled;
         }
 
         private void OnDisable()
@@ -40,26 +49,63 @@ namespace Alarma.Police
             if (reports != null) reports.Raised -= OnReport;
             if (noise != null) noise.Raised -= OnNoise;
             if (wanted != null) wanted.Changed -= OnStars;
+            Casualties.Killed -= OnKilled;
         }
 
-        private void OnStars(int stars) { if (stars == 0) reportsWhileWanted = 0; }
+        private void Update() { if (heat > 0f) heat = Mathf.Max(0f, heat - ForgetPerSecond * Time.deltaTime); }
+
+        // Sin búsqueda (escapó o lo arrestaron), la cuenta empieza de cero.
+        private void OnStars(int stars)
+        {
+            if (stars == 0) { heat = 0f; officersKilled = 0; }
+            nextRaise = Time.time + RaiseEvery; // cada estrella nueva espera su tiempo antes de la siguiente
+        }
 
         private void OnReport(CrimeReport report)
         {
-            // Una llamada que llega con todos presos (el testigo tardó) ya no abre otro caso.
-            if (wanted == null || !AnyoneFree()) return;
-            // Una pelea a puños da 1 estrella y no suma más por muchos testigos que llamen: viene una sola patrulla.
-            if (report.Source == CrimeReportSource.Fight) { wanted.RaiseTo(1); return; }
-            if (wanted.Stars > 0 && ++reportsWhileWanted % ReportsPerStar == 0 && wanted.Stars < ReportCap) wanted.Add(1);
+            // Una llamada que llega con todos presos o recién arrestados (el testigo tardó) ya no abre otro caso.
+            if (wanted == null || wanted.Pardoned || !AnyoneFree()) return;
             wanted.RaiseTo(1);
+            Escalate();
         }
 
         private void OnNoise(NoiseEvent heard)
         {
             if (wanted == null || heard.Source == null || heard.Contained || !IsSuspect(heard.Source)) return;
-            if (heard.Kind == NoiseKind.Explosion) wanted.RaiseTo(3);
-            else if (heard.Kind == NoiseKind.Gunshot && wanted.Stars > 0) wanted.RaiseTo(2);
+            if (heard.Kind == NoiseKind.Explosion) { heat += ExplosionHeat; wanted.RaiseTo(1); }
+            else if (heard.Kind == NoiseKind.Gunshot && wanted.Stars > 0 && Time.time >= nextShot)
+            {
+                nextShot = Time.time + ShotEvery; // una ráfaga no cuenta como muchos disparos
+                heat += GunshotHeat;
+            }
+            else return;
+            Escalate();
         }
+
+        private void OnKilled(CasualtyKind kind, GameObject killer)
+        {
+            if (wanted == null || killer == null || !IsSuspect(killer)) return;
+            heat += kind == CasualtyKind.Officer ? OfficerKillHeat : KillHeat;
+            if (kind == CasualtyKind.Officer) officersKilled++;
+            // Matar a un policía siempre se sabe; una muerte que nadie denunció todavía solo suma a la cuenta.
+            if (kind == CasualtyKind.Officer) wanted.RaiseTo(1);
+            Escalate();
+        }
+
+        // Las estrellas que corresponden a la violencia reciente, sin pasar del techo (calle o atraco).
+        private void Escalate()
+        {
+            if (wanted.Stars == 0 || Time.time < nextRaise) return;
+            int steps = heat >= StepHeat * 2f ? 2 : heat >= StepHeat ? 1 : 0;
+            int start = Mathf.Max(1, wanted.HeistStars);
+            int ceiling = wanted.HeistStars > 0 ? Mathf.Max(StreetCap, wanted.HeistStars + 1)
+                : officersKilled > 0 ? StreetCap : StreetCap - 1;
+            int target = Mathf.Min(ceiling, start + steps);
+            if (target > wanted.Stars) wanted.RaiseTo(wanted.Stars + 1);
+        }
+
+        // La violencia se sigue revisando aunque no pase nada nuevo: la estrella que esperaba su turno llega sola.
+        private void LateUpdate() { if (wanted != null && wanted.Stars > 0 && Time.time >= nextRaise) Escalate(); }
 
         private bool AnyoneFree()
         {
@@ -69,10 +115,10 @@ namespace Alarma.Police
             return false;
         }
 
-        // El ruido lo hizo un sospechoso (o algo que lleva en la mano).
+        // Lo hizo un sospechoso (o algo que lleva en la mano).
         private bool IsSuspect(GameObject source)
         {
-            if (suspects == null) return false;
+            if (suspects == null || source == null) return false;
             foreach (var suspect in suspects.Items)
                 if (suspect != null && (source == suspect || source.transform.IsChildOf(suspect.transform))) return true;
             return false;

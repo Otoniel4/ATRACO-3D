@@ -176,6 +176,7 @@ namespace Alarma.AI.Security
             // Muchos golpes lo matan, también noqueado en el piso (ahí cada golpe vale el doble).
             if (beating.Hit(force, settings.PunchLethal, Down))
             {
+                Casualties.Report(CasualtyKind.Guard, attacker);
                 Change(new GuardDeadState(from));
                 return;
             }
@@ -199,6 +200,7 @@ namespace Alarma.AI.Security
                 if (state.Watches && Suspect != null) Change(new GuardDrawState());
                 return;
             }
+            Casualties.Report(CasualtyKind.Guard, instigator);
             Change(new GuardDeadState(instigator != null ? instigator.transform.position : transform.position - transform.forward));
         }
 

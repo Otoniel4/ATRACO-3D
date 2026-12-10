@@ -63,8 +63,9 @@ MIXAMO = {
     'Pelea_GolpeCuerpo': ('GolpePecho', False),
     'Pelea_GolpeCabeza': ('GolpeCabeza', False),
     # Postura del cuerpo con armas (torso, hombros y cabeza; las manos las ajusta el IK al arma).
-    # Pistola lista: la pose baja de «Pistol Aim To Holster Idle», arma junto a la cadera con una mano.
-    'Pistola_AFunda': ('PistolaLista', True, (.74, .74)),
+    # Pistola lista: de «Pistol Aim To Holster Idle», el momento en que baja el arma frente al cuerpo (36 %): brazo casi
+    # recto, cañón abajo y adelante, cabeza derecha. Después del 45 % el clip la lleva atrás a la funda (codo doblado).
+    'Pistola_AFunda': ('PistolaLista', True, (.36, .36)),
     'Pistola_Apuntar': ('PistolaApuntar', True),
     'Rifle_Quieto': ('RifleQuieto', True),
     'Rifle_Apuntar': ('RifleApuntar', True),

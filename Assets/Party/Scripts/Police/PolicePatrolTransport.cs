@@ -90,11 +90,12 @@ namespace Alarma.Police
         // también cuentan): con 1 o 2 estrellas son pocas y se puede pasar desapercibido.
         // «level»: estrellas. Con 3 o más embisten al auto del sospechoso y le cortan el paso; con 4 o más, más fuerte y
         // desde más lejos. Con 1 o 2 solo lo siguen y bajan a buscarlo.
-        public void Pursue(bool active, int cars = MaxTrips, int level = 1)
+        public void Pursue(bool active, int cars = MaxTrips, int level = 1, int officersOnMap = int.MaxValue)
         {
             pursuit = active;
             stars = active ? level : 0;
             tripLimit = Mathf.Clamp(cars, 1, MaxTrips);
+            onMapLimit = officersOnMap;
             if (!active) { known = false; foreach (var trip in trips) trip.Ram?.End(); }
             MarkCruisers();
         }
@@ -103,28 +104,47 @@ namespace Alarma.Police
         public void Retarget(Vector3 at) { lastKnown = at; known = true; }
 
         // Tope de patrullas en servicio a la vez, contando las de ronda que salen tras él: con 1 estrella 2, y una más por
-        // estrella (hasta MaxTrips). Las que ya terminaron y se van no cuentan.
+        // estrella (hasta MaxTrips). Cuentan solo las que todavía traen agentes: una que ya los bajó queda estacionada
+        // (sus agentes se cuentan como agentes) y no impide que venga otra si a esos los mataron.
         // Ya hay tantas patrullas en servicio como permite el nivel: la central espera en vez de mandar agentes a pie.
         public bool Full => InService >= Mathf.Min(tripLimit, PatrolCap);
 
-        private int PatrolCap => Mathf.Clamp(stars + 1, 1, MaxTrips);
+        private int PatrolCap => Mathf.Clamp(stars <= 2 ? 2 : stars + 1, 1, MaxTrips);
+
+        // Agentes a pie que ya están en servicio (los cuenta la central).
+        public void CountOnFoot(Func<int> officersOnFoot) => onFoot = officersOnFoot;
+        private Func<int> onFoot;
+        private int onMapLimit = int.MaxValue;
+
+        // Cabe una patrulla más (dos agentes) sin pasar el tope de policías del nivel: los de a pie más los que vienen.
+        private bool Room
+        {
+            get
+            {
+                int present = onFoot != null ? onFoot() : 0;
+                foreach (var trip in trips) if (Bringing(trip)) present += trip.Seats - trip.Unloaded;
+                return present + PolicePatrolCrew.Seats <= onMapLimit;
+            }
+        }
 
         private int InService
         {
             get
             {
                 int count = 0;
-                foreach (var trip in trips) if (!trip.Departed) count++;
+                foreach (var trip in trips) if (Bringing(trip)) count++;
                 return count;
             }
         }
 
-        private float RamReach => stars >= 4 ? 60f : stars >= 3 ? 40f : 0f;
+        private static bool Bringing(Trip trip) => !trip.Departed && trip.LeaveAt == 0f && trip.Unloaded < trip.Seats;
 
-        // Con 3 estrellas o más, si el sospechoso maneja, apuntan adonde va a estar en unos segundos: le cortan el paso.
+        // Con cualquier estrella, si maneja cerca, lo embisten para detenerlo; con más estrellas, desde más lejos.
+        private float RamReach => stars >= 4 ? 60f : stars >= 3 ? 40f : 30f;
+
+        // Si el sospechoso maneja, apuntan adonde va a estar en unos segundos: le cortan el paso.
         private Vector3 Intercept(Vector3 at)
         {
-            if (stars < 3) return at;
             var body = SuspectCar();
             if (body == null) return at;
             Vector3 velocity = body.linearVelocity;
@@ -152,7 +172,7 @@ namespace Alarma.Police
         {
             if (!pursuit || !known || Time.time < nextRetarget) return;
             nextRetarget = Time.time + RetargetSeconds;
-            Vector3 goal = Intercept(observer != null && stars >= 3 && SuspectCar() != null ? observer.position : lastKnown);
+            Vector3 goal = Intercept(observer != null && SuspectCar() != null ? observer.position : lastKnown);
             foreach (var trip in trips)
             {
                 if (trip.LeaveAt > 0f || trip.Car.PatrolArrived || (trip.Ram != null && trip.Ram.Active)) continue;
@@ -359,7 +379,7 @@ namespace Alarma.Police
             if (pursuit)
             {
                 for (int i = cruisers.Count - 1; i >= 0; i--)
-                    if (InService < PatrolCap && SeesSuspect(cruisers[i].car.transform)) Chase(i, observer.position, true);
+                    if (SeesSuspect(cruisers[i].car.transform)) Respond(i);
                 Hunt();
             }
             if (Time.time < nextRound) return;
@@ -383,8 +403,8 @@ namespace Alarma.Police
             if (!known || Time.time < nextHunt) return;
             nextHunt = Time.time + HuntSeconds;
             int hunting = 0;
-            foreach (var trip in trips) if (!trip.Dispatched && !trip.Departed) hunting++;
-            if (hunting >= stars || InService >= PatrolCap) return;
+            foreach (var trip in trips) if (!trip.Dispatched && Bringing(trip)) hunting++;
+            if (hunting >= stars || InService >= PatrolCap || !Room) return;
             int best = -1;
             float bestDistance = RadarNear * RadarNear;
             for (int i = 0; i < cruisers.Count; i++)
@@ -395,23 +415,55 @@ namespace Alarma.Police
             if (best >= 0) Chase(best, lastKnown, false);
         }
 
+        // Una de ronda lo ve: frena y bajan, siempre. Si el cupo está lleno, la patrulla en camino más lejana le cede el
+        // lugar (vuelve a su ronda) y esta hereda su encargo: nadie pasa de largo junto a un buscado y el total no crece.
+        private void Respond(int index)
+        {
+            Vector3 here = cruisers[index].car.transform.position;
+            Trip yielding = null;
+            if (InService >= PatrolCap || !Room)
+            {
+                float mine = (here - observer.position).sqrMagnitude, farthest = mine + 15f * 15f;
+                foreach (var trip in trips)
+                {
+                    if (!Bringing(trip) || trip.Car.PatrolArrived || (trip.Ram != null && trip.Ram.Active)) continue;
+                    float distance = (trip.Car.transform.position - observer.position).sqrMagnitude;
+                    if (distance > farthest) { farthest = distance; yielding = trip; }
+                }
+                if (yielding == null) return;
+            }
+            var started = Chase(index, observer.position, true);
+            if (started == null || yielding == null) return;
+            started.Dispatched = yielding.Dispatched; // los agentes que esperaba la central llegan en esta
+            started.Seats = yielding.Seats;
+            yielding.Dispatched = false;
+            yielding.LeaveAt = Time.time; // se apaga la sirena y sigue su ronda
+            Debug.Log("[Patrulla] Otra más cerca lo vio: la que venía de lejos vuelve a su ronda.", yielding.Car);
+        }
+
         // Una patrulla de ronda sale tras el sospechoso: sirena y va al punto. Si lo vio, avisa a la central (Spotted).
         // Si desde su carril no hay ruta (por ejemplo, ya lo pasó), frena al final de la cuadra y los agentes siguen a pie.
-        private void Chase(int index, Vector3 target, bool seen)
+        private Trip Chase(int index, Vector3 target, bool seen)
         {
             var (car, slot) = cruisers[index];
             int link = car.Lane(out int point);
-            if (link < 0 || point >= roads.PointCount(link) - 1) return;
+            if (link < 0 || point >= roads.PointCount(link) - 1) return null;
             var route = PoliceRoadRoute.FromLane(roads, link, point, target);
             float seconds;
             if (route != null && car.Divert(route.Links, route.Stop)) seconds = route.Seconds / 1.3f;
             else if (seen && car.Divert(new[] { link }, Mathf.Min(point + 3, roads.PointCount(link) - 1))) seconds = 3f;
-            else return;
+            else return null;
             cruisers.RemoveAt(index);
             var trip = StartTrip(car, slot, slot, PolicePatrolCrew.Seats, false, target, seconds);
             trip.Crew.Alarm();
             Debug.Log(seen ? "[Patrulla] Una de ronda vio al sospechoso: prende la sirena y va." : "[Patrulla] Una de ronda sale a buscarlo.", car);
-            if (seen) Spotted?.Invoke(target);
+            if (seen)
+            {
+                // Lo tiene cerca: frena ya en vez de ir hasta el final de la ruta.
+                if ((car.transform.position - target).sqrMagnitude < ParkNear * ParkNear) car.PullOver();
+                Spotted?.Invoke(target);
+            }
+            return trip;
         }
 
         // Una patrulla de ronda nueva en un carril entre RoundNear y RoundFar del jugador, sin pisar a otro auto.

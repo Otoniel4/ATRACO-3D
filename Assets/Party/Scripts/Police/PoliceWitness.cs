@@ -40,7 +40,7 @@ namespace Alarma.Police
             var suspect = SuspectOf(heard.Source);
             if (suspect == null) return;
             if (heard.Kind == NoiseKind.Gunshot && PoliceNear(heard.Position, settings.HearGunshot, false))
-                Witness(suspect.transform.position, 2);
+                Witness(suspect.transform.position, 1); // lo que sube después lo decide WantedTracker
             else if (heard.Kind == NoiseKind.Scream && PoliceNear(heard.Position, settings.WitnessRange, true))
                 Witness(suspect.transform.position, 1);
         }
@@ -48,7 +48,7 @@ namespace Alarma.Police
         // Una patrulla de ronda ve al sospechoso con algo que lo delata (arma en la mano, bolsa de botín).
         private void Update()
         {
-            if (Time.time < nextLook || transport == null || wanted == null || wanted.Stars > 0 || suspects == null) return;
+            if (Time.time < nextLook || transport == null || wanted == null || wanted.Stars > 0 || wanted.Pardoned || suspects == null) return;
             nextLook = Time.time + LookEvery;
             foreach (var suspect in suspects.Items)
             {

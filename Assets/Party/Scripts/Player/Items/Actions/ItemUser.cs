@@ -49,6 +49,20 @@ namespace Alarma.Player.Items
         }
 
         public float AimWeight => aim;
+        // Dispersión del arma en la mano ahora mismo (grados): la usa la mira para abrirse o cerrarse.
+        public float Spread => HoldingFirearm ? view.HeldItem.Action.Spread(aim, moving) : 0f;
+        private float moving;
+        private Vector3 lastPosition;
+
+        // Qué tan rápido se mueve el jugador (0 quieto, 1 corriendo a 5 m/s), suavizado.
+        private void TrackMovement()
+        {
+            Vector3 step = transform.position - lastPosition;
+            step.y = 0f;
+            lastPosition = transform.position;
+            float speed = Time.deltaTime > 0f ? step.magnitude / Time.deltaTime : 0f;
+            moving = Mathf.MoveTowards(moving, Mathf.Clamp01(speed / 5f), Time.deltaTime * 4f);
+        }
         // Acción en curso (null al terminar): la escucha el componente que mueve el Animator (ItemActionAnimator).
         public event Action<ItemAction> ActionChanged;
         // Mientras dura una acción de cuerpo completo (palanca, ganzúa, termita…) el jugador no camina.
@@ -120,6 +134,7 @@ namespace Alarma.Player.Items
             if (ready && reloading == null && running == null && controls.ReloadPressed && action is IMagazine magazine) StartReload(item, magazine);
             if (reloading != null) { Reload(); return; }
 
+            TrackMovement();
             bool aiming = ready && action.CanAim && controls.AimHeld;
             aim = Mathf.MoveTowards(aim, aiming ? 1f : 0f, Time.deltaTime * AimSpeed);
             view.SetAim(aim, AimPitch());
@@ -135,6 +150,7 @@ namespace Alarma.Player.Items
             time += Time.deltaTime / running.Duration;
             context.Aim = AimRay();
             context.Aiming = aim;
+            context.Moving = moving;
             context.Forward = view.ItemForward;
             running.Animate(context, Mathf.Clamp01(time));
             if (!triggered && time >= running.TriggerAt) { triggered = true; running.Trigger(context); }

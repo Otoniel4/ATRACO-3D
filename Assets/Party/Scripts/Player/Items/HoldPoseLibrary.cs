@@ -27,7 +27,7 @@ namespace Alarma.Player.Items
         [SerializeField] private Pose[] poses =
         {
             // Pistola en guardia baja con las dos manos; al correr, apuntando al suelo junto al pecho.
-            new Pose { style = HoldStyle.Pistol, offset = new Vector3(.05f, -.2f, .34f), euler = new Vector3(14, 0, 0), runOffset = new Vector3(.12f, -.24f, .24f), runEuler = new Vector3(55, 8, 0), sway = .012f, aimOffset = new Vector3(.06f, .06f, .42f), aimEuler = Vector3.zero,
+            new Pose { style = HoldStyle.Pistol, offset = new Vector3(.06f, -.36f, .3f), euler = new Vector3(40, 0, 0), runOffset = new Vector3(.12f, -.24f, .24f), runEuler = new Vector3(55, 8, 0), sway = .012f, aimOffset = new Vector3(.06f, .06f, .42f), aimEuler = Vector3.zero,
                        rightFingers = new Vector3(-1, 0, .35f), leftFingers = new Vector3(1, -.2f, .3f) },
             // Escopeta y rifle en guardia baja, algo girados a la izquierda con el guardamanos al centro; al correr, cruzados sobre el pecho.
             new Pose { style = HoldStyle.Long, offset = new Vector3(.12f, -.12f, .14f), euler = new Vector3(8, -25, 0), runOffset = new Vector3(.08f, -.08f, .14f), runEuler = new Vector3(20, -55, 15), sway = .016f, aimOffset = new Vector3(.11f, .03f, .09f), aimEuler = new Vector3(0, -8, 0),

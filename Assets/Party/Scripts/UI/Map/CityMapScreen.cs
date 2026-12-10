@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UI;
+using Alarma.Core.Events;
 using Alarma.Core.Sets;
 using Alarma.UI.Hud;
 
@@ -18,6 +19,8 @@ namespace Alarma.UI.Map
         private RectTransform root, viewport, content, arrow, scaleBar, placeCard;
         [SerializeField] private RadarContactSet radar;
         private RadarBlips police;
+        [SerializeField] private PoliceSearchChannel search;
+        private RawImage zone;
         private RawImage placeIcon;
         private Text scaleLabel, placeName, placeDetail;
         private float zoom = 1;
@@ -36,6 +39,9 @@ namespace Alarma.UI.Map
             tracked = subject;
             radar = contacts;
         }
+
+        // Zona donde la policía te busca sin verte: el mismo círculo rojo del minimapa.
+        public void UseSearch(PoliceSearchChannel zoneChannel) => search = zoneChannel;
 
         private void Start()
         {
@@ -102,6 +108,9 @@ namespace Alarma.UI.Map
                 icon.anchorMin = icon.anchorMax = map.Normalized(place.Position);
                 icons.Add((place, icon));
             }
+            zone = MapUi.Raw("Zona de búsqueda", content, MapUi.SearchRing, 0);
+            zone.rectTransform.anchorMin = zone.rectTransform.anchorMax = new Vector2(.5f, .5f);
+            zone.enabled = false;
             police = new RadarBlips(radar, content); // policía en servicio, rojo y azul
             arrow = MapUi.Raw("Tú", content, map.PlayerIcon, ArrowSize).rectTransform;
             PlaceLabel("Norte", viewport, "N", 18, MapUi.Accent, TextAnchor.MiddleCenter,
@@ -255,6 +264,16 @@ namespace Alarma.UI.Map
                 scaleLabel.text = $"{meters} m";
             }
             scaleBar.sizeDelta = new Vector2(pixelsPerMeter * meters, 2f);
+            bool searching = search != null && search.Active && !search.Seen;
+            zone.enabled = searching;
+            if (searching)
+            {
+                // Mínimo 40 px: con el mapa entero a la vista la zona se sigue viendo.
+                float diameter = Mathf.Max(40f, 2f * search.Radius * side / map.WorldSize);
+                zone.rectTransform.sizeDelta = new Vector2(diameter, diameter);
+                zone.rectTransform.anchoredPosition = (map.Normalized(search.Center) - Vector2.one * .5f) * side;
+                zone.color = new Color(1f, 1f, 1f, .75f + .25f * Mathf.Sin(Time.unscaledTime * 3f));
+            }
             police.Refresh(position => (map.Normalized(position) - Vector2.one * .5f) * side, Vector2.zero);
             if (tracked == null) return;
             arrow.SetAsLastSibling();

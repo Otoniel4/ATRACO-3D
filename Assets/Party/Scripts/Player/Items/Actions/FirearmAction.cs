@@ -39,11 +39,15 @@ namespace Alarma.Player.Items
             magazine = Mathf.Max(1, rounds); startingReserve = Mathf.Max(0, reserve); reloadSeconds = Mathf.Max(.2f, reload);
         }
 
+        // Apuntar con clic derecho cierra mucho la dispersión; moverse la abre (a la cadera, el doble que apuntando).
+        public override float Spread(float aiming, float moving)
+            => Mathf.Lerp(hipSpread, aimSpread, aiming) * (1f + Mathf.Clamp01(moving) * Mathf.Lerp(.8f, .4f, aiming));
+
         public override void Trigger(ItemActionContext context)
         {
             Vector3 muzzle = context.MuzzleOr(context.Model.position);
             ItemEffects.MuzzleFlash(muzzle, context.Forward, flash);
-            float spread = Mathf.Lerp(hipSpread, aimSpread, context.Aiming);
+            float spread = Spread(context.Aiming, context.Moving);
             for (int i = 0; i < pellets; i++)
             {
                 Vector3 direction = Quaternion.AngleAxis(Random.Range(0f, 360f), context.Aim.direction)

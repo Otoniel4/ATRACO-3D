@@ -132,7 +132,7 @@ namespace Alarma.Police
             float distance = officer.DistanceTo(officer.LastKnown);
             bool down = officer.Arrestable != null && officer.Arrestable.CanBeArrested;
             if (down && officer.SuspectVisible && distance <= officer.Settings.ArrestDistance + .4f) { officer.Change(new CoverState()); return; }
-            if (!down && officer.SuspectVisible && !officer.HasWarned && distance <= officer.Settings.WarnRange) { officer.Change(new ConfrontState()); return; }
+            if (!down && officer.SuspectVisible && !officer.HasWarned && !officer.SuspectDriving && distance <= officer.Settings.WarnRange) { officer.Change(new ConfrontState()); return; }
             if (officer.CloseTarget() != null) { officer.Change(new CloseControlState()); return; }
             if (!down && officer.SuspectVisible && distance <= officer.Settings.ShootRange && officer.MayShoot) { officer.Change(new AimState()); return; }
             if (down) { officer.Motor.MoveTowards(CoverSpot(officer), officer.Settings.RunSpeed, .5f); return; }

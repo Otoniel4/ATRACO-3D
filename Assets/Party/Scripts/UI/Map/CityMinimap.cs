@@ -19,7 +19,6 @@ namespace Alarma.UI.Map
         [SerializeField] private PoliceSearchChannel search;
         private RadarBlips police;
         private RawImage zone;
-        private static Texture2D ring;
         private readonly List<(MapPlace place, RectTransform icon)> icons = new List<(MapPlace, RectTransform)>();
         private RectTransform view, arrow;
         private RawImage ground;
@@ -62,7 +61,7 @@ namespace Alarma.UI.Map
                 icon.anchorMin = icon.anchorMax = centerAnchor;
                 icons.Add((place, icon));
             }
-            zone = MapUi.Raw("Zona de búsqueda", view, Ring, 0);
+            zone = MapUi.Raw("Zona de búsqueda", view, MapUi.SearchRing, 0);
             zone.rectTransform.anchorMin = zone.rectTransform.anchorMax = centerAnchor;
             zone.enabled = false;
             police = new RadarBlips(radar, view);
@@ -106,27 +105,5 @@ namespace Alarma.UI.Map
             arrow.localEulerAngles = new Vector3(0, 0, -tracked.eulerAngles.y);
         }
 
-        // Círculo rojo translúcido con borde marcado, generado una vez.
-        private static Texture2D Ring
-        {
-            get
-            {
-                if (ring != null) return ring;
-                const int size = 256;
-                ring = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Zona de búsqueda" };
-                var red = new Color32(235, 60, 55, 0);
-                for (int y = 0; y < size; y++)
-                for (int x = 0; x < size; x++)
-                {
-                    float d = Vector2.Distance(new Vector2(x + .5f, y + .5f), new Vector2(size / 2f, size / 2f)) / (size / 2f);
-                    float edge = Mathf.Clamp01(1f - Mathf.Abs(d - .975f) / .025f);
-                    float alpha = d > 1f ? 0f : Mathf.Max(.2f, edge * .95f);
-                    red.a = (byte)(alpha * 255f);
-                    ring.SetPixel(x, y, red);
-                }
-                ring.Apply();
-                return ring;
-            }
-        }
     }
 }

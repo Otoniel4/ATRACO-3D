@@ -163,5 +163,29 @@ namespace Alarma.UI.Map
             text.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, .75f);
             return text;
         }
+
+        private static Texture2D ring;
+        // Zona de búsqueda: círculo rojo translúcido con borde marcado, generado una vez (minimapa y mapa).
+        public static Texture2D SearchRing
+        {
+            get
+            {
+                if (ring != null) return ring;
+                const int size = 256;
+                ring = new Texture2D(size, size, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, name = "Zona de búsqueda" };
+                var red = new Color32(235, 60, 55, 0);
+                for (int y = 0; y < size; y++)
+                for (int x = 0; x < size; x++)
+                {
+                    float d = Vector2.Distance(new Vector2(x + .5f, y + .5f), new Vector2(size / 2f, size / 2f)) / (size / 2f);
+                    float edge = Mathf.Clamp01(1f - Mathf.Abs(d - .975f) / .025f);
+                    float alpha = d > 1f ? 0f : Mathf.Max(.2f, edge * .95f);
+                    red.a = (byte)(alpha * 255f);
+                    ring.SetPixel(x, y, red);
+                }
+                ring.Apply();
+                return ring;
+            }
+        }
     }
 }
