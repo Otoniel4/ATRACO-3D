@@ -65,7 +65,7 @@ namespace Alarma.City.Playtest
         {
             world??=worldSource as IPlayableWorld;
             if(map==null || pause==null || inventory==null)return;
-            map.PlaceSelected+=Travel;map.Toggled+=OnMenuToggled;pause.Toggled+=OnMenuToggled;inventory.Toggled+=OnMenuToggled;inventory.Toggled+=SaveLayout;pause.QuitRequested+=Quit;
+            map.Toggled+=OnMenuToggled;pause.Toggled+=OnMenuToggled;inventory.Toggled+=OnMenuToggled;inventory.Toggled+=SaveLayout;pause.QuitRequested+=Quit;
             pause.NewGameRequested+=NewGame;
             if(store!=null)store.Toggled+=OnMenuToggled;
             if(front!=null)
@@ -87,7 +87,7 @@ namespace Alarma.City.Playtest
         {
             doorKey?.Hide();objectKey?.Hide();
             if(map==null || pause==null || inventory==null)return;
-            map.PlaceSelected-=Travel;map.Toggled-=OnMenuToggled;pause.Toggled-=OnMenuToggled;inventory.Toggled-=OnMenuToggled;inventory.Toggled-=SaveLayout;pause.QuitRequested-=Quit;
+            map.Toggled-=OnMenuToggled;pause.Toggled-=OnMenuToggled;inventory.Toggled-=OnMenuToggled;inventory.Toggled-=SaveLayout;pause.QuitRequested-=Quit;
             pause.NewGameRequested-=NewGame;
             if(store!=null)store.Toggled-=OnMenuToggled;
             if(front!=null)
@@ -173,7 +173,6 @@ namespace Alarma.City.Playtest
             Application.Quit();
 #endif
         }
-        private void Travel(MapPlace place){player.Teleport(place.Position);map.Close();}
         private void OnGUI()
         {
             if(world==null || map.IsOpen || pause.IsOpen || inventory.IsOpen || (store!=null && store.IsOpen) || AtStart)return;

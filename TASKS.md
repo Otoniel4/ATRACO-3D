@@ -1149,3 +1149,31 @@ Pedido de Alain: animaciones más realistas, mejor lógica de cada sistema, nive
 - [ ] Dinero: fajo nuevo con cara de billete, cantos de papel y faja (`build_cash_stack.py`).
 - [ ] Interfaz: fuente Inter (OFL), paneles con esquinas redondeadas, fondo para «Notoriedad / Banda».
 - [ ] Pendiente: medir con F9 (antes 49 fps en el editor) y ropa del elenco.
+- [ ] Parpadeo de muros (z-fighting) corregido al generar la ciudad: `City25DepthFix` adelanta 1 cm la cara menor de cada par coplanar superpuesto (losa, fachada, muros de dos plantas), en varias pasadas. 44 829 vértices corregidos.
+- [ ] Ropa: 14 aspectos nuevos de civiles (29 en total) con la prenda principal teñida (`build_outfit_dyes.py`, campo `dye` de `wardrobe.json`, texturas en `Rocketbox/Tintes`). Piel y demás prendas intactas.
+
+## Mapa: ficha de misión y guía GPS (2026-12-10, pendiente de prueba)
+- [ ] Clic en un lugar del mapa (M) ya no teletransporta: fija la ficha. En los locales que se roban muestra «Misión · Robo», riesgo (bajo, medio, alto, muy alto), estrellas con alarma, botín y lo que hace falta (`MapHeist` en `CityMapDefinition`, datos en `City25Map.Heist`).
+- [ ] Doble clic en un lugar o en cualquier punto marca el destino; doble clic en el mismo destino o clic derecho lo quita. `RoadRoutePlanner` (A* sobre los carriles del tráfico, respeta el sentido) y `RouteGuide` recalculan cada 0,75 s desde donde estás y borran la ruta al llegar (18 m). Línea violeta en el minimapa y el mapa; rombo pegado al borde si el destino queda lejos (`RouteLine`, `RouteChannel`).
+- [ ] Verificado en Play (puente): ficha del banco, doble clic marca y quita, recálculo tras moverse y borrado al llegar. Capturas `docs/Capturas/Mapa_ficha_y_ruta.png` y `Mapa_ruta_minimapa.png`. El puente no simula clics reales del ratón: se probó llamando al clic con coordenadas.
+
+## Máscaras para atracos (2026-12-09, pendiente de prueba)
+- [ ] Modelos propios en Blender (`Art/BlenderScripts/build_masks.py` → `Art/Masks/Mask_*.fbx`): bandana, hockey, calavera y payaso; colores planos, 2.700–3.400 triángulos. Capturas `docs/Capturas/Mascaras_*.png` y `Mascara_*_juego.png`, diseño aprobado por Alain el 2026-12-09.
+- [ ] Tienda de la guarida: sección «Máscaras» (60/150/220/280 $), se compran una vez y se elige cuál usar (`MaskCatalog`, `MaskWardrobe`, `MaskPurchase`); se guardan con la banda (`BandSave`).
+- [ ] Q pone o quita la máscara (`MaskWearer`): se coloca entre los ojos y se orienta con los huesos de la cabeza (sin ojos en el esqueleto Mixamo: `eyesFromHead`). Aviso en pantalla (`MaskNoticeView`).
+- [ ] Policía: con la máscara puesta en la calle, una patrulla lo ve sospechoso (`IConspicuous`); si la policía solo lo vio con máscara y se la quita fuera de su vista, la huida avanza ×2,5 (`IMasked`, `WantedSearch`, `PoliceSettings.UnmaskedEvadeRate`).
+- [ ] Inventario (Tab), fila «Accesorios» (Alain): vacía con aviso hasta comprar la primera máscara; luego una sola casilla con la elegida, flechas ‹ › (o ← →) para pasar por las compradas de la más barata a la más cara, y clic o Q para ponérsela o quitársela. Catálogo y tienda ordenados por precio. Íconos con `build_masks.py --icons` → `Art/UI/Items/Icon_Mask_*.png`. Verificado en Play: `docs/Capturas/Mascaras_inventario.png` y `Mascaras_inventario_vacio.png`; guardado de prueba sin máscaras.
+- [ ] Verificado en Play (puente): compra, máscara en la cara de las cuatro, aviso y `Conspicuous`. La tecla Q no se pudo simular con el puente (tampoco M); falta probarla a mano.
+- [ ] Mira solo al apuntar con clic derecho (`CrosshairView` sigue `AimWeight`).
+
+### Lógica de robos — banco con equipo (revisión 1)
+- [ ] Bóveda del banco (`build_bank_vault.py` → `CompactDetails/Boveda_Banco.fbx`) detrás de las ventanillas: reja con lector, puerta blindada, tres estantes de botín (fajos y lingotes).
+- [ ] Reja: tarjeta del gerente (escritorio de la gerencia, `AccessCard` + `AccessKeyring`) o dispositivo de hackeo (`KeycardGate`).
+- [ ] Puerta blindada: solo termita (`VaultDoor`); ruido de explosión.
+- [ ] Estantes: 6000–9000 cada uno con la bolsa en la mano (`VaultLoot`, `LootSettings`).
+- [ ] Puertas «Solo personal» abatibles para llegar detrás del mostrador.
+- [ ] Cajas fuertes ocultas ya no se roban; misión «Roba el banco» con lista de equipo; guía del cuaderno actualizada.
+- [ ] Botón de pánico bajo el mostrador (`PanicButton`, canal `Intimidaciones`): al encañonar a un cajero lo aprieta en 2,5 s; luces rojas, alarma y 4 estrellas. Se evita atándolo, aturdiéndolo o matándolo.
+- [ ] Tres cámaras más en el banco: zona del personal (2) y dentro de la bóveda.
+- [ ] Bóveda: cada estante 18 000–26 000 (unos $66 000 en total), 10 s con el gesto de meter cada fajo en la bolsa.
+

@@ -1,7 +1,10 @@
 using UnityEngine;
 using Alarma.Core.Contracts;
 using Alarma.Core.Events;
+using System.Linq;
 using Alarma.Heist.Loot;
+using Alarma.Heist.Vault;
+using Alarma.Player.Items;
 using Alarma.Player.Health;
 using Alarma.UI.Hud;
 
@@ -43,6 +46,28 @@ namespace Alarma.City.Playtest
         {
             "un minimarket (1 estrella)", "un supermercado (2 estrellas)", "una joyería (3 estrellas)", "el banco (4 estrellas)",
         };
+
+        // Equipo del jugador: con el banco como reto, la misión dice qué le falta para la bóveda.
+        public void UseGear(PlayerInventory playerInventory, AccessKeyring accessKeyring) { inventory = playerInventory; keyring = accessKeyring; }
+        [SerializeField] private PlayerInventory inventory;
+        [SerializeField] private AccessKeyring keyring;
+        private const int BankChallenge = 3;
+        private const string VaultKey = "banco_boveda";
+
+        private bool Carries(string itemId) => inventory != null && inventory.Inventory != null
+            && inventory.Inventory.Layout().Any(entry => entry.stack.Item != null && entry.stack.Item.Id == itemId);
+
+        // Lista de lo que pide la bóveda, marcando lo que ya tiene.
+        private string BankPlan()
+        {
+            bool thermite = Carries("termita");
+            bool access = Carries("hackeo") || (keyring != null && keyring.Has(VaultKey));
+            string Mark(bool ok) => ok ? "<color=#78DC82>listo</color>" : "<color=#FF5C50>falta</color>";
+            return "La bóveda está detrás de las ventanillas (puerta «Solo personal»). No encañones a los cajeros: botón de pánico, 4 estrellas.\n"
+                + $"1. Reja: tarjeta del gerente (su escritorio) o dispositivo de hackeo: {Mark(access)}\n"
+                + $"2. Puerta blindada: termita (tablero, nivel Avanzado): {Mark(thermite)}\n"
+                + "3. Bolsa en la mano y [E] en cada estante.";
+        }
 
         private string NextChallenge()
         {
@@ -105,6 +130,7 @@ namespace Alarma.City.Playtest
             else if (loot != null && !loot.Owned) view.Show("Recupera la bolsa", "Lanzaste la bolsa con el botín: vuelve a buscarla y pulsa [E] para recogerla.", Calm);
             else if (value > 0) view.Show($"Lleva el botín a la guarida (${value:N0})", "Entra a tu casa (búscala con [M]) para cobrarlo. Si te arrestan antes, lo pierdes todo.", Money);
             else if (Time.time - soldAt < SoldSeconds) view.Show($"¡Atraco exitoso! +${lastSale:N0}", "Compra mejores herramientas en el tablero EL GOLPE de tu guarida con [E].", Money);
+            else if (notoriety != null && notoriety.Level >= BankChallenge) view.Show("Roba el banco", BankPlan(), Calm);
             else view.Show("Roba un local", NextChallenge() + " Búscalo en el mapa [M]. Frente a la caja, [E] saca la bolsa y mantener [E] roba.", Calm);
         }
     }

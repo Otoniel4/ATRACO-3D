@@ -16,6 +16,7 @@ namespace Alarma.AI.Reactions
         [SerializeField] private NpcReactions doublePrefab;
         [SerializeField] private NoiseChannel noise;
         [SerializeField, Tooltip("Cuerpo animado del civil (de ahí se copia la pose).")] private Transform visual;
+        [SerializeField, Tooltip("Aviso de que el personal quedó encañonado (botón de pánico del banco).")] private IntimidationChannel intimidations;
         private NpcReactions spawned;
 
         public bool Replaced => spawned != null; // el doble destruido cuenta como null
@@ -47,7 +48,16 @@ namespace Alarma.AI.Reactions
             if ((sound.Position - transform.position).sqrMagnitude <= radius * radius) Swap()?.Hear(sound);
         }
 
-        public void BeginIntimidation(GameObject instigator) => Swap()?.BeginIntimidation(instigator);
+        public void UseIntimidations(IntimidationChannel channel) => intimidations = channel;
+
+        public void BeginIntimidation(GameObject instigator)
+        {
+            bool staff = GetComponent<IShopWorker>() != null;
+            var reaction = Swap();
+            if (reaction == null) return;
+            reaction.BeginIntimidation(instigator);
+            if (staff && intimidations != null) intimidations.Raise(reaction.gameObject, instigator);
+        }
         // Quien apuntaba sigue teniendo a este civil como objetivo aunque ya lo reemplazó su doble: se lo avisa al doble.
         public void EndIntimidation(GameObject instigator) { if (spawned != null) spawned.EndIntimidation(instigator); }
         public void TakeDamage(float amount, GameObject instigator) => Swap()?.TakeDamage(amount, instigator);

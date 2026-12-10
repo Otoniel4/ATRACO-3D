@@ -25,6 +25,7 @@ namespace Alarma.City.Editor
             {
                 var wardrobe = CityWardrobeCatalog.Load();
                 return Models(wardrobe).SelectMany(CityHeistCast.ModelInputs)
+                    .Concat(wardrobe.street.Where(look => look.Dyed).Select(look => look.DyedTexture))
                     .Append(WalkTrack).Append(CityWardrobeCatalog.Path).ToArray();
             }
         }
@@ -50,8 +51,8 @@ namespace Alarma.City.Editor
             var bodies = new Dictionary<string, GameObject>();
             GameObject Body(string model) => bodies.TryGetValue(model, out var body) ? body : bodies[model] = PrepareBody(model, output, walk, belt);
 
-            var civilians = wardrobe.street.Select(entry => string.IsNullOrEmpty(entry.accessory)
-                ? Body(entry.model) : PrepareAccessory(Body(entry.model), entry, output)).ToArray();
+            var civilians = wardrobe.street.Select(entry => entry.Dyed ? PrepareDyed(Body(entry.model), entry, output)
+                : string.IsNullOrEmpty(entry.accessory) ? Body(entry.model) : PrepareAccessory(Body(entry.model), entry, output)).ToArray();
             var police = Officers.Select(entry => PrepareUniform(Body(entry.model), entry.name + "_Policia", output, true)).ToArray();
             var guards = Guards.Select(entry => PrepareUniform(Body(entry.model), entry.name + "_Seguridad", output, false)).ToArray();
             var (street, buyers) = CityCivilianShoppers.Prepare(civilians, wardrobe.street.Select(entry => entry.id).ToArray(), output);
@@ -88,6 +89,36 @@ namespace Alarma.City.Editor
                 var band = CityWardrobeAccessories.Textile(output, look.id + "_Banda", look.colors[1]);
                 var cloud = CityWardrobeAccessories.ReadSkin(skin, variant.transform);
                 CityWardrobeAccessories.Headwear(look.accessory, look.model, avatar, variant.transform, cloud, output, main, band);
+                return SaveCivil(variant, look.id + "_Civil", output);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(variant); }
+        }
+
+        // Misma persona y ropa con la prenda principal teñida: solo cambia la textura del cuerpo.
+        private static GameObject PrepareDyed(GameObject model, CityWardrobeCatalog.StreetLook look, string output)
+        {
+            var variant = (GameObject)PrefabUtility.InstantiatePrefab(model);
+            try
+            {
+                var texture = LoadTexture(look.DyedTexture, false);
+                foreach (var skin in variant.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    var materials = skin.sharedMaterials;
+                    for (int i = 0; i < materials.Length; i++)
+                    {
+                        if (materials[i] == null || !materials[i].name.EndsWith("_body", StringComparison.Ordinal)) continue;
+                        string path = $"{output}/Materials/{look.id}_body.mat";
+                        var dyed = AssetDatabase.LoadAssetAtPath<Material>(path);
+                        if (dyed == null)
+                        {
+                            dyed = new Material(materials[i]) { name = look.id + "_body" };
+                            dyed.SetTexture("_BaseMap", texture);
+                            AssetDatabase.CreateAsset(dyed, path);
+                        }
+                        materials[i] = dyed;
+                    }
+                    skin.sharedMaterials = materials;
+                }
                 return SaveCivil(variant, look.id + "_Civil", output);
             }
             finally { UnityEngine.Object.DestroyImmediate(variant); }

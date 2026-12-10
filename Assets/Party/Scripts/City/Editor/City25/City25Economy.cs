@@ -87,6 +87,9 @@ namespace Alarma.City.Editor
             // Fianza del arresto desde la cuenta de la banda.
             rig.Life.UseBand(band, LootAssets.Settings().Bail);
 
+            // Máscaras: se compran en esta tienda y se ponen con Q.
+            City25Masks.Place(rig, band, store);
+
         }
 
         // El cuaderno del modelo de la guarida (build_hideout.py) con una caja de interacción propia, un poco más grande.

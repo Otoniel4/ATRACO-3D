@@ -5,6 +5,7 @@ using UnityEngine;
 using UnityEngine.UI;
 using Alarma.Economy;
 using Alarma.Player.Items;
+using Alarma.Player.Masks;
 using Alarma.UI.Map;
 using Alarma.UI.Hud;
 
@@ -24,9 +25,11 @@ namespace Alarma.UI.Store
         [SerializeField] private ItemUser user;
         [SerializeField] private StoreTerminal[] terminals = Array.Empty<StoreTerminal>();
         [SerializeField] private HeistGuide guide;
+        [SerializeField] private MaskWardrobe masks;
         private RectTransform shopCard;
         private HeistGuideView guideView;
         private readonly List<(StoreEntry entry, Text price, Text state, Button buy)> rows = new List<(StoreEntry, Text, Text, Button)>();
+        private readonly List<(MaskDefinition mask, Text price, Text state, Button buy, Text label)> maskRows = new List<(MaskDefinition, Text, Text, Button, Text)>();
         private RectTransform root;
         private Text money, message;
 
@@ -39,6 +42,11 @@ namespace Alarma.UI.Store
         }
 
         public void UseGuide(HeistGuide heistGuide) => guide = heistGuide;
+
+        // Sección de máscaras (se compran una vez y se elige cuál ponerse con Q).
+        public void UseMasks(MaskWardrobe wardrobe) => masks = wardrobe;
+
+        private IReadOnlyList<MaskDefinition> MaskList => masks != null && masks.Catalog != null ? masks.Catalog.Masks : Array.Empty<MaskDefinition>();
 
         public void Open() => Open(false);
 
@@ -68,6 +76,7 @@ namespace Alarma.UI.Store
             foreach (var terminal in terminals) if (terminal != null) terminal.Opened += terminal.OpensGuide ? OnGuide : OnTerminal;
             band.Account.Changed += OnMoney;
             band.Unlocks.Changed += Refresh;
+            if (masks != null) masks.Changed += Refresh;
         }
 
         private void OnDestroy()
@@ -75,6 +84,7 @@ namespace Alarma.UI.Store
             foreach (var terminal in terminals) if (terminal != null) { terminal.Opened -= OnTerminal; terminal.Opened -= OnGuide; }
             if (band != null && band.Account != null) band.Account.Changed -= OnMoney;
             if (band != null && band.Unlocks != null) band.Unlocks.Changed -= Refresh;
+            if (masks != null) masks.Changed -= Refresh;
         }
 
         private void OnTerminal(GameObject _) => Open(false);
@@ -95,7 +105,9 @@ namespace Alarma.UI.Store
             shade.raycastTarget = true;
             root = MapUi.Place(shade.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
             var groups = Groups();
-            float height = 150 + catalog.Entries.Count * RowHeight + groups.Count * HeaderHeight + 60;
+            int maskCount = MaskList.Count;
+            float height = 150 + catalog.Entries.Count * RowHeight + groups.Count * HeaderHeight + 60
+                           + (maskCount > 0 ? HeaderHeight + maskCount * RowHeight : 0);
             var card = MapUi.Panel("Tarjeta", root, MapUi.Ink).rectTransform;
             card.anchorMin = card.anchorMax = new Vector2(.5f, .5f);
             card.sizeDelta = new Vector2(Width, height);
@@ -111,6 +123,13 @@ namespace Alarma.UI.Store
                 Label(card, title, 20, MapUi.Accent, TextAnchor.MiddleLeft, Margin, y - HeaderHeight, Width - Margin, y - 4).supportRichText = true;
                 y -= HeaderHeight;
                 foreach (var entry in entries) { AddRow(card, entry, y); y -= RowHeight; }
+            }
+            if (maskCount > 0)
+            {
+                Label(card, "Máscaras   <size=16><color=#A3B7C1>Q para ponértela o quitártela. Si la policía solo vio la máscara, quitártela a escondidas despista.</color></size>",
+                    20, MapUi.Accent, TextAnchor.MiddleLeft, Margin, y - HeaderHeight, Width - Margin, y - 4).supportRichText = true;
+                y -= HeaderHeight;
+                foreach (var mask in MaskList) { if (mask != null) AddMaskRow(card, mask, y); y -= RowHeight; }
             }
             message = MapUi.Label("Aviso", card, "", 19, new Color32(255, 160, 131, 255), TextAnchor.MiddleCenter);
             MapUi.Place(message.rectTransform, Vector2.zero, Vector2.right, new Vector2(Margin, 18), new Vector2(-Margin, 52));
@@ -153,6 +172,35 @@ namespace Alarma.UI.Store
             rows.Add((entry, price, state, buy));
         }
 
+        private void AddMaskRow(RectTransform card, MaskDefinition mask, float y)
+        {
+            Label(card, mask.DisplayName, 20, MapUi.Paper, TextAnchor.MiddleLeft, Margin + 54, y - RowHeight, 430, y);
+            var price = Label(card, $"${mask.Price:N0}", 20, MapUi.Paper, TextAnchor.MiddleRight, 430, y - RowHeight, 540, y);
+            var state = Label(card, "", 17, MapUi.Muted, TextAnchor.MiddleRight, 556, y - RowHeight, Width - Margin - 140, y);
+            var buy = BuyButton(card, y, () => BuyMask(mask));
+            maskRows.Add((mask, price, state, buy, buy.GetComponentInChildren<Text>()));
+        }
+
+        private void BuyMask(MaskDefinition mask)
+        {
+            if (masks.Owns(mask))
+            {
+                masks.Select(mask);
+                message.text = $"Elegiste {mask.DisplayName}. Pulsa Q para ponértela.";
+                message.color = new Color32(120, 220, 120, 255);
+                band.SaveNow();
+                Alarma.Core.Events.GameSounds.Play(Alarma.Core.Events.SoundCue.UiConfirm);
+                Refresh();
+                return;
+            }
+            var result = MaskPurchase.TryBuy(mask, band.Account, masks);
+            message.text = MaskPurchase.Describe(result, mask);
+            message.color = result == MaskPurchaseResult.Bought ? new Color32(120, 220, 120, 255) : new Color32(255, 160, 131, 255);
+            if (result == MaskPurchaseResult.Bought) band.SaveNow();
+            Alarma.Core.Events.GameSounds.Play(result == MaskPurchaseResult.Bought ? Alarma.Core.Events.SoundCue.UiConfirm : Alarma.Core.Events.SoundCue.UiError);
+            Refresh();
+        }
+
         private Button BuyButton(RectTransform card, float y, Action click)
         {
             var r = MapUi.Place(MapUi.Rect("Comprar", card), Vector2.up, Vector2.up, new Vector2(Width - Margin - 130, y - RowHeight + 3), new Vector2(Width - Margin, y - 3));
@@ -191,6 +239,14 @@ namespace Alarma.UI.Store
                 buy.gameObject.SetActive(open);
                 state.text = open ? "" : entry.Tier == ItemTier.Mid ? "Vende botín de un local" : "Vende botín de joyería o banco";
                 price.color = open && band.Account.Balance >= entry.Price ? MapUi.Paper : MapUi.Muted;
+            }
+            foreach (var (mask, price, state, buy, label) in maskRows)
+            {
+                bool owned = masks.Owns(mask), chosen = owned && masks.Selected == mask;
+                state.text = chosen ? "Elegida" : owned ? "Tuya" : "";
+                if (label != null) label.text = owned ? "Elegir" : "Comprar";
+                buy.gameObject.SetActive(!chosen);
+                price.color = owned || band.Account.Balance >= mask.Price ? MapUi.Paper : MapUi.Muted;
             }
         }
 

@@ -51,6 +51,18 @@ namespace Alarma.UI.Hud
             }
         }
 
+        // Espacio que no guarda objetos del inventario (la ropa): ícono, texto si no hay ícono, resaltado y apagado.
+        public void ShowIcon(Texture2D picture, string label, bool highlighted, bool dimmed = false)
+        {
+            icon.texture = picture;
+            icon.enabled = picture != null;
+            count.text = "";
+            hint.text = label;
+            line.enabled = highlighted;
+            frame.color = highlighted ? Accent : MapUi.Border;
+            icon.color = dimmed ? new Color(1, 1, 1, .3f) : Color.white;
+        }
+
         // emptyLabel: lo que acepta el espacio cuando no tiene nada (en la barra rápida).
         // stowed: es el espacio elegido pero su objeto está guardado (se ve apagado).
         // «amount»: texto de la esquina en lugar de la cantidad (las balas de un arma, «12/36»).

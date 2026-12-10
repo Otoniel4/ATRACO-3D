@@ -20,7 +20,7 @@ namespace Alarma.City.Editor
             map.WorldMax = new Vector2(catalog.world_max[0], catalog.world_max[1]);
             map.Categories = catalog.categories.Select(c => new MapCategory
             {
-                Id = c.id, Label = c.label.Split('(')[0].Trim(), Group = c.group, Icon = Texture(c.id, false), Hint = Hint(c.id, c.label),
+                Id = c.id, Label = c.label.Split('(')[0].Trim(), Group = c.group, Icon = Texture(c.id, false), Hint = Hint(c.id, c.label), Heist = Heist(c.id),
                 Color = ColorUtility.TryParseHtmlString(c.color, out Color color) ? color : Color.white
             }).ToArray();
             map.Places = catalog.places.Select(p => new MapPlace { Category = p.category, Name = p.name, Position = City25Paths.World(p.x, p.y) }).ToArray();
@@ -50,6 +50,33 @@ namespace Alarma.City.Editor
             }
             int open = label.IndexOf('(');
             return open >= 0 ? label.Substring(open + 1).TrimEnd(')', ' ') : "";
+        }
+
+        // Ficha de misión de los locales que se roban. Estrellas = las de City25Loot.Heat; montos, de LootSettings.
+        private static MapHeist Heist(string id)
+        {
+            var loot = Alarma.City.Playtest.Editor.LootAssets.Settings();
+            string register = $"Caja registradora (${loot.RegisterRange.x:N0}–{loot.RegisterRange.y:N0})";
+            string safe = $"caja fuerte (${loot.SafeRange.x:N0}–{loot.SafeRange.y:N0})";
+            const string Bag = "Bolsa de botín (mantén E en la caja). ";
+            const string SafeTools = "Caja fuerte: el código de la nota del local, taladro o termita.";
+            switch (id)
+            {
+                case "minimarket":
+                    return new MapHeist { Stars = 1, Risk = "Riesgo bajo", Loot = register, Needs = Bag + "Una pistola intimida al cajero." };
+                case "ropa":
+                case "comida":
+                    return new MapHeist { Stars = 1, Risk = "Riesgo bajo", Loot = register, Needs = Bag + "Hay muchos testigos: usa máscara." };
+                case "supermercado":
+                    return new MapHeist { Stars = 2, Risk = "Riesgo medio", Loot = "Varias cajas registradoras", Needs = Bag + "Máscara recomendada." };
+                case "joyeria":
+                    return new MapHeist { Stars = 3, Risk = "Riesgo alto", Loot = $"Vitrinas (${loot.JewelValue:N0} cada joya) y {safe}",
+                        Needs = "Vitrinas: cortavidrios o ganzúa sin ruido, o palanca. " + SafeTools };
+                case "banco":
+                    return new MapHeist { Stars = 4, Risk = "Riesgo muy alto", Loot = char.ToUpperInvariant(safe[0]) + safe.Substring(1),
+                        Needs = SafeTools + " Mejor con la banda." };
+            }
+            return new MapHeist();
         }
 
         private static Texture2D Texture(string id, bool background)

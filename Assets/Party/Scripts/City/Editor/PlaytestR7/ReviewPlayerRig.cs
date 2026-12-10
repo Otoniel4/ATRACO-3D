@@ -63,6 +63,7 @@ namespace Alarma.City.Playtest.Editor
             // Robo: bolsa de botín (frena y delata), códigos leídos en notas y la tecla E sobre objetos (G lanza la bolsa).
             var loot=playerObject.AddComponent<LootBag>();loot.Configure(LootAssets.Settings(),LootAssets.BagModel(),owned:false);var bagItem=LootAssets.BagItem();playerObject.AddComponent<ReviewLootBagItem>().Configure(loot,inventory,bagItem);
             playerObject.AddComponent<SafeCodeBook>();
+            playerObject.AddComponent<Alarma.Heist.Vault.AccessKeyring>();
             var interaction=playerObject.AddComponent<ReviewInteraction>();interaction.Configure(input,player,cameraObject.transform,loot);var bagView=playerObject.AddComponent<ReviewLootBagView>();bagView.Configure(loot,character,LootAssets.BagModel(),interaction);playerObject.AddComponent<ReviewGrabGesture>().Configure(interaction,character,bagView,player,playerObject.AddComponent<ReviewReachLean>().ConfigureAndReturn(character));
             // Autos: E sobre un auto lo roba (saca al conductor) y lo maneja; el cuerpo se sienta con ReviewCarPose.
             var carPose=playerObject.AddComponent<ReviewCarPose>();carPose.Configure(character);
@@ -89,6 +90,7 @@ namespace Alarma.City.Playtest.Editor
             var mapObject=new GameObject("Mapa y minimapa");
             var screen=mapObject.AddComponent<CityMapScreen>();screen.Configure(map,rig.Player.transform,EventAssets.Radar());screen.UseSearch(EventAssets.PoliceSearch());
             var minimap=mapObject.AddComponent<CityMinimap>();minimap.Configure(map,rig.Player.transform,EventAssets.Radar());minimap.UseSearch(EventAssets.PoliceSearch());
+            screen.UseRoute(EventAssets.Route());minimap.UseRoute(EventAssets.Route()); // guía al destino (doble clic en el mapa)
             var items=new GameObject("Inventario");rig.Hud=items;
             var hotbar=items.AddComponent<HotbarView>();hotbar.Configure(rig.Inventory,rig.Items,rig.Interaction);
             items.AddComponent<CrosshairView>().Configure(rig.Items);
@@ -119,7 +121,7 @@ namespace Alarma.City.Playtest.Editor
             var help=items.AddComponent<ControlsHelpView>();
             var tutorial=ui.gameObject.AddComponent<ReviewTutorial>();
             tutorial.Configure(rig.Input,rig.Player,rig.Items,rig.Loot,rig.Health,screen,backpack,panel);
-            var objectives=ui.gameObject.AddComponent<ReviewHeistObjectives>();objectives.Configure(mission,rig.Loot,rig.Health,EventAssets.Wanted());objectives.UseSearch(EventAssets.PoliceSearch());
+            var objectives=ui.gameObject.AddComponent<ReviewHeistObjectives>();objectives.Configure(mission,rig.Loot,rig.Health,EventAssets.Wanted());objectives.UseSearch(EventAssets.PoliceSearch());objectives.UseGear(rig.Inventory,rig.Player.GetComponent<Alarma.Heist.Vault.AccessKeyring>());
             ui.ConfigureGuide(tutorial,panel,mission,help);
             // Qué es lo que está en la mira y para qué sirve el objeto que se acaba de sacar.
             var targetCard=items.AddComponent<TargetInfoView>();var itemHint=items.AddComponent<ItemHintView>();

@@ -53,7 +53,7 @@ namespace Alarma.City.Editor
                 Configure(path, false, useSourceMaterialNames: service || textured, normalMaps: textured);
             }
             string[] extensions = City25UpperShops.Load().Select(plan => City25UpperShops.ModelPath(plan.kind))
-                .Concat(City25RetailStock.Load().Select(City25RetailStock.ModelPath)).ToArray();
+                .Concat(City25RetailStock.Load().Select(City25RetailStock.ModelPath)).Append(City25BankVault.ModelPath).ToArray();
             foreach (string path in extensions) Configure(path, false, useSourceMaterialNames: true);
             // Armas y herramientas que se ven en la mano del jugador.
             string[] weapons = Directory.GetFiles(City25Paths.Weapons, "*.fbx").Select(p => p.Replace('\\', '/')).ToArray();

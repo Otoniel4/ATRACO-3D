@@ -1,37 +1,408 @@
 {
   "street": [
-    {"id": "NPC01_Rayas", "model": "Male_Adult_01"},
-    {"id": "NPC02_Denim", "model": "Female_Adult_02"},
-    {"id": "NPC03_Saco", "model": "Male_Adult_03"},
-    {"id": "NPC04_Lavender", "model": "Female_Adult_03"},
-    {"id": "NPC05_Campo", "model": "Male_Adult_05"},
-    {"id": "NPC06_Rosa", "model": "Female_Adult_01"},
-    {"id": "NPC07_Celeste", "model": "Male_Adult_08"},
-    {"id": "NPC08_Grafica", "model": "Female_Adult_08"},
-    {"id": "NPC09_Estampado", "model": "Male_Adult_16"},
-    {"id": "NPC10_Oficina", "model": "Female_Adult_15"},
-    {"id": "NPC11_Deportivo", "model": "Male_Adult_17"},
-    {"id": "NPC12_Verde", "model": "Female_Adult_17"},
-    {"id": "NPC13_Lectura", "model": "Male_Adult_08", "colors":["777591", "474657"], "accessory": "lentes"},
-    {"id": "NPC14_Parque", "model": "Male_Adult_01", "colors":["465F77", "C5B7A2"], "accessory": "gorra"},
-    {"id": "NPC15_Urbana", "model": "Female_Adult_15", "colors":["355D57", "B9AA90"], "accessory": "lentes"}
+    {
+      "id": "NPC01_Rayas",
+      "model": "Male_Adult_01"
+    },
+    {
+      "id": "NPC02_Denim",
+      "model": "Female_Adult_02"
+    },
+    {
+      "id": "NPC03_Saco",
+      "model": "Male_Adult_03"
+    },
+    {
+      "id": "NPC04_Lavender",
+      "model": "Female_Adult_03"
+    },
+    {
+      "id": "NPC05_Campo",
+      "model": "Male_Adult_05"
+    },
+    {
+      "id": "NPC06_Rosa",
+      "model": "Female_Adult_01"
+    },
+    {
+      "id": "NPC07_Celeste",
+      "model": "Male_Adult_08"
+    },
+    {
+      "id": "NPC08_Grafica",
+      "model": "Female_Adult_08"
+    },
+    {
+      "id": "NPC09_Estampado",
+      "model": "Male_Adult_16"
+    },
+    {
+      "id": "NPC10_Oficina",
+      "model": "Female_Adult_15"
+    },
+    {
+      "id": "NPC11_Deportivo",
+      "model": "Male_Adult_17"
+    },
+    {
+      "id": "NPC12_Verde",
+      "model": "Female_Adult_17"
+    },
+    {
+      "id": "NPC13_Lectura",
+      "model": "Male_Adult_08",
+      "colors": [
+        "777591",
+        "474657"
+      ],
+      "accessory": "lentes"
+    },
+    {
+      "id": "NPC14_Parque",
+      "model": "Male_Adult_01",
+      "colors": [
+        "465F77",
+        "C5B7A2"
+      ],
+      "accessory": "gorra"
+    },
+    {
+      "id": "NPC15_Urbana",
+      "model": "Female_Adult_15",
+      "colors": [
+        "355D57",
+        "B9AA90"
+      ],
+      "accessory": "lentes"
+    },
+    {
+      "id": "NPC16_RosaTurquesa",
+      "model": "Female_Adult_01",
+      "dye": [
+        {
+          "hue": 348,
+          "spread": 20,
+          "target": "2A8C8C",
+          "min_sat": 0.25,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC17_RosaMostaza",
+      "model": "Female_Adult_01",
+      "dye": [
+        {
+          "hue": 348,
+          "spread": 20,
+          "target": "D9A63A",
+          "min_sat": 0.25,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC18_LavandaCarmin",
+      "model": "Female_Adult_03",
+      "dye": [
+        {
+          "hue": 298,
+          "spread": 30,
+          "target": "B8323F",
+          "min_sat": 0.2,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC19_LavandaBosque",
+      "model": "Female_Adult_03",
+      "dye": [
+        {
+          "hue": 298,
+          "spread": 30,
+          "target": "3E7D4E",
+          "min_sat": 0.2,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC20_VerdeCoral",
+      "model": "Female_Adult_17",
+      "dye": [
+        {
+          "hue": 140,
+          "spread": 30,
+          "target": "E2735E",
+          "min_sat": 0.18,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC21_VerdeLila",
+      "model": "Female_Adult_17",
+      "dye": [
+        {
+          "hue": 140,
+          "spread": 30,
+          "target": "9A7FC4",
+          "min_sat": 0.18,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC22_CelesteSalmon",
+      "model": "Male_Adult_08",
+      "dye": [
+        {
+          "hue": 200,
+          "spread": 22,
+          "target": "E8A9A0",
+          "min_sat": 0.08,
+          "min_val": 0.55,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC23_CelesteMenta",
+      "model": "Male_Adult_08",
+      "dye": [
+        {
+          "hue": 200,
+          "spread": 22,
+          "target": "A8D8C0",
+          "min_sat": 0.08,
+          "min_val": 0.55,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC24_OficinaVino",
+      "model": "Female_Adult_15",
+      "dye": [
+        {
+          "hue": 228,
+          "spread": 25,
+          "target": "7A2B3A",
+          "min_sat": 0.15,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC25_OficinaOcre",
+      "model": "Female_Adult_15",
+      "dye": [
+        {
+          "hue": 228,
+          "spread": 25,
+          "target": "C99A2E",
+          "min_sat": 0.15,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC26_DeportivoRojo",
+      "model": "Male_Adult_17",
+      "dye": [
+        {
+          "hue": 215,
+          "spread": 18,
+          "target": "C0392B",
+          "min_sat": 0.55,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC27_DeportivoVerde",
+      "model": "Male_Adult_17",
+      "dye": [
+        {
+          "hue": 215,
+          "spread": 18,
+          "target": "2E8B57",
+          "min_sat": 0.55,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC28_CampoMarino",
+      "model": "Male_Adult_05",
+      "dye": [
+        {
+          "hue": 80,
+          "spread": 25,
+          "target": "2B3E66",
+          "min_sat": 0.2,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    },
+    {
+      "id": "NPC29_CampoVino",
+      "model": "Male_Adult_05",
+      "dye": [
+        {
+          "hue": 80,
+          "spread": 25,
+          "target": "7A2B3A",
+          "min_sat": 0.2,
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "max_sat": 1.0
+        }
+      ]
+    }
   ],
   "uniforms": [
-    {"id": "mini", "business": "minimarket", "roles":[], "badge": "76C6AF"},
-    {"id": "super", "business": "supermercado", "roles":[], "badge": "A2C77B"},
-    {"id": "carniceria", "business": "supermercado", "roles":["carnicero"], "badge": "E1DADB", "apron": "6D2936"},
-    {"id": "panaderia", "business": "supermercado", "roles":["panadera"], "badge": "E2CB9F", "apron": "9B744F", "headwear": "cofia"},
-    {"id": "joyeria", "business": "joyeria", "roles":[], "badge": "CDB084"},
-    {"id": "banco", "business": "banco", "roles":[], "badge": "83ADCE"},
-    {"id": "gerencia", "business": "banco", "roles":["gerente"], "badge": "93ADCA"},
-    {"id": "comedor", "business": "comida", "roles":[], "badge": "E3B68B", "apron": "712F38"},
-    {"id": "cocina", "business": "comida", "roles":["cocinero", "cocinera"], "badge": "E3D4BF", "apron": "B7ADA1", "headwear": "cofia"},
-    {"id": "barista", "business": "comida", "roles":["barista"], "badge": "D7B38D", "apron": "584034"},
-    {"id": "despacho", "business": "comida", "roles":["despacho"], "badge": "E2BB8E", "apron": "915840"},
-    {"id": "moda", "business": "ropa", "roles":[], "badge": "D5B9E2"},
-    {"id": "parking", "business": "estacionamiento", "roles":[], "badge": "D9BC5E"},
-    {"id": "taller", "business": "taller", "roles":[], "badge": "E3A94D"},
-    {"id": "tasacion", "business": "reducidor", "roles":[], "badge": "CCA472"},
-    {"id": "gasolinera", "business": "gasolinera", "roles":[], "badge": "C5D979"}
+    {
+      "id": "mini",
+      "business": "minimarket",
+      "roles": [],
+      "badge": "76C6AF"
+    },
+    {
+      "id": "super",
+      "business": "supermercado",
+      "roles": [],
+      "badge": "A2C77B"
+    },
+    {
+      "id": "carniceria",
+      "business": "supermercado",
+      "roles": [
+        "carnicero"
+      ],
+      "badge": "E1DADB",
+      "apron": "6D2936"
+    },
+    {
+      "id": "panaderia",
+      "business": "supermercado",
+      "roles": [
+        "panadera"
+      ],
+      "badge": "E2CB9F",
+      "apron": "9B744F",
+      "headwear": "cofia"
+    },
+    {
+      "id": "joyeria",
+      "business": "joyeria",
+      "roles": [],
+      "badge": "CDB084"
+    },
+    {
+      "id": "banco",
+      "business": "banco",
+      "roles": [],
+      "badge": "83ADCE"
+    },
+    {
+      "id": "gerencia",
+      "business": "banco",
+      "roles": [
+        "gerente"
+      ],
+      "badge": "93ADCA"
+    },
+    {
+      "id": "comedor",
+      "business": "comida",
+      "roles": [],
+      "badge": "E3B68B",
+      "apron": "712F38"
+    },
+    {
+      "id": "cocina",
+      "business": "comida",
+      "roles": [
+        "cocinero",
+        "cocinera"
+      ],
+      "badge": "E3D4BF",
+      "apron": "B7ADA1",
+      "headwear": "cofia"
+    },
+    {
+      "id": "barista",
+      "business": "comida",
+      "roles": [
+        "barista"
+      ],
+      "badge": "D7B38D",
+      "apron": "584034"
+    },
+    {
+      "id": "despacho",
+      "business": "comida",
+      "roles": [
+        "despacho"
+      ],
+      "badge": "E2BB8E",
+      "apron": "915840"
+    },
+    {
+      "id": "moda",
+      "business": "ropa",
+      "roles": [],
+      "badge": "D5B9E2"
+    },
+    {
+      "id": "parking",
+      "business": "estacionamiento",
+      "roles": [],
+      "badge": "D9BC5E"
+    },
+    {
+      "id": "taller",
+      "business": "taller",
+      "roles": [],
+      "badge": "E3A94D"
+    },
+    {
+      "id": "tasacion",
+      "business": "reducidor",
+      "roles": [],
+      "badge": "CCA472"
+    },
+    {
+      "id": "gasolinera",
+      "business": "gasolinera",
+      "roles": [],
+      "badge": "C5D979"
+    }
   ]
 }

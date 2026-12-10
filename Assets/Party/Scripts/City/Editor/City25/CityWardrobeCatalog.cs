@@ -17,6 +17,17 @@ namespace Alarma.City.Editor
         {
             public string id, model, accessory;
             public string[] colors;
+            // Tinte de la prenda principal (build_outfit_dyes.py): la textura teñida está en Rocketbox/Tintes/<id>_body.png.
+            public Dye[] dye;
+            public bool Dyed => dye != null && dye.Length > 0;
+            public string DyedTexture => "Assets/Party/Art/Characters/Rocketbox/Tintes/" + id + "_body.png";
+        }
+
+        [Serializable]
+        internal sealed class Dye
+        {
+            public float hue, spread, min_sat, max_sat, min_val, max_val;
+            public string target;
         }
 
         [Serializable]

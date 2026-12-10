@@ -10,7 +10,8 @@ namespace Alarma.City.Editor
     // como assets nuevos; los colliders siguen usando las originales.
     internal static class City25DepthFix
     {
-        private const float Push = .01f, PlaneStep = .005f, NormalStep = .02f, MinArea = .002f;
+        private const float Push = .01f, PlaneStep = .005f, NormalStep = .02f, MinArea = .002f, Margin = .01f;
+        private const int Passes = 4;
 
         private readonly struct Face
         {
@@ -59,14 +60,44 @@ namespace Alarma.City.Editor
         private static int Fix(Transform root, string destination, ref int index, Dictionary<string, Mesh> map)
         {
             var filters = root.GetComponentsInChildren<MeshFilter>(true).Where(Visible).ToArray();
+            var triangles = filters.Select(f => f.sharedMesh.triangles).ToArray();
+            var vertices = filters.Select(f => f.sharedMesh.vertices).ToArray();
+            var touched = new HashSet<int>();
+            int count = 0;
+            // Varias pasadas: una cara adelantada puede quedar en el plano de otra (losa sobre el muro ya adelantado).
+            for (int pass = 0; pass < Passes; pass++)
+            {
+                var push = Overlaps(filters, triangles, vertices);
+                if (push.Count == 0) break;
+                foreach (var (r, moved) in push.Select(p => (p.Key, p.Value)))
+                {
+                    foreach (var (vertex, normal) in moved.Select(p => (p.Key, p.Value)))
+                        vertices[r][vertex] += filters[r].transform.InverseTransformVector(normal * Push);
+                    touched.Add(r);
+                    count += moved.Count;
+                }
+            }
+
+            foreach (int r in touched)
+            {
+                var filter = filters[r];
+                var mesh = Object.Instantiate(filter.sharedMesh);
+                mesh.name = filter.sharedMesh.name + " · sin parpadeo";
+                mesh.vertices = vertices[r];
+                mesh.RecalculateBounds();
+                AssetDatabase.CreateAsset(mesh, $"{destination}/Malla_{index++:0000}.asset");
+                filter.sharedMesh = mesh;
+                map?.Add(PathOf(filter.transform, root), mesh);
+            }
+            return count;
+        }
+
+        // Por malla: vértices a adelantar y hacia dónde (en espacio del mundo). Se adelanta la cara más pequeña de cada par.
+        private static Dictionary<int, Dictionary<int, Vector3>> Overlaps(MeshFilter[] filters, int[][] triangles, Vector3[][] vertices)
+        {
             var faces = new List<Face>();
-            var triangles = new int[filters.Length][];
-            var vertices = new Vector3[filters.Length][];
             for (int r = 0; r < filters.Length; r++)
             {
-                var mesh = filters[r].sharedMesh;
-                vertices[r] = mesh.vertices;
-                triangles[r] = mesh.triangles;
                 var m = filters[r].transform.localToWorldMatrix;
                 for (int t = 0; t < triangles[r].Length; t += 3)
                 {
@@ -76,7 +107,6 @@ namespace Alarma.City.Editor
                     if (face.Area >= MinArea && face.Normal.y > -.9f) faces.Add(face);
                 }
             }
-
             var buckets = new Dictionary<(int, int, int, int), List<int>>();
             for (int i = 0; i < faces.Count; i++)
             {
@@ -84,19 +114,18 @@ namespace Alarma.City.Editor
                 if (!buckets.TryGetValue(key, out var list)) buckets[key] = list = new List<int>();
                 list.Add(i);
             }
-
-            // Por malla: vértices a adelantar y hacia dónde (en espacio del mundo).
             var push = new Dictionary<int, Dictionary<int, Vector3>>();
             foreach (var pair in buckets)
             {
                 var (nx, ny, nz, d) = pair.Key;
-                var near = buckets.TryGetValue((nx, ny, nz, d + 1), out var next) ? pair.Value.Concat(next).ToList() : pair.Value;
+                buckets.TryGetValue((nx, ny, nz, d + 1), out var next);
+                var others = pair.Value.Select(i => (i, same: true)).Concat((next ?? new List<int>()).Select(i => (i, same: false))).ToList();
                 foreach (int a in pair.Value)
-                    foreach (int b in near)
+                    foreach (var (b, same) in others)
                     {
-                        if (b <= a && near == pair.Value) continue;
-                        if (b == a) continue;
+                        if (same && b <= a) continue;
                         Face fa = faces[a], fb = faces[b];
+                        if (fa.Renderer == fb.Renderer && SharesEdge(triangles[fa.Renderer], fa.Triangle, fb.Triangle)) continue;
                         if (Vector3.Dot(fa.Normal, fb.Normal) < .999f || Mathf.Abs(Vector3.Dot(fa.Normal, fa.Center - fb.Center)) > PlaneStep) continue;
                         if (!Overlap(fa, fb)) continue;
                         Face small = fa.Area <= fb.Area ? fa : fb;
@@ -104,24 +133,15 @@ namespace Alarma.City.Editor
                         for (int k = 0; k < 3; k++) moved[triangles[small.Renderer][small.Triangle + k]] = small.Normal;
                     }
             }
+            return push;
+        }
 
-            int count = 0;
-            foreach (var (r, moved) in push.Select(p => (p.Key, p.Value)))
-            {
-                var filter = filters[r];
-                var mesh = Object.Instantiate(filter.sharedMesh);
-                mesh.name = filter.sharedMesh.name + " · sin parpadeo";
-                var points = vertices[r];
-                foreach (var (vertex, normal) in moved.Select(p => (p.Key, p.Value)))
-                    points[vertex] += filter.transform.InverseTransformVector(normal * Push);
-                mesh.vertices = points;
-                mesh.RecalculateBounds();
-                AssetDatabase.CreateAsset(mesh, $"{destination}/Malla_{index++:0000}.asset");
-                filter.sharedMesh = mesh;
-                map?.Add(PathOf(filter.transform, root), mesh);
-                count += moved.Count;
-            }
-            return count;
+        // Triángulos vecinos de la misma malla (comparten vértices): no se tapan entre sí.
+        private static bool SharesEdge(int[] tris, int a, int b)
+        {
+            int shared = 0;
+            for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) if (tris[a + i] == tris[b + j]) shared++;
+            return shared > 0;
         }
 
         private static bool Visible(MeshFilter filter)
@@ -135,16 +155,22 @@ namespace Alarma.City.Editor
             => (Mathf.RoundToInt(face.Normal.x / NormalStep), Mathf.RoundToInt(face.Normal.y / NormalStep),
                 Mathf.RoundToInt(face.Normal.z / NormalStep), Mathf.FloorToInt(Vector3.Dot(face.Normal, face.Center) / PlaneStep));
 
-        // Se superponen si el centro de una cae dentro de la otra (en el plano común).
-        private static bool Overlap(Face a, Face b) => Inside(a.Center, b) || Inside(b.Center, a);
-
-        private static bool Inside(Vector3 point, Face face)
+        // Se superponen de verdad (más de 1 cm en todos los ejes separadores) en el plano común.
+        private static bool Overlap(Face a, Face b)
         {
-            Vector3 n = face.Normal;
-            float d1 = Vector3.Dot(Vector3.Cross(face.B - face.A, point - face.A), n);
-            float d2 = Vector3.Dot(Vector3.Cross(face.C - face.B, point - face.B), n);
-            float d3 = Vector3.Dot(Vector3.Cross(face.A - face.C, point - face.C), n);
-            return (d1 > 0f && d2 > 0f && d3 > 0f) || (d1 < 0f && d2 < 0f && d3 < 0f);
+            var pa = new[] { a.A, a.B, a.C };
+            var pb = new[] { b.A, b.B, b.C };
+            for (int k = 0; k < 6; k++)
+            {
+                var tri = k < 3 ? pa : pb;
+                Vector3 axis = Vector3.Cross(a.Normal, tri[(k + 1) % 3] - tri[k % 3]);
+                if (axis.sqrMagnitude < 1e-10f) continue;
+                axis.Normalize();
+                float minA = pa.Min(p => Vector3.Dot(p, axis)), maxA = pa.Max(p => Vector3.Dot(p, axis));
+                float minB = pb.Min(p => Vector3.Dot(p, axis)), maxB = pb.Max(p => Vector3.Dot(p, axis));
+                if (Mathf.Min(maxA, maxB) - Mathf.Max(minA, minB) < Margin) return false;
+            }
+            return true;
         }
 
         private static string PathOf(Transform child, Transform root)

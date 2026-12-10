@@ -10,7 +10,7 @@ La llamada usa dos fragmentos de actuación de CREMA-D, `1001_IEO_FEA_MD.flv` y 
 
 ## Protagonistas Microsoft Rocketbox — 2026-12-04
 
-El ladrón (`Male_Adult_04`), el hacker (`Male_Adult_12`), la distractora (`Female_Adult_09`) y el músculo (`Male_Adult_11`) usan mallas vestidas, esqueletos y mapas de color, normales y opacidad de [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox/tree/0943055db6ec570bcef9f2c8b41c9e5467c808f9). Autor Microsoft, 2020. Licencia [MIT](https://github.com/microsoft/Microsoft-Rocketbox/blob/0943055db6ec570bcef9f2c8b41c9e5467c808f9/LICENSE.md). La copia íntegra de la licencia acompaña los FBX en `Art/Characters/Rocketbox/LICENSE-Microsoft-Rocketbox.txt`. Para Alarma se ajustó la jerarquía y se horneó la pose T en Blender, se redujeron los mapas a 1.024 × 1.024 y se asignaron materiales URP. Los cuatro esqueletos sin mallas en `Art/Characters/PlayerAnimationDrivers` conservan los clips ya registrados de la base Quaternius. La locomoción visible comparte la marcha UAL y la carrera Mixamo local documentadas abajo.
+El ladrón (`Male_Adult_04`), el hacker (`Male_Adult_12`), la distractora (`Female_Adult_09`) y el músculo (`Male_Adult_11`) usan mallas vestidas, esqueletos y mapas de color, normales y opacidad de [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox/tree/0943055db6ec570bcef9f2c8b41c9e5467c808f9). Autor Microsoft, 2020. Licencia [MIT](https://github.com/microsoft/Microsoft-Rocketbox/blob/0943055db6ec570bcef9f2c8b41c9e5467c808f9/LICENSE.md). La copia íntegra de la licencia acompaña los FBX en `Art/Characters/Rocketbox/LICENSE-Microsoft-Rocketbox.txt`. Para Alarma se ajustó la jerarquía y se horneó la pose T en Blender, se redujeron los mapas a 1.024 × 1.024 y se asignaron materiales URP. Las variantes de ropa de `Art/Characters/Rocketbox/Tintes` son mapas de color de esos mismos avatares con la prenda principal teñida por `Art/BlenderScripts/build_outfit_dyes.py` (obra derivada permitida por la licencia MIT). Los cuatro esqueletos sin mallas en `Art/Characters/PlayerAnimationDrivers` conservan los clips ya registrados de la base Quaternius. La locomoción visible comparte la marcha UAL y la carrera Mixamo local documentadas abajo.
 
 ## Eric, Claudia y Carla, muestra Renderpeople — 2026-12-02
 
@@ -31,6 +31,8 @@ La revisión artística previa al rig usa el mismo «Midnight Courier» con mapa
 Referencias: 14 láminas aportadas por Alain desde su carpeta `NPC_referencias`; el LEEME original indica que se generaron con la herramienta integrada de imágenes. Se conservan como referencias, no como texturas del juego.
 
 Geometría y materiales: creados en Blender con scripts bpy propios (`npc_v2.py`); sin descargar modelos ni texturas. No se han incorporado rigs ni clips de Mixamo. Cuando Alain los descargue, registrar aquí los archivos, la fecha, el origen y las condiciones aplicables.
+
+Máscaras de atraco (`Art/Masks/Mask_*.fbx`): modeladas con bpy propio en `Art/BlenderScripts/build_masks.py`, sin modelos ni texturas externos.
 
 Herramienta de conexión: [mcp-for-blender](https://github.com/ahujasid/mcp-for-blender), MIT; herramienta de producción, no asset del juego. Integraciones de bibliotecas y generadores externos desactivadas.
 

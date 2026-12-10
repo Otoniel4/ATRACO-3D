@@ -12,6 +12,19 @@ namespace Alarma.UI.Map
         public Color Color = Color.white;
         public Texture2D Icon;
         [Tooltip("Qué se hace en estos lugares; lo muestra la leyenda del mapa.")] public string Hint;
+        [Tooltip("Golpe en este tipo de local; vacío si no se roba.")] public MapHeist Heist = new MapHeist();
+    }
+
+    // Lo que muestra la ficha del mapa de un local que se puede robar: estrellas con alarma, riesgo, botín y qué hace falta.
+    [Serializable]
+    public sealed class MapHeist
+    {
+        [Range(0, 5), Tooltip("Estrellas si salta la alarma; 0 = no se roba.")] public int Stars;
+        public string Risk;
+        public string Loot;
+        public string Needs;
+
+        public bool Robbable => Stars > 0;
     }
 
     [Serializable]

@@ -28,7 +28,7 @@ namespace Alarma.AI.Reactions
     //   fondo o la amenaza le tapa la salida, no corre: se queda agachado hasta que la amenaza se vaya.
     // Percepción (ruido, mira, golpes), decisión (aquí), movimiento (NpcFleeMotor), postura (NpcReactionAnimator) y
     // caída (NpcRagdoll) están separados.
-    public sealed class NpcReactions : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IUseAnchor, IVigilant, IDescribable, IStrikeable, IProvokable
+    public sealed class NpcReactions : MonoBehaviour, IIntimidatable, IDamageable, IItemTarget, IUseAnchor, IVigilant, IDescribable, IStrikeable, IProvokable, IAbleToAct
     {
         private const string ZipTies = "bridas", Taser = "taser", FlashBang = "aturdidora";
         private const float OfferSeconds = 4f, LeaveSeconds = 25f;
@@ -64,6 +64,8 @@ namespace Alarma.AI.Reactions
         private const float PunchDuration = .55f, PunchContact = .45f, FightReach = 1.15f, FightClose = .82f, GuardWalkRange = 2.6f;
 
         public ReactionState State { get; private set; } = ReactionState.Leaving;
+        // Muerto, atado o aturdido ya no puede apretar una alarma ni llamar.
+        public bool CanAct => State != ReactionState.Dead && State != ReactionState.Tied && State != ReactionState.Stunned && State != ReactionState.GettingUp;
         // El doble aparece porque la persona se asustó: ya no vigila su mostrador.
         public bool Watching => false;
 

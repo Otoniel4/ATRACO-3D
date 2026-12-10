@@ -4,6 +4,7 @@ using UnityEngine;
 using Alarma.Core.Contracts;
 using Alarma.Core.Settings;
 using Alarma.Player.Items;
+using Alarma.Player.Masks;
 
 namespace Alarma.Economy
 {
@@ -16,6 +17,7 @@ namespace Alarma.Economy
         [SerializeField, Tooltip("Objetos que se pueden guardar (por Id).")] private ItemDefinition[] knownItems = Array.Empty<ItemDefinition>();
         [SerializeField, Tooltip("Notoriedad que se carga y se guarda con la banda.")] private Notoriety notoriety;
         [SerializeField, Min(0), Tooltip("Dinero de una banda nueva (sin guardado).")] private int startingMoney = 1000;
+        [SerializeField, Tooltip("Máscaras compradas, que se cargan y se guardan con la banda.")] private MaskWardrobe masks;
         private IProgressStore store;
         private BandAccount account;
         // Equipo guardado: se agrega en Start, después de que el inventario se arma, sin duplicar el inicial.
@@ -36,6 +38,10 @@ namespace Alarma.Economy
 
         public void UseNotoriety(Notoriety bandNotoriety) => notoriety = bandNotoriety;
 
+        public void UseMasks(MaskWardrobe wardrobe) => masks = wardrobe;
+
+        public MaskWardrobe Masks => masks;
+
         public void UseStartingMoney(int amount) => startingMoney = Mathf.Max(0, amount);
 
         private void Awake()
@@ -50,6 +56,7 @@ namespace Alarma.Economy
             pendingItems = loaded.Items;
             pendingSlots = loaded.Slots;
             if (notoriety != null) notoriety.Restore(loaded.Heists);
+            if (masks != null) masks.Restore(loaded.Masks, loaded.Mask);
         }
 
         private void Start()
@@ -69,7 +76,8 @@ namespace Alarma.Economy
         {
             if (account == null || store == null) return;
             var stacks = inventory != null && inventory.Inventory != null ? inventory.Inventory.Layout() : Array.Empty<(ItemStack, int)>();
-            store.Save(BandSave.Write(account, Unlocks, stacks, notoriety != null ? notoriety.Heists : 0));
+            store.Save(BandSave.Write(account, Unlocks, stacks, notoriety != null ? notoriety.Heists : 0,
+                masks != null ? masks.OwnedIds : null, masks != null && masks.Selected != null ? masks.Selected.Id : null));
         }
 
         // «Nueva partida»: borra el guardado; el estado de la escena se reinicia al recargar.

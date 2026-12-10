@@ -9,10 +9,13 @@ using Alarma.UI.Hud;
 
 namespace Alarma.UI.Map
 {
-    // Conserva las coordenadas del plano al navegar. La ficha solo aparece al señalar un lugar.
+    // Mapa grande (M). Conserva las coordenadas del plano al navegar. Pasar el ratón sobre un lugar muestra su ficha; un clic
+    // la deja fija (con la misión, el riesgo, las estrellas y lo que hace falta si es un local que se roba). Doble clic en un
+    // lugar o en cualquier punto marca el destino y la guía traza el recorrido por las calles (RouteChannel); doble clic en el
+    // mismo destino o clic derecho lo quita.
     public sealed class CityMapScreen : MonoBehaviour
     {
-        private const float MinZoom = 1, MaxZoom = 6, IconSize = 34, ArrowSize = 37;
+        private const float MinZoom = 1, MaxZoom = 6, IconSize = 34, ArrowSize = 37, DoubleClick = .5f, CardWidth = 440;
         [SerializeField] private CityMapDefinition map;
         [SerializeField] private Transform tracked;
         private readonly List<(MapPlace place, RectTransform icon)> icons = new List<(MapPlace, RectTransform)>();
@@ -20,6 +23,13 @@ namespace Alarma.UI.Map
         [SerializeField] private RadarContactSet radar;
         private RadarBlips police;
         [SerializeField] private PoliceSearchChannel search;
+        [SerializeField] private RouteChannel route;
+        private RouteLine routeLine;
+        private RawImage[] cardStars;
+        private Text placeMission, placeAction;
+        private MapPlace selected, lastClickedPlace;
+        private float lastClickTime = -1;
+        private Vector2 lastClickPoint;
         private RawImage zone;
         private RawImage placeIcon;
         private Text scaleLabel, placeName, placeDetail;
@@ -28,8 +38,6 @@ namespace Alarma.UI.Map
         private Vector2 pan, pressPoint, lastMouse;
         private bool dragging, pointerDown;
         private MapPlace pressed, highlighted;
-
-        public event Action<MapPlace> PlaceSelected;
         public event Action<bool> Toggled;
         public bool IsOpen => root != null && root.gameObject.activeSelf;
 
@@ -42,6 +50,9 @@ namespace Alarma.UI.Map
 
         // Zona donde la policía te busca sin verte: el mismo círculo rojo del minimapa.
         public void UseSearch(PoliceSearchChannel zoneChannel) => search = zoneChannel;
+
+        // Destino y recorrido de la guía (doble clic).
+        public void UseRoute(RouteChannel routeChannel) => route = routeChannel;
 
         private void Start()
         {
@@ -72,6 +83,7 @@ namespace Alarma.UI.Map
             if (!IsOpen) return;
             pointerDown = dragging = false;
             pressed = null;
+            selected = null;
             ShowPlace(null);
             root.gameObject.SetActive(false);
             Toggled?.Invoke(false);
@@ -108,6 +120,8 @@ namespace Alarma.UI.Map
                 icon.anchorMin = icon.anchorMax = map.Normalized(place.Position);
                 icons.Add((place, icon));
             }
+            routeLine = new RouteLine(content, 5, 18);
+            routeLine.Holder.SetSiblingIndex(1); // sobre las calles y bajo los íconos
             zone = MapUi.Raw("Zona de búsqueda", content, MapUi.SearchRing, 0);
             zone.rectTransform.anchorMin = zone.rectTransform.anchorMax = new Vector2(.5f, .5f);
             zone.enabled = false;
@@ -121,7 +135,7 @@ namespace Alarma.UI.Map
                     new Vector2(.5f, 1), new Vector2(.5f, 1), new Vector2(-132, -56), new Vector2(132, -12));
 
             InlineKeys.Write(PlaceLabel("Controles", root, "", 16, MapUi.Muted, TextAnchor.MiddleLeft,
-                Vector2.zero, Vector2.zero, new Vector2(34, 12), new Vector2(420, 44)), "[Rueda] Zoom     [Arrastrar] Mover");
+                Vector2.zero, Vector2.zero, new Vector2(34, 12), new Vector2(900, 44)), "[Rueda] Zoom     [Arrastrar] Mover     [Doble clic] Marcar ruta     [Clic der.] Quitar ruta");
             scaleBar = MapUi.Panel("Escala", root, MapUi.Muted).rectTransform;
             scaleBar.anchorMin = scaleBar.anchorMax = scaleBar.pivot = bottomRight;
             scaleBar.anchoredPosition = new Vector2(-34, 17);
@@ -176,20 +190,34 @@ namespace Alarma.UI.Map
 
         private void BuildPlaceCard()
         {
-            placeCard = MapUi.Place(MapUi.Panel("Lugar", root, MapUi.Ink).rectTransform,
-                Vector2.zero, Vector2.zero, new Vector2(44, 72), new Vector2(391, 181));
+            placeCard = MapUi.Panel("Lugar", root, MapUi.Ink).rectTransform;
+            placeCard.anchorMin = placeCard.anchorMax = placeCard.pivot = Vector2.zero;
+            placeCard.anchoredPosition = new Vector2(44, 72);
+            placeCard.sizeDelta = new Vector2(CardWidth, 150);
             MapUi.Place(MapUi.Panel("Acento", placeCard, MapUi.Accent).rectTransform,
                 Vector2.zero, new Vector2(0, 1), Vector2.zero, new Vector2(3, 0));
+            var top = new Vector2(0, 1);
             placeIcon = MapUi.Raw("Símbolo", placeCard, null, 49);
-            placeIcon.rectTransform.anchorMin = placeIcon.rectTransform.anchorMax = new Vector2(0, .5f);
-            placeIcon.rectTransform.anchoredPosition = new Vector2(41, 4);
+            placeIcon.rectTransform.anchorMin = placeIcon.rectTransform.anchorMax = top;
+            placeIcon.rectTransform.anchoredPosition = new Vector2(41, -42);
             placeName = PlaceLabel("Nombre", placeCard, "", 22, MapUi.Paper, TextAnchor.MiddleLeft,
-                Vector2.zero, Vector2.one, new Vector2(77, 59), new Vector2(-12, -12));
-            placeName.horizontalOverflow = HorizontalWrapMode.Wrap;
+                top, Vector2.one, new Vector2(77, -44), new Vector2(-12, -12));
             placeDetail = PlaceLabel("Distancia", placeCard, "", 16, MapUi.Muted, TextAnchor.MiddleLeft,
-                Vector2.zero, Vector2.one, new Vector2(77, 36), new Vector2(-12, -51));
-            InlineKeys.Write(PlaceLabel("Acción", placeCard, "", 15, MapUi.Accent, TextAnchor.MiddleLeft,
-                Vector2.zero, Vector2.one, new Vector2(77, 8), new Vector2(-12, -76)), "[Clic] Ir");
+                top, Vector2.one, new Vector2(77, -68), new Vector2(-12, -44));
+            cardStars = new RawImage[WantedLevelChannel.MaxStars];
+            for (int i = 0; i < cardStars.Length; i++)
+            {
+                cardStars[i] = MapUi.Raw("Estrella " + (i + 1), placeCard, MapUi.Star, 20);
+                cardStars[i].rectTransform.anchorMin = cardStars[i].rectTransform.anchorMax = top;
+                cardStars[i].rectTransform.anchoredPosition = new Vector2(CardWidth - 120 + i * 22, -96);
+            }
+            placeMission = PlaceLabel("Misión", placeCard, "", 16, MapUi.Paper, TextAnchor.UpperLeft,
+                top, Vector2.one, new Vector2(18, -600), new Vector2(-14, -84));
+            placeMission.supportRichText = true;
+            placeMission.horizontalOverflow = HorizontalWrapMode.Wrap;
+            placeMission.verticalOverflow = VerticalWrapMode.Overflow;
+            placeAction = PlaceLabel("Acción", placeCard, "", 15, MapUi.Accent, TextAnchor.MiddleLeft,
+                Vector2.zero, Vector2.right, new Vector2(18, 8), new Vector2(-12, 32));
             placeCard.gameObject.SetActive(false);
         }
 
@@ -208,7 +236,7 @@ namespace Alarma.UI.Map
             if (mouse != null) HandleMouse(mouse);
             if (!IsOpen) return;
             Layout();
-            ShowPlace(mouse != null && !dragging ? PlaceAt(mouse.position.ReadValue()) : null);
+            ShowPlace(selected ?? (mouse != null && !dragging ? PlaceAt(mouse.position.ReadValue()) : null));
         }
 
         private void HandleMouse(Mouse mouse)
@@ -230,11 +258,39 @@ namespace Alarma.UI.Map
             }
             if (mouse.leftButton.wasReleasedThisFrame)
             {
-                if (pointerDown && !dragging && pressed != null && pressed == PlaceAt(point)) PlaceSelected?.Invoke(pressed);
+                if (pointerDown && !dragging) Click(point);
                 pointerDown = dragging = false;
                 pressed = null;
             }
+            if (mouse.rightButton.wasPressedThisFrame && route != null && route.Active
+                && RectTransformUtility.RectangleContainsScreenPoint(viewport, point, null)) route.Clear();
             lastMouse = point;
+        }
+
+        // Un clic fija la ficha del lugar (o la quita en un punto vacío); el segundo clic seguido marca o quita el destino.
+        private void Click(Vector2 point)
+        {
+            var place = PlaceAt(point);
+            bool twice = Time.unscaledTime - lastClickTime < DoubleClick && place == lastClickedPlace
+                         && (place != null || (point - lastClickPoint).sqrMagnitude < 100);
+            lastClickTime = twice ? -1 : Time.unscaledTime;
+            lastClickedPlace = place;
+            lastClickPoint = point;
+            selected = place;
+            highlighted = null; // vuelve a dibujar la ficha
+            if (!twice || route == null) return;
+            Vector3 target = place != null ? place.Position : WorldAt(point);
+            bool same = route.Active && (route.Destination - target).sqrMagnitude < 4;
+            if (same) route.Clear();
+            else route.Mark(target, place != null ? place.Name : "Punto marcado");
+            GameSounds.Play(SoundCue.UiClick);
+        }
+
+        private Vector3 WorldAt(Vector2 screen)
+        {
+            RectTransformUtility.ScreenPointToLocalPointInRectangle(content, screen, null, out Vector2 local);
+            Vector2 n = local / Mathf.Max(Side(), 1f) + Vector2.one * .5f;
+            return new Vector3(Mathf.Lerp(map.WorldMin.x, map.WorldMax.x, n.x), 0, Mathf.Lerp(map.WorldMin.y, map.WorldMax.y, n.y));
         }
 
         private void ZoomAt(Vector2 screen, float factor)
@@ -275,6 +331,8 @@ namespace Alarma.UI.Map
                 zone.color = new Color(1f, 1f, 1f, .75f + .25f * Mathf.Sin(Time.unscaledTime * 3f));
             }
             police.Refresh(position => (map.Normalized(position) - Vector2.one * .5f) * side, Vector2.zero);
+            if (route != null)
+                routeLine.Draw(route.Points, route.Active, route.Destination, position => (map.Normalized(position) - Vector2.one * .5f) * side, Vector2.zero);
             if (tracked == null) return;
             arrow.SetAsLastSibling();
             arrow.anchorMin = arrow.anchorMax = map.Normalized(tracked.position);
@@ -299,7 +357,7 @@ namespace Alarma.UI.Map
 
         private void ShowPlace(MapPlace place)
         {
-            if (highlighted == place) return;
+            if (highlighted == place && place != null) { placeAction.text = ActionFor(place); return; }
             foreach (var (candidate, icon) in icons)
                 icon.localScale = candidate == place ? Vector3.one * 1.17f : Vector3.one;
             highlighted = place;
@@ -311,6 +369,30 @@ namespace Alarma.UI.Map
             placeName.text = place.Name;
             Vector3 delta = tracked != null ? tracked.position - place.Position : Vector3.zero;
             placeDetail.text = tracked != null ? $"{category.Label} · {Mathf.RoundToInt(new Vector2(delta.x, delta.z).magnitude)} m" : category.Label;
+            var heist = category.Heist;
+            bool robbable = heist != null && heist.Robbable;
+            for (int i = 0; i < cardStars.Length; i++)
+            {
+                cardStars[i].enabled = robbable;
+                cardStars[i].color = robbable && i < heist.Stars ? MapUi.Accent : new Color(1, 1, 1, .18f);
+            }
+            placeMission.text = robbable
+                ? $"<b><color=#FFE1A4>MISIÓN · ROBO</color></b>   <color={RiskColor(heist.Stars)}>{heist.Risk}</color>\n"
+                  + $"<color=#A3B7C1>Botín:</color> {heist.Loot}\n<color=#A3B7C1>Necesitas:</color> {heist.Needs}"
+                : $"<color=#A3B7C1>{category.Hint}</color>";
+            placeAction.text = ActionFor(place);
+            // La ficha crece con el texto de la misión.
+            float height = 84 + placeMission.preferredHeight + 44;
+            placeCard.sizeDelta = new Vector2(CardWidth, Mathf.Max(150, height));
         }
+
+        private string ActionFor(MapPlace place)
+        {
+            if (route == null) return "";
+            bool marked = route.Active && (route.Destination - place.Position).sqrMagnitude < 4;
+            return marked ? "Ruta marcada  ·  doble clic: quitar ruta" : "Doble clic: marcar ruta en el GPS";
+        }
+
+        private static string RiskColor(int stars) => stars >= 4 ? "#FF6B5E" : stars == 3 ? "#FF9A57" : stars == 2 ? "#FFD15C" : "#7FD98A";
     }
 }

@@ -73,7 +73,8 @@ namespace Alarma.City.Editor
                 }
 
                 var shopSafes = new List<Safe>();
-                foreach (var model in parts.Where(t => t.name.StartsWith("Prop_Safe")))
+                // Solo las cajas que se ven: las que una planta alta reemplazó quedan ocultas y no se roban.
+                foreach (var model in parts.Where(t => t.name.StartsWith("Prop_Safe") && t.gameObject.activeInHierarchy))
                 {
                     var box = LocalBounds(shop, model);
                     var holder = new GameObject("Caja fuerte (robable)");

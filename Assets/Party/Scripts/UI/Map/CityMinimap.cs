@@ -8,7 +8,8 @@ namespace Alarma.UI.Map
 {
     // Minimapa en la esquina: muestra el entorno del jugador con el norte arriba y la flecha girando hacia donde va.
     // La policía en servicio aparece como puntos rojo y azul (RadarContactSet); la que está lejos, pegada al borde.
-    // Mientras la policía busca sin verte, el círculo rojo marca la zona de búsqueda (PoliceSearchChannel).
+    // Mientras la policía busca sin verte, el círculo rojo marca la zona de búsqueda (PoliceSearchChannel). Con un destino
+    // marcado, la línea violeta de la guía (RouteChannel) y el rombo, pegado al borde si queda lejos.
     public sealed class CityMinimap : MonoBehaviour
     {
         private const float IconSize = 25, ArrowSize = 32;
@@ -17,6 +18,8 @@ namespace Alarma.UI.Map
         [SerializeField, Min(50), Tooltip("Metros visibles desde el jugador hasta el borde horizontal.")] private float radius = 145;
         [SerializeField] private RadarContactSet radar;
         [SerializeField] private PoliceSearchChannel search;
+        [SerializeField] private RouteChannel route;
+        private RouteLine routeLine;
         private RadarBlips police;
         private RawImage zone;
         private readonly List<(MapPlace place, RectTransform icon)> icons = new List<(MapPlace, RectTransform)>();
@@ -32,6 +35,9 @@ namespace Alarma.UI.Map
         }
 
         public void UseSearch(PoliceSearchChannel zoneChannel) => search = zoneChannel;
+
+        // Recorrido de la guía hasta el destino marcado en el mapa grande.
+        public void UseRoute(RouteChannel routeChannel) => route = routeChannel;
 
         public void SetVisible(bool visible)
         {
@@ -53,6 +59,7 @@ namespace Alarma.UI.Map
             ground = MapUi.Raw("Plano", view, map.Background, 0);
             Vector2 centerAnchor = Vector2.one * .5f;
             ground.rectTransform.anchorMin = ground.rectTransform.anchorMax = centerAnchor;
+            routeLine = new RouteLine(view, 4, 13); // sobre el plano y bajo los íconos
             foreach (var place in map.Places)
             {
                 var category = map.Category(place.Category);
@@ -101,6 +108,8 @@ namespace Alarma.UI.Map
                 zone.color = new Color(1f, 1f, 1f, .75f + .25f * Mathf.Sin(Time.unscaledTime * 3f));
             }
             police.Refresh(position => (map.Normalized(position) - center) * side, halfView);
+            if (route != null)
+                routeLine.Draw(route.Points, route.Active, route.Destination, position => (map.Normalized(position) - center) * side, halfView);
             arrow.SetAsLastSibling();
             arrow.localEulerAngles = new Vector3(0, 0, -tracked.eulerAngles.y);
         }

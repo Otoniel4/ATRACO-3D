@@ -1,9 +1,11 @@
 using System;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 using Alarma.Core.Events;
 using Alarma.Player.Items;
+using Alarma.Player.Masks;
 using Alarma.UI.Map;
 
 namespace Alarma.UI.Hud
@@ -11,13 +13,21 @@ namespace Alarma.UI.Hud
     // Inventario completo (Tab, GDD 8.2): la mochila en cuadrícula, la barra rápida debajo y la ficha del objeto elegido
     // (nombre, tipo, descripción y para qué sirve). Se arrastra cualquier objeto a cualquier espacio (barra o mochila);
     // doble clic en la mochila lo equipa; clic en un objeto y luego en un espacio lo pone ahí; clic en un espacio de la
-    // barra sin nada elegido lo devuelve a la mochila. Quien lo abre decide qué hacer con los controles (evento Toggled).
+    // barra sin nada elegido lo devuelve a la mochila. Fila «Accesorios»: una casilla con la máscara elegida; las flechas
+    // (botones o teclado) pasan por las compradas y clic o Q la pone o la quita. Quien lo abre decide qué hacer con los controles.
     public sealed class InventoryScreen : MonoBehaviour
     {
         private const int Columns = 5;
         private const float Cell = 90, Gap = 10, Margin = 32, DoubleClick = .35f;
         private static readonly string[] Categories = { "Arma", "Herramienta", "Consumible", "Equipo" };
         [SerializeField] private PlayerInventory owner;
+        [SerializeField] private MaskWearer wearer;
+        [SerializeField] private MaskWardrobe masks;
+        private const float ArrowWidth = 40;
+        private ItemSlotWidget face;
+        private Button previousMask, nextMask;
+        private Text accessoriesTitle, accessoryInfo, empty;
+        private MaskDefinition shownMask;
         private Inventory inventory;
         private ItemSlotWidget[] backpack, hotbar;
         private Text itemName, details, message, capacity, about, help;
@@ -32,12 +42,18 @@ namespace Alarma.UI.Hud
 
         public void Configure(PlayerInventory playerInventory) => owner = playerInventory;
 
+        // Fila de accesorios (máscaras). Sin esto, el inventario se ve como antes.
+        public void UseMasks(MaskWearer maskWearer, MaskWardrobe wardrobe) { wearer = maskWearer; masks = wardrobe; }
+
+        private bool HasClothes => wearer != null && masks != null && masks.Catalog != null;
+
         public void Toggle() { if (IsOpen) Close(); else Open(); }
 
         public void Open()
         {
             if (root == null || IsOpen) return;
             picked = -1;
+            shownMask = null;
             message.text = "";
             root.gameObject.SetActive(true);
             Refresh();
@@ -65,7 +81,7 @@ namespace Alarma.UI.Hud
             float gridWidth = Columns * Cell + (Columns - 1) * Gap, gridHeight = rows * Cell + (rows - 1) * Gap;
             var card = MapUi.Panel("Tarjeta", root, MapUi.Ink).rectTransform;
             card.anchorMin = card.anchorMax = new Vector2(.5f, .5f);
-            card.sizeDelta = new Vector2(gridWidth + 350, gridHeight + 300);
+            card.sizeDelta = new Vector2(gridWidth + 350, gridHeight + 300 + (HasClothes ? Cell + 50 : 0));
             MapUi.Place(MapUi.Panel("Acento", card, MapUi.Accent).rectTransform, Vector2.up, Vector2.up,
                 new Vector2(Margin, -65), new Vector2(Margin + 4, -28));
             Label("Inventario", card, "Inventario", 34, MapUi.Paper, TextAnchor.MiddleLeft, new Vector2(49, -68), new Vector2(345, -23));
@@ -91,6 +107,7 @@ namespace Alarma.UI.Hud
                 hotbar[i].Rect.anchorMin = hotbar[i].Rect.anchorMax = Vector2.zero;
                 hotbar[i].Rect.anchoredPosition = new Vector2(Margin + Cell / 2 + i * (Cell + Gap), 40 + Cell / 2);
             }
+            if (HasClothes) BuildClothes(card);
             float right = gridWidth + 55;
             var itemCard = MapUi.Place(MapUi.Panel("Ficha", card, MapUi.Surface).rectTransform, Vector2.up, Vector2.up,
                 new Vector2(right, -110 - gridHeight), new Vector2(right + 263, -110));
@@ -124,7 +141,74 @@ namespace Alarma.UI.Hud
             ghost.enabled = false;
             root.gameObject.SetActive(false);
             inventory.Changed += Refresh;
+            if (HasClothes) { masks.Changed += Refresh; wearer.Toggled += OnMaskToggled; }
         }
+
+        // Fila «Accesorios» sobre la barra rápida: una sola casilla con la máscara elegida y flechas para cambiarla
+        // (solo las compradas, de la más barata a la más cara). Sin máscaras compradas, solo un aviso.
+        private void BuildClothes(RectTransform card)
+        {
+            accessoriesTitle = MapUi.Label("Accesorios", card, "Accesorios", 19, MapUi.Muted, TextAnchor.MiddleLeft);
+            accessoriesTitle.supportRichText = true;
+            MapUi.Place(accessoriesTitle.rectTransform, Vector2.zero, Vector2.right, new Vector2(Margin, 2 * Cell + 86), new Vector2(-Margin, 2 * Cell + 110));
+            float y = Cell + 80 + Cell / 2;
+            previousMask = Arrow(card, "‹", Margin + ArrowWidth / 2, y, () => CycleMask(-1));
+            face = new ItemSlotWidget(card, "Accesorio", Cell, "Q", ClickFace);
+            face.Rect.anchorMin = face.Rect.anchorMax = Vector2.zero;
+            face.Rect.anchoredPosition = new Vector2(Margin + ArrowWidth + Gap + Cell / 2, y);
+            nextMask = Arrow(card, "›", Margin + ArrowWidth + Gap + Cell + Gap + ArrowWidth / 2, y, () => CycleMask(1));
+            accessoryInfo = MapUi.Label("Accesorio elegido", card, "", 18, MapUi.Paper, TextAnchor.MiddleLeft);
+            accessoryInfo.supportRichText = true;
+            MapUi.Place(accessoryInfo.rectTransform, Vector2.zero, Vector2.zero,
+                new Vector2(Margin + 2 * ArrowWidth + 3 * Gap + Cell, Cell + 80), new Vector2(Margin + Columns * (Cell + Gap), 2 * Cell + 80));
+            accessoryInfo.horizontalOverflow = HorizontalWrapMode.Wrap;
+            empty = MapUi.Label("Sin accesorios", card, "Aún no tienes accesorios. Las máscaras se compran en la tienda de la guarida.", 17, MapUi.Muted, TextAnchor.MiddleLeft);
+            MapUi.Place(empty.rectTransform, Vector2.zero, Vector2.zero, new Vector2(Margin, Cell + 80), new Vector2(Margin + Columns * (Cell + Gap), 2 * Cell + 80));
+            empty.horizontalOverflow = HorizontalWrapMode.Wrap;
+        }
+
+        private static Button Arrow(RectTransform card, string glyph, float x, float y, Action click)
+        {
+            var rect = MapUi.Rect("Flecha " + glyph, card);
+            rect.anchorMin = rect.anchorMax = Vector2.zero;
+            rect.sizeDelta = new Vector2(ArrowWidth, Cell);
+            rect.anchoredPosition = new Vector2(x, y);
+            var image = rect.gameObject.AddComponent<Image>();
+            image.color = MapUi.Surface;
+            var button = rect.gameObject.AddComponent<Button>();
+            button.targetGraphic = image;
+            button.onClick.AddListener(() => click());
+            var text = MapUi.Label("Texto", rect, glyph, 40, MapUi.Paper, TextAnchor.MiddleCenter);
+            MapUi.Place(text.rectTransform, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero);
+            return button;
+        }
+
+        private void Update()
+        {
+            if (!IsOpen || !HasClothes || Keyboard.current == null) return;
+            if (Keyboard.current.leftArrowKey.wasPressedThisFrame) CycleMask(-1);
+            else if (Keyboard.current.rightArrowKey.wasPressedThisFrame) CycleMask(1);
+        }
+
+        private void CycleMask(int step)
+        {
+            if (masks.Owned.Count < 2) return;
+            GameSounds.Play(SoundCue.UiClick);
+            masks.Cycle(step);
+            shownMask = masks.Selected;
+            Refresh();
+        }
+
+        private void ClickFace()
+        {
+            if (masks.Selected == null) return;
+            GameSounds.Play(SoundCue.UiClick);
+            wearer.SetWorn(!wearer.Masked);
+            shownMask = masks.Selected;
+            Refresh();
+        }
+
+        private void OnMaskToggled(bool _) => Refresh();
 
         private static Text Label(string name, Transform parent, string value, int size, Color color, TextAnchor alignment, Vector2 min, Vector2 max)
         {
@@ -136,6 +220,8 @@ namespace Alarma.UI.Hud
         private void OnDestroy()
         {
             if (inventory != null) inventory.Changed -= Refresh;
+            if (masks != null) masks.Changed -= Refresh;
+            if (wearer != null) wearer.Toggled -= OnMaskToggled;
         }
 
         private ItemSlotWidget CreateCell(RectTransform card, string name, string key, Action click, bool isHotbar, int index)
@@ -204,6 +290,7 @@ namespace Alarma.UI.Hud
                 return;
             }
             picked = stack.IsEmpty ? -1 : index;
+            shownMask = null;
             Refresh();
         }
 
@@ -244,6 +331,38 @@ namespace Alarma.UI.Hud
             itemName.text = selected.IsEmpty ? "" : selected.Item.DisplayName;
             details.text = selected.IsEmpty ? "" : Categories[(int)selected.Item.Category] + (selected.Count > 1 ? $" · ×{selected.Count}" : "");
             about.text = selected.IsEmpty ? "Elige un objeto para ver qué hace." : ItemGuide.Describe(selected.Item);
+            if (HasClothes) RefreshClothes();
+        }
+
+        private void RefreshClothes()
+        {
+            var owned = masks.Owned;
+            bool any = owned.Count > 0;
+            empty.gameObject.SetActive(!any);
+            accessoriesTitle.text = !any ? "Accesorios"
+                : "Accesorios   <size=15>" + (owned.Count > 1 ? "flechas: elegir · " : "") + "clic o Q: ponértela o quitártela</size>";
+            face.Rect.gameObject.SetActive(any);
+            accessoryInfo.gameObject.SetActive(any);
+            previousMask.gameObject.SetActive(any && owned.Count > 1);
+            nextMask.gameObject.SetActive(any && owned.Count > 1);
+            var chosen = masks.Selected;
+            if (any && chosen != null)
+            {
+                bool on = wearer.Masked;
+                face.ShowIcon(chosen.Icon, chosen.Icon != null ? "" : chosen.DisplayName, on);
+                int index = 0;
+                for (int i = 0; i < owned.Count; i++) if (owned[i] == chosen) index = i;
+                accessoryInfo.text = $"<b>{chosen.DisplayName}</b>   <color=#A3B7C1>{index + 1} de {owned.Count}</color>\n"
+                                     + (on ? "<color=#F2C14E>Puesta</color>" : "<color=#A3B7C1>Guardada</color>");
+            }
+            if (shownMask == null) return;
+            // Ficha de la máscara elegida en la fila de accesorios.
+            preview.texture = shownMask.Icon;
+            preview.enabled = preview.texture != null;
+            itemName.text = shownMask.DisplayName;
+            details.text = "Accesorio · máscara" + (masks.Owns(shownMask) ? "" : $" · ${shownMask.Price:N0}");
+            about.text = "Tapa tu cara. En la calle, la policía sospecha de alguien enmascarado. Si solo te vieron con ella, "
+                         + "quitártela a escondidas hace que te pierdan el rastro más rápido. Q la pone o la quita.";
         }
     }
 }

@@ -21,7 +21,7 @@ namespace Alarma.City.Editor
     // Si nada cambió desde la última preparación, abre la escena guardada directamente.
     public static class City25Builder
     {
-        private const string Version = "ciudad25-251";
+        private const string Version = "ciudad25-253";
         private const float ActiveRadius = 420f, FarClip = 450f;
         private static bool building;
 
@@ -98,6 +98,9 @@ namespace Alarma.City.Editor
                 // Alerta de cada local con cámaras: sigilo, sospecha, alarma, policía en camino y asalto.
                 City25Alerts.Place(world);
                 // Robo en los locales: cajas registradoras, vitrinas y cajas fuertes con su nota.
+                // Bóveda del banco (reja con tarjeta o hackeo, puerta que solo abre la termita): antes del botín, para que el
+                // banco se reponga con ella.
+                City25BankVault.Install(world);
                 var (registers, showcases, vaults) = City25Loot.Place(world);
                 var life = City25Paths.Read<CityLife>(City25Paths.Plan + "/city_life.json");
                 var signals = City25Life.Signals(life, world.Signals);
@@ -123,6 +126,7 @@ namespace Alarma.City.Editor
                 var ui = ReviewPlayerRig.CreateInterface(rig, streamer, doors, map, settings, "Personajes: Microsoft Rocketbox (MIT)");
                 // Dinero de la banda: tienda en el tablero, guardado y cobro del botín al entrar a la guarida, y fianza.
                 City25Economy.Place(hideoutModel, rig, ui);
+                City25Route.Place(output, rig);
                 // Menú de inicio con la ciudad de fondo (planos cerca de la guarida).
                 City25MainMenu.Place(ui, rig, map, hideoutModel);
                 // Sonido: disparos, alarmas, caja, pasos, interfaz, fondo de ciudad y música de persecución.
@@ -299,7 +303,8 @@ namespace Alarma.City.Editor
             .OrderBy(path => path, StringComparer.Ordinal).Select(ContentHash))
             .Concat(Directory.GetFiles("Assets/Party/Data/ShopAnimations", "*.asset").OrderBy(path => path, StringComparer.Ordinal).Select(ContentHash))
             .Concat(City25Characters.Inputs.Concat(CityHeistCast.Inputs).Select(ModelHash))
-            .Concat(CityRocketboxCast.Inputs.Where(File.Exists).Select(ModelHash)));
+            .Concat(CityRocketboxCast.Inputs.Where(File.Exists).Select(ModelHash))
+            .Concat(City25Masks.Inputs.Where(File.Exists).Select(ModelHash)));
 
         // El código de los componentes que el constructor arma y guarda en la escena (jugador, inventario e interfaz):
         // si cambia, la escena guardada queda vieja y hay que prepararla otra vez.

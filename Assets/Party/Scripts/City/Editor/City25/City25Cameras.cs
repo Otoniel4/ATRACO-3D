@@ -12,7 +12,7 @@ namespace Alarma.City.Editor
     // pasillos) y otra al fondo mirando hacia la puerta (la entrada). Van colgadas del techo que encuentran arriba.
     internal static class City25Cameras
     {
-        private const string Model = "Assets/Party/Art/Props/Prop_SecurityCamera.fbx";
+        internal const string Model = "Assets/Party/Art/Props/Prop_SecurityCamera.fbx";
         private const string SettingsPath = "Assets/Party/Data/NPC/Camaras.asset";
         private const float FromWall = 1.2f, BelowCeiling = .32f, Tilt = 28f;
         private const int Structure = ~((1 << 28) | (1 << 29) | (1 << 30) | (1 << 31));
@@ -21,7 +21,7 @@ namespace Alarma.City.Editor
         {
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(Model);
             if (model == null) { Debug.LogWarning("Falta " + Model + ": los locales no tendrán cámaras."); return 0; }
-            var settings = LoadOrCreateSettings();
+            var settings = Settings();
             var upper = City25UpperShops.Load().ToDictionary(plan => plan.kind);
             int placed = 0;
             Physics.SyncTransforms();
@@ -55,7 +55,7 @@ namespace Alarma.City.Editor
             return true;
         }
 
-        private static void Install(Transform shop, Vector3 position, Vector3 localLook, GameObject model, SecurityCameraSettings settings)
+        internal static void Install(Transform shop, Vector3 position, Vector3 localLook, GameObject model, SecurityCameraSettings settings)
         {
             var root = new GameObject("Cámara de seguridad");
             root.transform.SetParent(shop, false);
@@ -75,7 +75,7 @@ namespace Alarma.City.Editor
             root.AddComponent<SecurityCamera>().Configure(settings, head, cone, EventAssets.Suspects(), EventAssets.CameraSightings());
         }
 
-        private static SecurityCameraSettings LoadOrCreateSettings()
+        internal static SecurityCameraSettings Settings()
         {
             var settings = AssetDatabase.LoadAssetAtPath<SecurityCameraSettings>(SettingsPath);
             if (settings != null) return settings;

@@ -10,6 +10,8 @@ namespace Alarma.Police
     // - si nadie lo ve, la zona queda fija donde lo vieron por última vez (al empezar, donde fue la denuncia) y la policía
     //   la revisa. Fuera de la zona y sin que lo vean avanza la huida; escondido dentro avanza más lento (HiddenEvadeRate).
     //   Si lo vuelven a ver, la huida vuelve a cero.
+    // - si la última vez que lo vieron llevaba máscara y ahora no, buscan a otra cara: la huida avanza más rápido
+    //   (UnmaskedEvadeRate).
     // - al completar los segundos de huida de su nivel, la policía pierde el rastro: cero estrellas y aviso (Evaded).
     // Solo lee a la central y a las patrullas y escribe en los canales; con red vive solo en el host.
     public sealed class WantedSearch : MonoBehaviour
@@ -23,7 +25,7 @@ namespace Alarma.Police
         [SerializeField] private PolicePatrolTransport transport;
         private Vector3 center;
         private float escaped, nextTick;
-        private bool searching, fresh;
+        private bool searching, fresh, seenMasked;
 
         public void Configure(WantedLevelChannel wantedLevel, PoliceSearchChannel zone, SuspectSet suspectSet, PoliceSettings policeSettings,
             PoliceDispatcher central)
@@ -44,6 +46,7 @@ namespace Alarma.Police
             // ya anotó el lugar).
             searching = fresh = true;
             escaped = 0f;
+            seenMasked = Masked(Suspect());
         }
 
         private void Update()
@@ -62,6 +65,7 @@ namespace Alarma.Police
             {
                 center = at;
                 escaped = 0f;
+                seenMasked = Masked(Suspect());
                 dispatcher?.Track(at);
                 search.Spotted(at, radius);
                 return;
@@ -72,7 +76,9 @@ namespace Alarma.Police
             gap.y = 0f;
             bool outside = gap.sqrMagnitude > radius * radius;
             float needed = Mathf.Max(1f, settings.EvadeFor(stars));
-            escaped += Tick * (outside ? 1f : settings.HiddenEvadeRate);
+            float rate = outside ? 1f : settings.HiddenEvadeRate;
+            if (seenMasked && !Masked(suspect)) rate *= settings.UnmaskedEvadeRate;
+            escaped += Tick * rate;
             search.Searching(center, radius, Mathf.Clamp01(escaped / needed), outside, Mathf.Max(0f, needed - escaped));
             if (escaped < needed) return;
             searching = false;
@@ -87,6 +93,8 @@ namespace Alarma.Police
             at = default;
             return false;
         }
+
+        private static bool Masked(Transform suspect) => suspect != null && suspect.TryGetComponent<IMasked>(out var mask) && mask.Masked;
 
         // El sospechoso libre (con red, el más cercano a la zona).
         private Transform Suspect()

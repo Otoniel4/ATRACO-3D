@@ -31,6 +31,8 @@ namespace Alarma.Police
         public float[] EvadeSeconds { get; private set; } = { 0f, 10f, 15f, 20f, 28f, 35f };
         [field: SerializeField, Range(0f, 1f), Tooltip("Escondido dentro de la zona sin que lo vean, la huida avanza más lento.")]
         public float HiddenEvadeRate { get; private set; } = .35f;
+        [field: SerializeField, Min(1f), Tooltip("Si solo lo vieron con máscara y ya se la quitó, la huida avanza esta cantidad de veces más rápido.")]
+        public float UnmaskedEvadeRate { get; private set; } = 2.5f;
         [field: SerializeField, Min(0f), Tooltip("Hasta dónde un agente o una patrulla oye un disparo del sospechoso.")]
         public float HearGunshot { get; private set; } = 55f;
         [field: SerializeField, Min(0f), Tooltip("Hasta dónde ve un delito (robo de auto, arma en la mano) con la vista despejada.")]

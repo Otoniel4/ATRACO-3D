@@ -39,9 +39,13 @@ namespace Alarma.City.Editor
             new HeistStage
             {
                 Title = "Banco", Stars = 4, Tier = ItemTier.Advanced,
-                HowTo = "El golpe grande. El EMP apaga cámaras y alarma un rato; la granada aturdidora tumba a los guardias "
-                        + "de una vez. La bóveda se abre con termita. Planea la salida antes de entrar: el gancho sube a los "
-                        + "techos y un auto esperando ayuda a escapar.",
+                HowTo = "El golpe grande: la bóveda está detrás de las ventanillas (entra por la puerta «Solo personal»). "
+                        + "Cuidado: si encañonas a un cajero, aprieta el botón de pánico bajo el mostrador y la policía llega con "
+                        + "4 estrellas; átalo o usa la aturdidora antes. Hay cámaras en la zona del personal y dentro de la bóveda. 1) Abre la reja: toma la tarjeta del escritorio "
+                        + "del gerente y pásala por el lector con [E], o hackea el lector con el dispositivo de hackeo. 2) La puerta "
+                        + "blindada solo cede a la termita: colócala con [Clic izq.] y aléjate; se oye en toda la cuadra. 3) Con la "
+                        + "bolsa en la mano, mantén [E] en cada estante: lingotes y fajos valen mucho más que una caja fuerte. El EMP "
+                        + "apaga cámaras y alarma un rato y la aturdidora tumba a los guardias. Planea la salida antes de entrar.",
                 Police = "muchas patrullas que te cortan el paso y chocan fuerte contra tu auto. Ni pienses en pelear: huye.",
                 Items = new[] { "emp", "aturdidora", "termita", "gancho", "rifle" },
             },

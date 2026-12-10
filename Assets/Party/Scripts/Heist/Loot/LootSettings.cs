@@ -30,6 +30,11 @@ namespace Alarma.Heist.Loot
         [SerializeField, Min(0f)] private float emptySafeSeconds = 5f;
         [SerializeField, Min(1), Tooltip("Pasadas del taladro (cada una dura lo que su animación, ~0,5 s).")] private int drillPasses = 24;
 
+        [Header("Bóveda del banco")]
+        [SerializeField, Min(0), Tooltip("Valor de cada estante de la bóveda (hay tres).")] private int vaultMin = 18000;
+        [SerializeField, Min(0)] private int vaultMax = 26000;
+        [SerializeField, Min(0f), Tooltip("Segundos manteniendo E para vaciar un estante.")] private float vaultSeconds = 10f;
+
         [Header("Reposición del local")]
         [SerializeField, Min(10f), Tooltip("Distancia a la que deben estar todos los jugadores, en metros.")] private float restockDistance = 60f;
         [SerializeField, Min(5f), Tooltip("Segundos seguidos sin nadie cerca para reponer botín y personal.")] private float restockSeconds = 90f;
@@ -42,6 +47,8 @@ namespace Alarma.Heist.Loot
         public float ThrowSpeed => throwSpeed;
         public int Bail => bail;
         public int RegisterCash() => Random.Range(registerMin, registerMax + 1);
+        public Vector2Int RegisterRange => new Vector2Int(registerMin, registerMax);
+        public Vector2Int SafeRange => new Vector2Int(safeMin, safeMax);
         public float RegisterSeconds => registerSeconds;
         public float StaffSight => staffSight;
         public int JewelValue => jewelValue;
@@ -50,6 +57,8 @@ namespace Alarma.Heist.Loot
         public float CodeSeconds => codeSeconds;
         public float EmptySafeSeconds => emptySafeSeconds;
         public int DrillPasses => drillPasses;
+        public int VaultCash() => Random.Range(vaultMin, vaultMax + 1);
+        public float VaultSeconds => vaultSeconds;
         public float RestockDistance => restockDistance;
         public float RestockSeconds => restockSeconds;
         public float BreakNoise => breakNoise;

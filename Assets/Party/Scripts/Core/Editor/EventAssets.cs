@@ -20,6 +20,8 @@ namespace Alarma.Core.Editor
 
         public static NoiseChannel Noise() => LoadOrCreate<NoiseChannel>("Ruido");
 
+        public static IntimidationChannel Intimidations() => LoadOrCreate<IntimidationChannel>("Intimidaciones");
+
         // Respuesta policial: cuenta regresiva, llegada y retirada.
         public static PoliceResponseChannel PoliceResponse() => LoadOrCreate<PoliceResponseChannel>("RespuestaPolicial");
 
@@ -36,6 +38,8 @@ namespace Alarma.Core.Editor
         // Notoriedad de la banda: la suben los atracos exitosos y la leen la central, los locales, el reducidor y la interfaz.
         public static Notoriety Notoriety() => LoadOrCreate<Notoriety>("Notoriedad");
         public static PoliceSearchChannel PoliceSearch() => LoadOrCreate<PoliceSearchChannel>("ZonaDeBusqueda");
+        // Destino marcado en el mapa grande y recorrido de la guía.
+        public static RouteChannel Route() => LoadOrCreate<RouteChannel>("RutaDelMapa");
 
         // Policías y patrullas en servicio que se marcan en el minimapa y el mapa.
         public static RadarContactSet Radar() => LoadOrCreate<RadarContactSet>("Radar");

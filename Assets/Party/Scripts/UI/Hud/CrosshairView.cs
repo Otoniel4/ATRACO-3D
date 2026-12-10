@@ -5,8 +5,8 @@ using Alarma.UI.Map;
 
 namespace Alarma.UI.Hud
 {
-    // Mira en el centro de la pantalla: aparece apenas hay un arma en la mano. Su abertura muestra la dispersión real
-    // del arma (ItemUser.Spread): abierta a la cadera o al moverse, cerrada al apuntar con clic derecho.
+    // Mira en el centro de la pantalla: solo aparece al apuntar con clic derecho (a la cadera no hay mira). Su abertura
+    // muestra la dispersión real del arma (ItemUser.Spread): se cierra al quedarse quieto y apuntado.
     public sealed class CrosshairView : MonoBehaviour
     {
         [SerializeField] private ItemUser user;
@@ -33,6 +33,7 @@ namespace Alarma.UI.Hud
                 var arm = MapUi.Panel("Brazo", canvas.transform, Color.white).rectTransform;
                 arm.anchorMin = arm.anchorMax = new Vector2(.5f, .5f);
                 arm.sizeDelta = i < 2 ? new Vector2(3, 14) : new Vector2(14, 3);
+                arm.GetComponent<Image>().sprite = null; // brazos rectos y nítidos, sin esquinas redondeadas
                 arm.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, .6f);
                 arms[i] = arm;
             }
@@ -41,14 +42,13 @@ namespace Alarma.UI.Hud
         private void Update()
         {
             if (root == null) return;
-            // Con el arma en la mano ya se ve (más tenue a la cadera); apuntando se marca y aparece el punto.
-            bool armed = user.HoldingFirearm;
-            shown = Mathf.MoveTowards(shown, armed ? 1f : 0f, Time.deltaTime * 6f);
-            float aim = armed ? user.AimWeight : 0f;
+            // Solo apuntando: aparece con el peso de la puntería y se va al soltar el clic derecho.
+            float aim = user.HoldingFirearm ? user.AimWeight : 0f;
+            shown = Mathf.MoveTowards(shown, aim > .05f ? 1f : 0f, Time.deltaTime * 8f);
             gap = Mathf.Lerp(gap, MinGap + user.Spread * PixelsPerDegree, 1f - Mathf.Exp(-12f * Time.deltaTime));
             dot.color = new Color(1, 1, 1, .9f * aim * shown);
             Vector2[] places = { new Vector2(0, gap), new Vector2(0, -gap), new Vector2(gap, 0), new Vector2(-gap, 0) };
-            float alpha = Mathf.Lerp(.55f, .95f, aim) * shown;
+            float alpha = .95f * aim * shown;
             for (int i = 0; i < 4; i++)
             {
                 arms[i].anchoredPosition = places[i];
