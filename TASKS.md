@@ -47,6 +47,7 @@ Alain aprueba visualmente vegetación R4 y pide ahora NPC paseando y comprando, 
 - **El agente hace:** inicio de sesión anónimo; crear sala y código de Relay; unirse con código; UI mínima Crear / Unirse.
 - **Alain hace:** escena `Boot` con NetworkManager y la UI; cápsula de prueba como prefab de jugador.
 - **Criterios:** con Multiplayer Play Mode, ambos jugadores se ven conectados.
+- **Avance 2026-12-10:** sesión anónima (`AnonymousSignIn`, perfil por copia), sala por Relay con código (`RelaySessionService`, Multiplayer Services), menú Crear / Unirse (`SessionMenu`, solo conoce `ISessionService`) y escena `Scenes/Boot.unity` con NetworkManager y cápsula de prueba (menú Alarma > Red > Crear escena Boot). Crear sala comprobado en el editor (código y cápsula del host). Falta la prueba de Alain con dos jugadores en Multiplayer Play Mode.
 
 ## [x] Task 03 — Conexión Codex ↔ Blender (MCP)
 - **Objetivo:** que el agente controle Blender para crear todos los modelos con IA.
@@ -1151,6 +1152,12 @@ Pedido de Alain: animaciones más realistas, mejor lógica de cada sistema, nive
 - [ ] Pendiente: medir con F9 (antes 49 fps en el editor) y ropa del elenco.
 - [ ] Parpadeo de muros (z-fighting) corregido al generar la ciudad: `City25DepthFix` adelanta 1 cm la cara menor de cada par coplanar superpuesto (losa, fachada, muros de dos plantas), en varias pasadas. 44 829 vértices corregidos.
 - [ ] Ropa: 14 aspectos nuevos de civiles (29 en total) con la prenda principal teñida (`build_outfit_dyes.py`, campo `dye` de `wardrobe.json`, texturas en `Rocketbox/Tintes`). Piel y demás prendas intactas.
+
+## Joyería: asalto a mano armada (2026-12-10, pendiente de prueba)
+- [ ] Las vitrinas no se abren ni se vacían mientras alguien del personal esté tranquilo y mirando («El personal te ve: amenázalo…»). `HeistPlace.StaffWatching` revisa la planta del local.
+- [ ] Encañonar a un empleado agacha a todo el personal de la joyería (`HeistPlace.UseHoldUp`, canal de intimidaciones): ahí se puede robar.
+- [ ] Joyería a 4 estrellas cuando avisan a la policía y hay botín (antes 3). A 4 estrellas vienen 12 agentes con tope de 16 en el mapa (antes 8 y 10); `PoliceSettings`.
+- [ ] Verificado en Play (puente): con el vendedor tranquilo las 9 vitrinas quedan bloqueadas; al encañonarlo, todo el personal deja de vigilar y se desbloquean. Falta probar el robo completo y la llegada de la policía a mano.
 
 ## Mapa: ficha de misión y guía GPS (2026-12-10, pendiente de prueba)
 - [ ] Clic en un lugar del mapa (M) ya no teletransporta: fija la ficha. En los locales que se roban muestra «Misión · Robo», riesgo (bajo, medio, alto, muy alto), estrellas con alarma, botín y lo que hace falta (`MapHeist` en `CityMapDefinition`, datos en `City25Map.Heist`).
