@@ -18,8 +18,8 @@ namespace Alarma.City.Editor
         private const string Ink = "Assets/Party/Art/Props/ShopObjects/Materials/R44_dark.mat";
         private static readonly Regex CaseName = new Regex(@"^(SideCase|ServiceCase|Island)(\.\d+)?$");
 
-        // Estrellas de un golpe con alarma según el local: los chicos dejan escapar; los grandes traen a toda la policía.
-        private static int Heat(string kind) => kind switch { "banco" => 4, "joyeria" => 3, "supermercado" => 2, _ => 1 };
+        // Estrellas de un golpe con alarma según el local: los chicos dejan escapar; joyería y banco traen a toda la policía.
+        private static int Heat(string kind) => kind switch { "banco" => 4, "joyeria" => 4, "supermercado" => 2, _ => 1 };
 
         public static (int registers, int cases, int safes) Place(City25World.Result world)
         {
@@ -100,8 +100,10 @@ namespace Alarma.City.Editor
                 if (shop.GetComponentInChildren<Alarma.Core.Contracts.IRestockable>(true) != null)
                 {
                     // Origen del botín: con qué tipo de local se vende y si el golpe sigue limpio (sin alarma).
-                    shop.gameObject.AddComponent<Alarma.Heist.HeistPlace>().Configure(data.place.kind, shop.GetComponent<Alarma.Heist.Alert.ShopAlert>(),
-                        Heat(data.place.kind), wanted, notoriety);
+                    var heist = shop.gameObject.AddComponent<Alarma.Heist.HeistPlace>();
+                    heist.Configure(data.place.kind, shop.GetComponent<Alarma.Heist.Alert.ShopAlert>(), Heat(data.place.kind), wanted, notoriety);
+                    // Joyería: asalto a mano armada (encañonar a uno agacha a todo el personal; sin eso no se tocan las vitrinas).
+                    if (data.place.kind == "joyeria") heist.UseHoldUp(EventAssets.Intimidations());
                     heists++;
                     shop.gameObject.AddComponent<ShopRestock>().Configure(settings, suspects);
                     restocked++;

@@ -34,7 +34,7 @@ namespace Alarma.City.Editor
             switch (id)
             {
                 case "banco": return "Robo grande: 4 estrellas con alarma.";
-                case "joyeria": return "Joyas en vitrinas: 3 estrellas con alarma.";
+                case "joyeria": return "Amenaza al personal y vacía las vitrinas: 4 estrellas con alarma.";
                 case "supermercado": return "Botín medio: 2 estrellas con alarma.";
                 case "minimarket": return "Robo fácil: 1 estrella con alarma.";
                 case "escondite": return "Entra con el botín y sin estrellas: cobras.";
@@ -70,8 +70,8 @@ namespace Alarma.City.Editor
                 case "supermercado":
                     return new MapHeist { Stars = 2, Risk = "Riesgo medio", Loot = "Varias cajas registradoras", Needs = Bag + "Máscara recomendada." };
                 case "joyeria":
-                    return new MapHeist { Stars = 3, Risk = "Riesgo alto", Loot = $"Vitrinas (${loot.JewelValue:N0} cada joya) y {safe}",
-                        Needs = "Vitrinas: cortavidrios o ganzúa sin ruido, o palanca. " + SafeTools };
+                    return new MapHeist { Stars = 4, Risk = "Riesgo muy alto", Loot = $"Vitrinas (${loot.JewelValue:N0} cada joya) y {safe}",
+                        Needs = "Amenaza al personal: sin eso no se tocan las vitrinas. Luego cortavidrios o ganzúa sin ruido, o palanca. " + SafeTools };
                 case "banco":
                     return new MapHeist { Stars = 4, Risk = "Riesgo muy alto", Loot = char.ToUpperInvariant(safe[0]) + safe.Substring(1),
                         Needs = SafeTools + " Mejor con la banda." };

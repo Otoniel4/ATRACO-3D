@@ -16,9 +16,9 @@ namespace Alarma.Police
         [field: SerializeField, Tooltip("A cuántos metros del lugar sale la patrulla (la ruta toma la calle más cercana).")]
         public float PatrolStartDistance { get; private set; } = 55f;
         [field: SerializeField, Tooltip("Agentes en la zona según las estrellas de búsqueda (índice 0 a 5).")]
-        public int[] OfficersPerStar { get; private set; } = { 0, 2, 4, 6, 8, 10 };
+        public int[] OfficersPerStar { get; private set; } = { 0, 2, 4, 6, 12, 14 };
         [field: SerializeField, Tooltip("Tope de policías a la vez (a pie y los que vienen en patrulla) según las estrellas (índice 0 a 5). Con 1 o 2 estrellas, pocos.")]
-        public int[] OfficersOnMapPerStar { get; private set; } = { 0, 4, 4, 8, 10, 12 };
+        public int[] OfficersOnMapPerStar { get; private set; } = { 0, 4, 4, 8, 16, 18 };
         [field: SerializeField, Min(0), Tooltip("Patrullas que circulan por la ciudad cerca del jugador; van primero cuando hay una denuncia.")]
         public int CityPatrols { get; private set; } = 4;
         [field: SerializeField, Tooltip("Distancia al lugar de la denuncia a la que aparecen (mínima y máxima).")]
@@ -124,7 +124,7 @@ namespace Alarma.Police
 
         [field: Header("Refuerzos")]
         [field: SerializeField, Min(1), Tooltip("Máximo de agentes vivos a la vez en la zona, con cualquier nivel de búsqueda.")]
-        public int MaxOfficers { get; private set; } = 10;
+        public int MaxOfficers { get; private set; } = 16;
 
         public int OfficersOnMap(int stars)
             => OfficersOnMapPerStar == null || OfficersOnMapPerStar.Length == 0 ? MaxOfficers : OfficersOnMapPerStar[Mathf.Clamp(stars, 0, OfficersOnMapPerStar.Length - 1)];

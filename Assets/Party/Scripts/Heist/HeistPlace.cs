@@ -2,6 +2,7 @@ using System;
 using UnityEngine;
 using Alarma.Heist.Alert;
 using Alarma.Heist.Loot;
+using Alarma.Core.Contracts;
 using Alarma.Core.Events;
 using Alarma.Core.Settings;
 
@@ -18,7 +19,11 @@ namespace Alarma.Heist
         [SerializeField, Range(1, 5)] private int heat = 1;
         [SerializeField] private WantedLevelChannel wanted;
         [SerializeField, Tooltip("Con más notoriedad de la banda, cada golpe suma estrellas extra.")] private Notoriety notoriety;
+        [SerializeField, Tooltip("Asalto a mano armada (joyería): al encañonar a un empleado, todo el personal del local se agacha.")]
+        private IntimidationChannel holdUps;
+        private static readonly Collider[] Near = new Collider[512];
         private readonly HeistRecord record = new HeistRecord();
+        private Bounds? footprint;
         private bool robbed, raised;
 
         public string Kind => kind;
@@ -34,6 +39,55 @@ namespace Alarma.Heist
             Configure(placeKind, shopAlert);
             heat = Mathf.Clamp(stars, 1, WantedLevelChannel.MaxStars);
             wanted = wantedLevel;
+        }
+
+        // Asalto: encañonar a uno del personal hace agacharse a todos los del local (como un «¡todos al suelo!»).
+        public void UseHoldUp(IntimidationChannel channel) => holdUps = channel;
+
+        private void OnEnable() { if (holdUps != null) holdUps.Raised += OnHoldUp; }
+        private void OnDisable() { if (holdUps != null) holdUps.Raised -= OnHoldUp; }
+
+        private void OnHoldUp(Intimidation holdUp)
+        {
+            if (holdUp.Victim == null || holdUp.Instigator == null) return;
+            var area = Footprint();
+            Vector3 at = holdUp.Victim.transform.position;
+            if (at.x < area.min.x || at.x > area.max.x || at.z < area.min.z || at.z > area.max.z) return; // fue en otro local
+            int count = Physics.OverlapBoxNonAlloc(new Vector3(area.center.x, at.y + 1f, area.center.z),
+                new Vector3(area.extents.x, 1.6f, area.extents.z), Near, Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < count; i++)
+            {
+                var person = Near[i].GetComponentInParent<IVigilant>();
+                if (person == null || !person.Watching) continue;
+                (person as Component)?.GetComponent<IProvokable>()?.Provoke(holdUp.Instigator);
+            }
+        }
+
+        // ¿Alguien del personal sigue tranquilo y mirando dentro del local, en la planta de «floorY»? Al amenazarlo lo reemplaza su
+        // doble asustado (NpcReactionTrigger) y deja de vigilar. Sirve para lo que solo se roba encañonando (vitrinas de la joyería).
+        public bool StaffWatching(float floorY)
+        {
+            var area = Footprint();
+            var center = new Vector3(area.center.x, floorY + 1f, area.center.z);
+            var extents = new Vector3(area.extents.x, 1.6f, area.extents.z);
+            int count = Physics.OverlapBoxNonAlloc(center, extents, Near, Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < count; i++)
+            {
+                var person = Near[i].GetComponentInParent<IVigilant>();
+                if (person != null && person.Watching) return true;
+            }
+            return false;
+        }
+
+        // Planta del local (de sus modelos), calculada una vez.
+        private Bounds Footprint()
+        {
+            if (footprint.HasValue) return footprint.Value;
+            var area = new Bounds(transform.position, Vector3.zero);
+            foreach (var part in GetComponentsInChildren<Renderer>(true)) area.Encapsulate(part.bounds);
+            area.Expand(new Vector3(-.4f, 0f, -.4f)); // sin la fachada: el que pasa por la vereda no cuenta
+            footprint = area;
+            return area;
         }
 
         // Salió botín de aquí (LootBag): el golpe ya cuenta para las estrellas si suena la alarma.

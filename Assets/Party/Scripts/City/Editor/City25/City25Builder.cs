@@ -21,7 +21,7 @@ namespace Alarma.City.Editor
     // Si nada cambió desde la última preparación, abre la escena guardada directamente.
     public static class City25Builder
     {
-        private const string Version = "ciudad25-253";
+        private const string Version = "ciudad25-255";
         private const float ActiveRadius = 420f, FarClip = 450f;
         private static bool building;
 

@@ -458,6 +458,8 @@ namespace Alarma.DevBridge.Editor
             if (type == typeof(float)) return F(s);
             if (type == typeof(Vector3)) { var v = s.Split(','); return new Vector3(F(v[0]), F(v[1]), F(v[2])); }
             if (type == typeof(Vector2)) { var v = s.Split(','); return new Vector2(F(v[0]), F(v[1])); }
+            // Un objeto de la escena por tipo (y posición): "ReviewPlayerMotor" o "Tipo@x,z".
+            if (type == typeof(GameObject)) return ((Component)Pick(s)).gameObject;
             if (type.IsEnum) return Enum.Parse(type, s, true);
             // Un asset del proyecto por su ruta (p. ej. un objeto para el inventario): "Assets/...".
             if (typeof(UnityEngine.Object).IsAssignableFrom(type) && s.StartsWith("Assets/")) return UnityEditor.AssetDatabase.LoadAssetAtPath(s, type);
