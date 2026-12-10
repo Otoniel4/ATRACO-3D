@@ -13,6 +13,7 @@ namespace Alarma.UI.Hud
         [SerializeField] private BandEconomy band;
         [SerializeField] private Notoriety notoriety;
         private Text label;
+        private Image chip;
 
         public void Configure(BandEconomy economy, Notoriety bandNotoriety = null) { band = economy; notoriety = bandNotoriety; }
 
@@ -20,12 +21,14 @@ namespace Alarma.UI.Hud
         {
             var canvas = MapUi.Canvas("Banda", transform, 34);
             var corner = Vector2.one;
-            label = MapUi.Label("Banda", canvas.transform, "", 22, MapUi.Paper, TextAnchor.MiddleRight);
+            // Fondo translúcido: sobre el cielo claro el texto suelto no se leía.
+            chip = MapUi.Panel("Fondo", canvas.transform, new Color(MapUi.Ink.r, MapUi.Ink.g, MapUi.Ink.b, .72f));
+            MapUi.Place(chip.rectTransform, corner, corner, new Vector2(-HudLayout.Right - HudLayout.Width, HudLayout.BandBottom - 4f),
+                new Vector2(-HudLayout.Right, HudLayout.BandTop + 2f));
+            label = MapUi.Label("Banda", chip.transform, "", 20, MapUi.Paper, TextAnchor.MiddleRight);
             label.fontStyle = FontStyle.Bold;
             label.supportRichText = true;
-            label.gameObject.AddComponent<Outline>().effectColor = new Color(0f, 0f, 0f, .8f);
-            MapUi.Place(label.rectTransform, corner, corner, new Vector2(-HudLayout.Right - HudLayout.Width, HudLayout.BandBottom),
-                new Vector2(-HudLayout.Right, HudLayout.BandTop));
+            MapUi.Place(label.rectTransform, Vector2.zero, Vector2.one, new Vector2(12f, 0f), new Vector2(-14f, 0f));
         }
 
         // La cuenta nace en el Awake de BandEconomy; por eso la suscripción va en Start.
@@ -45,7 +48,7 @@ namespace Alarma.UI.Hud
 
         private void OnLevel(int level) { if (band != null && band.Account != null) Show(band.Account.Balance); }
 
-        public void SetVisible(bool visible) => label.gameObject.SetActive(visible);
+        public void SetVisible(bool visible) => chip.gameObject.SetActive(visible);
 
         private void Show(int balance)
         {

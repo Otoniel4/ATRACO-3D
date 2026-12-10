@@ -48,8 +48,11 @@ namespace Alarma.City.Editor
                 && path.StartsWith(prefix, StringComparison.Ordinal) && path.EndsWith(sceneSuffix, StringComparison.Ordinal)
                 && Guid.TryParseExact(path.Substring(prefix.Length, 32), "N", out _);
         }
+        // Acabados (color de muros por negocio, metales, brillo de luces): va último y pisa a los manifiestos de Blender,
+        // así sobrevive si se regeneran los modelos.
+        public const string Finishes = "Assets/Party/Data/Graphics/acabados.json";
         // Colores planos del kit y del elenco, y los del suelo nuevo.
-        public static readonly string[] ColorManifests = { "Assets/Party/Art/Materials/FlatColors.json", Ground + "/ground_materials.json", Vehicles + "/vehicle_materials.json", Shops + "/shop_materials.json", Kit + "/street_materials.json", Kit + "/district_materials.json", Shops + "/hideout_materials.json", Shops + "/service_materials.json", Shops + "/station_materials.json", Weapons + "/weapon_materials.json" };
+        public static readonly string[] ColorManifests = { "Assets/Party/Art/Materials/FlatColors.json", Ground + "/ground_materials.json", Vehicles + "/vehicle_materials.json", Shops + "/shop_materials.json", Kit + "/street_materials.json", Kit + "/district_materials.json", Shops + "/hideout_materials.json", Shops + "/service_materials.json", Shops + "/station_materials.json", Weapons + "/weapon_materials.json", Finishes };
 
         public static T Read<T>(string path) => JsonUtility.FromJson<T>(File.ReadAllText(path)) ?? throw new InvalidDataException("No se pudo leer " + path);
         // Plano: X este, Y norte. Unity: X este, Z norte.

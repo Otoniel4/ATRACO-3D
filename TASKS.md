@@ -1140,3 +1140,12 @@ Pedido de Alain: animaciones más realistas, mejor lógica de cada sistema, nive
 - Suelo (`build_ground.py`): pretil macizo de 0,85 m con baranda en todo el río y en los puentes (antes postes cada 3 m y un caño fino que el auto atravesaba). El paseo de ribera ya no tapa la calzada al cruzar un puente y desaparece el borde de 10 cm del muro del cauce. Las calles sin salida terminan en vereda con bordillo y barrera rayada (`end_caps`). Muro de 2,4 m en el borde del mapa (`edge_wall`): antes se podía caer al vacío fuera de la ciudad.
 - `CarRecovery` (Vehicles, nuevo) en todos los autos que se pueden manejar: si el auto queda volcado o por debajo de −0,3 m durante 3 s, vuelve al lugar seguro guardado unos segundos antes.
 - Plano regenerado: los edificios se reordenan y los 14 lugares quedan en sus mismas cuadras, algunos en otro edificio. Verificado en Unity (puente `ray:`): barrera, pretiles del río y del puente, y muro de borde con colisión. Capturas `docs/Capturas/mapa_r1_*.png`. Constructor `ciudad25-249`.
+
+## Gráficos, negocios e interfaz — revisión 2 (2026-12-09, pendiente de prueba)
+- [ ] Error corregido: `CarDamage` usaba DestroyImmediate en un choque (ahora usa las mallas internas de Unity).
+- [ ] Aspecto: posproceso (Neutral, bloom suave, contraste, viñeta), SMAA, cielo procedural con niebla del mismo tono (`City25Look`, `Data/Graphics/AspectoCiudad.asset`).
+- [ ] Fluidez: los detalles pequeños se ocultan de lejos (LODGroup) y los menores de 1,3 m no proyectan sombra.
+- [ ] Negocios: muros con color por rubro, oro y cromo metálicos, mármol pulido, luces de vitrina más intensas (`Data/Graphics/acabados.json`, pisa a los manifiestos de Blender).
+- [ ] Dinero: fajo nuevo con cara de billete, cantos de papel y faja (`build_cash_stack.py`).
+- [ ] Interfaz: fuente Inter (OFL), paneles con esquinas redondeadas, fondo para «Notoriedad / Banda».
+- [ ] Pendiente: medir con F9 (antes 49 fps en el editor) y ropa del elenco.

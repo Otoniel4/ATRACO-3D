@@ -111,7 +111,7 @@ El pack Universal Base Characters y los personajes construidos sobre él ya no s
 
 ## Mapa de la ciudad e iconos — 2026-11-03
 
-`Art/UI/Map/mapa_base.png`, los iconos de `Art/UI/Map/Icons/` y `plano_ciudad.png` se dibujan con `City25~/city_plan.py`. Los glifos de los iconos salen de Noto Emoji y los textos de Inter, ambas fuentes con licencia SIL Open Font License 1.1, tomadas de la instalación de Blender. No se usan fuentes de Windows en recursos del juego. Dentro del juego, los textos del mapa usan la fuente integrada de Unity.
+`Art/UI/Map/mapa_base.png`, los iconos de `Art/UI/Map/Icons/` y `plano_ciudad.png` se dibujan con `City25~/city_plan.py`. Los glifos de los iconos salen de Noto Emoji y los textos de Inter, ambas fuentes con licencia SIL Open Font License 1.1, tomadas de la instalación de Blender. No se usan fuentes de Windows en recursos del juego. Dentro del juego, toda la interfaz usa Inter (SIL OFL 1.1) en `Art/UI/Resources/Fuentes/Inter-Regular.ttf` e `Inter-Bold.ttf`, convertidas con fontTools desde `Inter.woff2` de Blender 5.2; el panel `Art/UI/Resources/Interfaz/PanelRedondo.png` se dibuja con PIL.
 
 ## Clips de uso de objetos — 2026-11-05
 

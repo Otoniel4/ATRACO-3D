@@ -14,8 +14,14 @@ namespace Alarma.UI.Map
         public static readonly Color Muted = new Color32(163, 183, 193, 255);
         public static readonly Color Paper = new Color32(238, 243, 242, 255);
 
+        // Inter (OFL, Art/UI/Resources/Fuentes): más legible y moderna que la fuente por defecto. Si faltara, se usa la de Unity.
         private static Font font;
-        public static Font Font => font != null ? font : font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        public static Font Font => font != null ? font : font = Resources.Load<Font>("Fuentes/Inter-Regular") ?? Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        // Panel blanco con esquinas redondeadas en 9 cortes (Art/UI/Resources/Interfaz): se tiñe con el color del panel.
+        private static Sprite rounded;
+        public static Sprite Rounded => rounded != null ? rounded : rounded = Resources.Load<Sprite>("Interfaz/PanelRedondo");
+        // Radio de las esquinas: 16 px del sprite se ven como ~9 px en pantalla.
+        private const float CornerScale = 1.8f;
 
         private static Texture2D dot, vignette, star;
 
@@ -135,7 +141,17 @@ namespace Alarma.UI.Map
             var image = Rect(name, parent).gameObject.AddComponent<Image>();
             image.color = color;
             image.raycastTarget = false;
+            Round(image);
             return image;
+        }
+
+        // Esquinas redondeadas; quien necesite una barra que se llena cambia luego el tipo de imagen y conserva el sprite.
+        public static void Round(Image image)
+        {
+            if (Rounded == null) return;
+            image.sprite = Rounded;
+            image.type = Image.Type.Sliced;
+            image.pixelsPerUnitMultiplier = CornerScale;
         }
 
         public static RawImage Raw(string name, Transform parent, Texture texture, float size)
@@ -160,7 +176,9 @@ namespace Alarma.UI.Map
             text.raycastTarget = false;
             text.horizontalOverflow = HorizontalWrapMode.Overflow;
             text.verticalOverflow = VerticalWrapMode.Overflow;
-            text.gameObject.AddComponent<Shadow>().effectColor = new Color(0, 0, 0, .75f);
+            var shadow = text.gameObject.AddComponent<Shadow>();
+            shadow.effectColor = new Color(0, 0, 0, .55f);
+            shadow.effectDistance = new Vector2(1.5f, -1.5f);
             return text;
         }
 

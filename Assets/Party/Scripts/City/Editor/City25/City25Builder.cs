@@ -21,7 +21,7 @@ namespace Alarma.City.Editor
     // Si nada cambió desde la última preparación, abre la escena guardada directamente.
     public static class City25Builder
     {
-        private const string Version = "ciudad25-249";
+        private const string Version = "ciudad25-251";
         private const float ActiveRadius = 420f, FarClip = 450f;
         private static bool building;
 
@@ -55,6 +55,7 @@ namespace Alarma.City.Editor
                 recovery = new City25BuildRecovery(fallback?.scene);
                 string output = recovery.Output;
                 PrepareOutput(output);
+                City25InterfaceAssets.Prepare();
                 var stage = recovery.OpenStage();
                 var map = City25Map.Create(output);
                 EditorUtility.DisplayProgressBar(City25Paths.DisplayName, "Kit y suelo", .05f);
@@ -115,6 +116,10 @@ namespace Alarma.City.Editor
                 RenderSettings.ambientSkyColor = new Color(.62f, .70f, .78f);
                 RenderSettings.ambientEquatorColor = new Color(.46f, .52f, .57f);
                 RenderSettings.ambientGroundColor = new Color(.27f, .30f, .32f);
+                // Posproceso, cielo y objetos chicos que no se dibujan de lejos (más fluido).
+                City25Look.Apply(rig.Camera.GetComponent<Camera>(), world);
+                // Caras superpuestas en el mismo plano (losas, fachadas): se adelanta 1 cm la menor para que no parpadeen.
+                Debug.Log(City25Paths.DisplayName + ": caras sin parpadeo corregidas: " + City25DepthFix.Apply(world, output));
                 var ui = ReviewPlayerRig.CreateInterface(rig, streamer, doors, map, settings, "Personajes: Microsoft Rocketbox (MIT)");
                 // Dinero de la banda: tienda en el tablero, guardado y cobro del botín al entrar a la guarida, y fianza.
                 City25Economy.Place(hideoutModel, rig, ui);
@@ -278,7 +283,7 @@ namespace Alarma.City.Editor
             City25UpperShops.PlanPath, City25UpperShops.PalettePath, City25RetailStock.PlanPath, City25RetailStock.PalettePath,
             City25Products.RetailCatalogPath, City25Products.HandPoses,
             City25SurfaceLook.WorldManifest, City25SurfaceLook.CivilManifest,
-            "Assets/Party/Data/NPC/Guardias.asset", "Assets/Party/Data/Police/Policia.asset",
+            "Assets/Party/Data/NPC/Guardias.asset", "Assets/Party/Data/Police/Policia.asset", City25Paths.Finishes,
             Alarma.AI.Reactions.PhoneCapture.Path, Alarma.AI.CityLife.FaceCapture.Path,
             "Assets/Party/Art/Props/ShopObjects/catalog.json",
             "Assets/Party/Scripts/City/Editor/City25/City25Products.cs",
