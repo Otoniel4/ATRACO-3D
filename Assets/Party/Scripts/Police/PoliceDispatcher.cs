@@ -183,7 +183,10 @@ namespace Alarma.Police
         private void UpdatePatrols()
         {
             // Despacha autos hasta cubrir a los que faltan (dos agentes por auto).
-            if (awaiting > enRoute && Time.time >= nextDispatch)
+            // Con el tope de patrullas del nivel cubierto, cancela el pedido que sobra (no es «sin camino»: no llegan agentes a
+            // pie de más). Si lo siguen viendo, la reposición pide otra vez cuando haya lugar.
+            if (awaiting > enRoute && transport.Full) { awaiting = enRoute; noRouteSince = -1f; }
+            else if (awaiting > enRoute && Time.time >= nextDispatch)
             {
                 int crew = Mathf.Min(PolicePatrolCrew.Seats, awaiting - enRoute);
                 if (transport.TryDispatch(scene, PatrolStart(), serial, crew, out int seats))

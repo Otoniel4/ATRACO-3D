@@ -13,7 +13,8 @@ namespace Alarma.City.Playtest
     // ReviewCarPose ajusta manos, cadera y piernas al auto, el auto lo mueve DrivableCar y la cámara se aleja sola.
     public sealed class ReviewCarjack : MonoBehaviour, ICarUser, ICarRidePose
     {
-        private const float ApproachSeconds = .35f, OpenSeconds = .6f, PullSeconds = 1.05f, EnterSeconds = 1f, CloseSeconds = .5f;
+        // Entrar es rápido (bajo fuego no puede tardar): acomodarse, abrir, subir y cerrar suman ~1,4 s.
+        private const float ApproachSeconds = .12f, OpenSeconds = .35f, PullSeconds = .9f, EnterSeconds = .6f, CloseSeconds = .3f;
         private const float ExitOpenSeconds = .5f, ExitSeconds = .9f, ExitCloseSeconds = .6f, ExitSpeed = 2f;
         // Rodear el auto: distancia a la carrocería, a qué distancia corre y cuánto espera como máximo antes de acomodarse.
         private const float WalkMargin = .6f, RunDistance = 3.5f, WalkLimit = 6f, RunningSpeed = 2.4f;

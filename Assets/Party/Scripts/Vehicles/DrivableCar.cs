@@ -13,6 +13,8 @@ namespace Alarma.Vehicles
     public sealed class DrivableCar : MonoBehaviour, IInteractable
     {
         private const float StealSpeed = 1.5f, DoorOpenAngle = 62f, WheelTurnPerDegree = 3f;
+        // Solo junto a la puerta del conductor aparece «E»: de atrás o del otro lado no hay que rodear el auto.
+        private const float DoorReach = 1.7f;
         [SerializeField] private CarDrivingSettings settings;
         [SerializeField] private Transform[] wheels = Array.Empty<Transform>();
         [SerializeField] private float wheelRadius = .34f;
@@ -122,7 +124,9 @@ namespace Alarma.Vehicles
         {
             if (Driven || interactor.GetComponent<ICarUser>() == null) return "";
             // En marcha no se lo puede abrir: el mensaje dice cómo hacerlo frenar.
-            if (HasDriver) return Mathf.Abs(Speed) < StealSpeed ? "Robar auto" : "Párate delante para que frene";
+            if (HasDriver && Mathf.Abs(Speed) >= StealSpeed) return "Párate delante para que frene";
+            if (!AtDoor(interactor)) return "";
+            if (HasDriver) return "Robar auto";
             // Estacionado y libre (sin piloto automático) o ya tomado: se entra con E.
             return physical || autopilot == null ? "Entrar al auto" : "";
         }
@@ -130,7 +134,15 @@ namespace Alarma.Vehicles
         public float InteractionDuration => 0f;
 
         public bool CanInteract(GameObject interactor)
-            => Mathf.Abs(Speed) < StealSpeed && interactor.TryGetComponent(out ICarUser user) && user.CanEnter;
+            => Mathf.Abs(Speed) < StealSpeed && AtDoor(interactor) && interactor.TryGetComponent(out ICarUser user) && user.CanEnter;
+
+        // Está parado junto a la puerta del conductor (por fuera, a menos de DoorReach del lugar donde se abre).
+        private bool AtDoor(GameObject interactor)
+        {
+            Vector3 gap = interactor.transform.position - StandPoint;
+            gap.y = 0f;
+            return gap.sqrMagnitude < DoorReach * DoorReach;
+        }
 
         public string Interact(GameObject interactor)
         {
@@ -221,11 +233,17 @@ namespace Alarma.Vehicles
             }
         }
 
+        // Sin vida (CarDamage): el motor se apaga y no acelera más hasta repararlo (al volver de la reserva).
+        public bool Wrecked { get; private set; }
+        public void Wreck() => Wrecked = true;
+        public void Repair() => Wrecked = false;
+
         private void FixedUpdate()
         {
             if (!physical) return;
             float forward = Vector3.Dot(body.linearVelocity, transform.forward);
             float throttle = controls?.Throttle ?? 0f, steerInput = controls?.Steer ?? 0f;
+            if (Wrecked) throttle = 0f; // motor muerto: rueda suelto (el freno de mano sigue)
             // El motor sube de tono con la velocidad y un poco al acelerar.
             if (controls != null) Alarma.Core.Events.GameSounds.Pitch(Alarma.Core.Events.SoundCue.Engine, transform,
                 .7f + Mathf.Abs(forward) / Mathf.Max(1f, settings.MaxSpeed) * 1.3f + Mathf.Abs(throttle) * .15f);

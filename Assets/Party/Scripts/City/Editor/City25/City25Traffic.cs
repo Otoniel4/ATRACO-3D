@@ -115,7 +115,11 @@ namespace Alarma.City.Editor
                     root.AddComponent<CarImpact>();
                     // Choques contra otros autos: reparte el golpe como entre dos autos de peso parecido.
                     root.AddComponent<CarCrash>();
+                    // Volcado o caído bajo el nivel de la calle: vuelve al último lugar seguro.
+                    root.AddComponent<CarRecovery>();
                 }
+                // Vidrios que se rajan y rompen a balazos o en choques; la carrocería pierde vida (humo, motor muerto).
+                root.AddComponent<CarDamage>();
                 if (police)
                 {
                     // Con el sospechoso manejando, embiste de costado (PIT) en vez de esperar a que se detenga.

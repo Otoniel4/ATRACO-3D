@@ -30,7 +30,12 @@ COLORS = {  # sRGB
     'Parque': (0.38, 0.60, 0.32), 'Sendero': (0.80, 0.72, 0.56), 'Agua': (0.20, 0.47, 0.64), 'Muro': (0.52, 0.50, 0.47),
     'Lecho': (0.22, 0.24, 0.22), 'Baranda': (0.26, 0.28, 0.31), 'Piedra': (0.74, 0.72, 0.68), 'Lote': (0.30, 0.31, 0.33),
     'Alcantarilla': (0.13, 0.13, 0.14), 'Marquesina': (0.86, 0.22, 0.19), 'Puente': (0.60, 0.58, 0.55),
+    'Barrera': (0.95, 0.62, 0.10), 'Franja': (0.16, 0.16, 0.17),
 }
+# Muros que paran a un auto: el pretil del río y de los puentes, el remate de las calles sin salida y el borde del mapa.
+PARAPET = dict(width=.4, top=.85)
+EDGE_WALL = dict(inset=1.0, width=.6, top=2.4)
+END_CAP = 3.0  # m de vereda que cierra una calle sin salida
 NAMES = list(COLORS)
 
 
@@ -314,18 +319,28 @@ def crosswalks(sink):
 
 # --- suelo, río y puentes ---
 def build_land(sink):
-    step = 10.0
+    step = 2.0
     edges = [-HALF + k * SECTOR for k in range(COUNT + 1)]
     x = -HALF
     while x < HALF - 1e-6:
         x1 = min(HALF, x + step)
         c0, c1 = river_center(x), river_center(x1)
         bank = WATER + RIVER['bank']
-        # Paseo de ribera, muros del cauce, lecho y agua.
-        sink.quad((x, c0 + WATER), (x1, c1 + WATER), (x1, c1 + bank), (x, c0 + bank), Z['sidewalk'], 'Acera')
-        sink.quad((x, c0 - bank), (x1, c1 - bank), (x1, c1 - WATER), (x, c0 - WATER), Z['sidewalk'], 'Acera')
-        sink.wall((x, c0 + WATER), (x1, c1 + WATER), Z['bed'], Z['sidewalk'], 'Muro')
-        sink.wall((x1, c1 - WATER), (x, c0 - WATER), Z['bed'], Z['sidewalk'], 'Muro')
+        xm = (x + x1) / 2
+        # Paseo de ribera, muros del cauce, lecho y agua. Donde cruza una vía, el paseo no tapa la calzada y el muro
+        # llega solo hasta el asfalto: antes quedaba una franja de vereda y un borde de 10 cm a cada lado del puente.
+        for side in (1, -1):
+            road = crossing_road(xm, river_center(xm) + side * (WATER + RIVER['bank'] / 2), pad=-.1)
+            if not road:
+                if side > 0:
+                    sink.quad((x, c0 + WATER), (x1, c1 + WATER), (x1, c1 + bank), (x, c0 + bank), Z['sidewalk'], 'Acera')
+                else:
+                    sink.quad((x, c0 - bank), (x1, c1 - bank), (x1, c1 - WATER), (x, c0 - WATER), Z['sidewalk'], 'Acera')
+            top = Z['asphalt'] - .01 if road else Z['sidewalk']
+            if side > 0:
+                sink.wall((x, c0 + WATER), (x1, c1 + WATER), Z['bed'], top, 'Muro')
+            else:
+                sink.wall((x1, c1 - WATER), (x, c0 - WATER), Z['bed'], top, 'Muro')
         sink.quad((x, c0 - WATER), (x1, c1 - WATER), (x1, c1 + WATER), (x, c0 + WATER), Z['bed'], 'Lecho')
         sink.quad((x, c0 - WATER), (x1, c1 - WATER), (x1, c1 + WATER), (x, c0 + WATER), Z['water'], 'Agua')
         # Césped al norte y al sur del río, partido en los bordes de sector.
@@ -346,10 +361,10 @@ def build_land(sink):
         x = x1
 
 
-def crossing_road(x, y):
+def crossing_road(x, y, pad=.6):
     for road in PLAN['roads']:
         k = KINDS[road['kind']]
-        reach = k['width'] / 2 + k['sidewalk'] + .6
+        reach = k['width'] / 2 + k['sidewalk'] + pad
         for a, b in zip(road['points'], road['points'][1:]):
             dx, dy = b[0] - a[0], b[1] - a[1]
             length2 = dx * dx + dy * dy
@@ -360,20 +375,25 @@ def crossing_road(x, y):
 
 
 def railings(sink):
-    # Barandas a lo largo del cauce, interrumpidas donde pasa un puente.
+    # Pretil macizo a lo largo del cauce con baranda encima, interrumpido donde pasa un puente.
+    # La baranda sola (postes cada 3 m y un caño fino) no frenaba a un auto: caía al agua y no podía salir.
     for side in (1, -1):
         x = -HALF
         previous = None
+        count = 0
         while x <= HALF:
-            y = river_center(x) + side * (WATER + .15)
-            if crossing_road(x, y):
+            y = river_center(x) + side * (WATER + PARAPET['width'] / 2)
+            if crossing_road(x, y, pad=-.2):
                 previous = None
             else:
-                sink.post(x, y, .12, Z['sidewalk'], 1.05, 'Baranda')
                 if previous:
-                    sink.box(previous, (x, y), .08, .95, 1.05, 'Baranda')
+                    sink.box(previous, (x, y), PARAPET['width'], Z['sidewalk'], PARAPET['top'], 'Piedra')
+                    sink.box(previous, (x, y), .06, 1.0, 1.06, 'Baranda')
+                if count % 2 == 0:
+                    sink.post(x, y, .08, PARAPET['top'], 1.06, 'Baranda')
                 previous = (x, y)
-            x += 3.0
+            count += 1
+            x += 1.5
 
 
 def bridges(sink):
@@ -390,17 +410,88 @@ def bridges(sink):
                     previous = None
                     continue
                 edge0, edge1 = line.at(i, t0, side * reach), line.at(i, t1, side * reach)
-                rail0 = line.at(i, t0, side * (reach - .15))
+                rail0 = line.at(i, t0, side * (reach - PARAPET['width'] / 2))
+                rail1 = line.at(i, t1, side * (reach - PARAPET['width'] / 2))
                 if side > 0:
                     sink.wall(edge1, edge0, -.7, Z['sidewalk'], 'Puente')
                 else:
                     sink.wall(edge0, edge1, -.7, Z['sidewalk'], 'Puente')
                     other0, other1 = line.at(i, t0, -side * reach), line.at(i, t1, -side * reach)
                     sink.face([(edge0[0], edge0[1], -.7), (other0[0], other0[1], -.7), (other1[0], other1[1], -.7), (edge1[0], edge1[1], -.7)], 'Puente')
-                sink.post(rail0[0], rail0[1], .14, Z['sidewalk'], 1.1, 'Baranda')
-                if previous:
-                    sink.box(previous, rail0, .1, 1.0, 1.1, 'Baranda')
-                previous = rail0
+                # Pretil macizo del puente (frena al auto) con pasamanos encima.
+                sink.box(rail0, rail1, PARAPET['width'], Z['sidewalk'], PARAPET['top'], 'Puente')
+                sink.box(rail0, rail1, .08, 1.02, 1.1, 'Baranda')
+                if previous is None or math.dist(previous, rail0) >= 3.9:
+                    sink.post(rail0[0], rail0[1], .1, PARAPET['top'], 1.1, 'Baranda')
+                    previous = rail0
+
+
+def dead_ends():
+    # Extremos de vía que no tocan otra vía: (punto, dirección hacia afuera, ancho de calzada, ancho de vereda).
+    ends = []
+    for road in PLAN['roads']:
+        if road['kind'] in ('ring', 'roundabout'):
+            continue
+        pts = road['points']
+        for end, before in ((0, 1), (-1, -2)):
+            (ex, ey), (bx, by) = pts[end], pts[before]
+            if touches_other_road(ex, ey, road['name']):
+                continue
+            length = math.dist((ex, ey), (bx, by)) or 1.0
+            k = KINDS[road['kind']]
+            ends.append(((ex, ey), ((ex - bx) / length, (ey - by) / length), k['width'], k['sidewalk']))
+    return ends
+
+
+def touches_other_road(x, y, name):
+    # El punto cae sobre la calzada de una vía distinta (no de otro trozo de la misma vía).
+    for road in PLAN['roads']:
+        if road['name'] == name:
+            continue
+        half = KINDS[road['kind']]['width'] / 2
+        for a, b in zip(road['points'], road['points'][1:]):
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            length2 = dx * dx + dy * dy
+            t = 0 if length2 < 1e-9 else max(0, min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / length2))
+            if math.hypot(a[0] + t * dx - x, a[1] + t * dy - y) < half + 1.0:
+                return True
+    return False
+
+
+def end_caps(sink):
+    # Calle sin salida: vereda con bordillo que la cierra y barrera rayada encima, para que el auto no siga
+    # de largo hacia el río o el césped.
+    for (x, y), (ux, uy), width, sidewalk in dead_ends():
+        half = width / 2 + max(sidewalk, 1.0)
+        px, py = -uy, ux
+        at = lambda a, b: (x + ux * a + px * b, y + uy * a + py * b)
+        a0, a1, o0, o1 = at(0, -half), at(0, half), at(END_CAP, -half), at(END_CAP, half)
+        sink.quad(a0, o0, o1, a1, Z['sidewalk'], 'Acera')
+        sink.wall(a1, a0, Z['asphalt'], Z['sidewalk'], 'Bordillo')
+        sink.wall(o0, o1, Z['ground'], Z['sidewalk'], 'Acera')
+        sink.wall(a0, o0, Z['ground'], Z['sidewalk'], 'Acera')
+        sink.wall(o1, a1, Z['ground'], Z['sidewalk'], 'Acera')
+        # Barrera de franjas: tramos alternados naranja y oscuro sobre un zócalo macizo.
+        b0, b1 = at(1.2, -width / 2 - .3), at(1.2, width / 2 + .3)
+        sink.box(b0, b1, .3, Z['sidewalk'], .55, 'Franja')
+        pieces = 8
+        for n in range(pieces):
+            q0 = (b0[0] + (b1[0] - b0[0]) * n / pieces, b0[1] + (b1[1] - b0[1]) * n / pieces)
+            q1 = (b0[0] + (b1[0] - b0[0]) * (n + 1) / pieces, b0[1] + (b1[1] - b0[1]) * (n + 1) / pieces)
+            sink.box(q0, q1, .3, .55, 1.0, 'Barrera' if n % 2 == 0 else 'Franja')
+
+
+def edge_wall(sink):
+    # Muro en el borde del mapa: el auto ya no cae al vacío fuera de la ciudad. Baja hasta el lecho para cerrar el río.
+    d = HALF - EDGE_WALL['inset']
+    corners = [(-d, -d), (d, -d), (d, d), (-d, d), (-d, -d)]
+    for a, b in zip(corners, corners[1:]):
+        n = int(math.ceil(math.dist(a, b) / 50.0))
+        for k in range(n):
+            p0 = (a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n)
+            p1 = (a[0] + (b[0] - a[0]) * (k + 1) / n, a[1] + (b[1] - a[1]) * (k + 1) / n)
+            sink.box(p0, p1, EDGE_WALL['width'], Z['bed'], EDGE_WALL['top'], 'Muro')
+            sink.box(p0, p1, EDGE_WALL['width'] + .1, EDGE_WALL['top'], EDGE_WALL['top'] + .12, 'Piedra')
 
 
 # --- zonas, plaza, parque, lotes ---
@@ -611,6 +702,8 @@ def main(size=2000, *, output=None, preview=False):
         crosswalks(sink)
         railings(sink)
         bridges(sink)
+        end_caps(sink)
+        edge_wall(sink)
         plaza(sink)
         park(sink)
         lots(sink)

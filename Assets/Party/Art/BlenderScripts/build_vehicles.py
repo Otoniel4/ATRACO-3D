@@ -201,11 +201,16 @@ def clip_side_glass(points, edge, after):
     return result
 
 
-def windshields(glass, width, glass_mat):
-    # Cada parabrisas cierra el extremo de la cabina. El vidrio lateral se monta aparte.
-    for name, lower, upper in (("Windshield", glass[0], glass[1]), ("RearGlass", glass[3], glass[2])):
-        glass_surface(name, [(-width * .48, *lower), (width * .48, *lower),
-                             (width * .40, *upper), (-width * .40, *upper)], glass_mat)
+def windshields(glass, width, glass_mat, rear_mat=None):
+    # Cada parabrisas cierra el extremo de la cabina. El vidrio lateral se monta aparte. Alrededor lleva la banda negra
+    # serigrafiada (frit) y el burlete de goma, como un vidrio pegado de verdad.
+    frit, seal = material("GlassFrit", "101418"), material("GlassSeal", "1A1F24")
+    for name, lower, upper, mat in (("Windshield", glass[0], glass[1], glass_mat), ("RearGlass", glass[3], glass[2], rear_mat or glass_mat)):
+        corners = [(-width * .48, *lower), (width * .48, *lower), (width * .40, *upper), (-width * .40, *upper)]
+        glass_surface(name, corners, mat)
+        for i, (p, q) in enumerate(zip(corners, corners[1:] + corners[:1])):
+            use(a.beam(f"{name}Frit_{i}", p, q, .03, "Navy"), frit)
+            use(a.beam(f"{name}Seal_{i}", p, q, .014, "Navy"), seal)
 
 
 def side_window(name, glass, width, sign, start, end, glass_mat, trim, hinge=None):
@@ -218,6 +223,7 @@ def side_window(name, glass, width, sign, start, end, glass_mat, trim, hinge=Non
         return
     if hinge is not None:
         points = [point - hinge.location for point in points]
+    if True:  # burlete alrededor de todos los vidrios laterales (también los fijos)
         for i, (p, q) in enumerate(zip(points, points[1:] + points[:1])):
             if (q - p).length > .02:
                 use(a.beam(f"WindowSeal_{name}_{i}", p, q, .012, "Navy", parent=hinge), trim)
@@ -247,7 +253,9 @@ def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger, with_fuel_
     tag = name.replace("Car_", "")
     paint = material("Paint_" + tag, paint_hex)
     head, tail, amber = (material(k, *OWN[k]) for k in ("Headlight", "TailLight", "Indicator"))
-    glass_mat = material("CarGlass", "5E8A96", 0, .3)
+    glass_mat = material("CarGlass", "6A97A3", 0, .32)
+    # Atrás polarizado en SUV, furgoneta y patrulla (el nombre contiene «CarGlass»: también se rompe en el juego).
+    tint_mat = material("CarGlassTint", "2C3A40", 0, .6) if kind in ("suv", "van", "police") else glass_mat
     seat_mat, cabin_mat = material("Seat", "3A4250"), material("Cabin", "2E3238")
     chrome, trim = material("Chrome", *OWN["Chrome"]), material("Trim", *OWN["Trim"])
     plate = material("Plate", "F2F2EC")
@@ -277,7 +285,7 @@ def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger, with_fuel_
     cut(body, (0, (glass[0][0] + .12 + cabin_end) / 2, belt - .18), size=(W - .14, cabin_end - glass[0][0] - .12, .9))
     floor_z = belt - .62
     use(a.box("CabinFloor", (0, (glass[0][0] + cabin_end) / 2 + .06, floor_z), (W - .14, cabin_end - glass[0][0] - .12, .04), "Navy", 0), cabin_mat)
-    windshields(glass, W, glass_mat)
+    windshields(glass, W, glass_mat, tint_mat)
     roof_front, roof_back = glass[1][0], glass[2][0]
     use(a.box("Roof", (0, (roof_front + roof_back) / 2, roof + .025), (W * .82, roof_back - roof_front + .12, .06), "Navy", .025), paint)
     if kind in ("sedan", "hatch") and passenger:
@@ -298,20 +306,27 @@ def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger, with_fuel_
             use(a.box("DoorTrim_" + leaf, (-sx * .044, length / 2, -.18), (.035, length - .10, .27), "Navy", .012, parent=hinge), cabin_mat)
             use(a.box("Armrest_" + leaf, (-sx * .070, length / 2, -.14), (.06, min(.45, length - .12), .05), "Navy", .01, parent=hinge), seat_mat)
             use(a.box("BeltTrim_" + leaf, (-sx * .035, length / 2, .012), (.075, length - .035, .026), "Navy", .005, parent=hinge), chrome)
-            side_window("DoorGlass_" + leaf, glass, W, sx, y0 + .018, y1 - .018, glass_mat, trim, hinge)
+            side_window("DoorGlass_" + leaf, glass, W, sx, y0 + .018, y1 - .018, glass_mat if label == "F" else tint_mat, trim, hinge)
+            # Panel interior: parlante, manija para cerrar, botonera de ventanas y bolsillo.
+            use(a.cyl("DoorSpeaker_" + leaf, (-sx * .066, length * .3, -.32), .065, .012, "Metal", 14, (0, math.pi / 2, 0), parent=hinge), material("Speaker", "2A2F35"))
+            use(a.box("DoorPull_" + leaf, (-sx * .09, length * .62, -.08), (.03, .14, .03), "Navy", .008, parent=hinge), chrome)
+            use(a.box("WindowSwitch_" + leaf, (-sx * .1, length * .55, -.115), (.04, .1, .012), "Navy", .003, parent=hinge), trim)
+            use(a.box("DoorPocket_" + leaf, (-sx * .07, length * .55, -.36), (.03, length * .5, .08), "Navy", .006, parent=hinge), trim)
             if label == "F":
                 a.empty("DoorAccess_" + leaf, (sx * (W / 2 + .45), y0 + length * .70, .02))
                 use(a.box("Mirror_" + side, (sx * .09, .20, .08), (.1, .17, .11), "Navy", .025, parent=hinge), paint)
+                use(a.box("MirrorGlass_" + side, (sx * .09, .286, .08), (.085, .006, .085), "Navy", 0, parent=hinge), material("MirrorGlass", "9FC3D1"))
                 use(a.beam("MirrorArm_" + side, (0, .22, .04), (sx * .08, .20, .07), .018, "Navy", parent=hinge), trim)
             for edge in (.01, y1 - y0 - .01):
                 use(a.box("DoorSeam_" + label + side, (sx * .017, edge, -(belt - .40) / 2), (.006, .012, belt - .42), "Navy", 0, parent=hinge), trim)
+            use(a.box("DoorLine_" + label + side, (sx * .02, length / 2, -.06), (.008, length - .04, .014), "Navy", 0, parent=hinge), trim)
             use(a.box("DoorHandle_" + label + side, (sx * .022, y1 - y0 - .22, -.12), (.03, .16, .035), "Navy", .006, parent=hinge), chrome)
             if kind == "taxi":
                 for k in range(int((y1 - y0) / .16)):
                     use(a.box("Checker_" + label + side + str(k), (sx * .02, .1 + k * .16, -.2 - (k % 2) * .06), (.01, .08, .06), "Navy", 0, parent=hinge), trim)
             if kind == "police" and label == "F":
                 a.text("PoliceDoor_" + side, "POLICÍA", (sx * .025, (y1 - y0) / 2 + .05, -.2), .16, "Navy", rotation=(math.pi / 2, 0, sx * math.pi / 2), parent=hinge)
-        side_window("QuarterGlass_" + side, glass, W, sx, doors[-1][2] + .018, glass[-1][0], glass_mat, trim)
+        side_window("QuarterGlass_" + side, glass, W, sx, doors[-1][2] + .018, glass[-1][0], tint_mat, trim)
         if kind == "van":
             use(a.box("SlidingRail_" + side, (sx * (W / 2 + .006), front_end + .6, belt + .03), (.02, 1.3, .03), "Navy", 0), trim)
         use(a.box("SideSkirt_" + side, (sx * (W / 2 - .01), (front_axle + rear_axle) / 2, .33), (.05, rear_axle - front_axle - 2 * radius - .22, .09), "Navy", .01), trim)
@@ -375,7 +390,7 @@ def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger, with_fuel_
         use(a.box("SunVisor", (x, roof_front + .12, roof - .04), (.38, .16, .02), "Navy", .005), cabin_mat)
     wheel_y = seat_y - .42
     use(a.cyl("SteeringColumn", (.42, wheel_y - .12, seat_z + .36), .03, .3, "Metal", 8, (math.radians(-60), 0, 0)), trim)
-    a.torus("SteeringWheel", (.42, wheel_y, seat_z + .46), .17, .025, "Rubber", rotation=(math.radians(65), 0, 0))
+    steer = a.torus("SteeringWheel", (.42, wheel_y, seat_z + .46), .17, .025, "Rubber", rotation=(math.radians(65), 0, 0))
     a.empty("Seat_Driver", (.42, seat_y, seat_z))  # a la izquierda: se circula por la derecha
     a.empty("Seat_Passenger", (-.42, seat_y, seat_z))
     a.empty("SteeringGrip", (.42, wheel_y, seat_z + .46))
@@ -401,7 +416,167 @@ def build(name, kind, paint_hex, L, W, belt, roof, radius, passenger, with_fuel_
         use(a.box("LightBarBlue", (.31, y, roof + .16), (.5, .3, .12), "Navy", .03), material("SirenBlue", "2F7BFF", 3))
         use(a.box("PushBar", (0, f - .14, .5), (W * .62, .06, .32), "Navy", .02), trim)
         a.cyl("Antenna", (W * .25, roof_back - .1, roof + .3), .01, .5, "Rubber", 6)
+    interior(kind, W, belt, roof, glass, seat_y, seat_z, wheel_y, floor_z, steer, seat_mat, cabin_mat, trim, chrome)
+    details(kind, L, W, belt, roof, lower, glass, doors, front_axle, rear_axle, radius, paint, trim, chrome, head, tail)
     return root
+
+
+def interior(kind, W, belt, roof, glass, seat_y, seat_z, wheel_y, floor_z, steer, seat_mat, cabin_mat, trim, chrome):
+    # Interior visible por los vidrios: asientos tapizados en dos tonos, cinturones, pedales, tablero con salidas de aire,
+    # guantera y radio, consola con portavasos y freno de mano, techo tapizado y volante con radios. Colores planos.
+    insert, bolster = material("SeatInsert", "5A6372"), material("SeatBolster", "2B313B")
+    dash_top, belt_mat = material("DashTop", "171B20"), material("SeatBelt", "22262B")
+    liner, needle = material("Headliner", "B9B6AE"), material("Needle", "FF5A3C", 1.0)
+    g0 = glass[0][0]
+    roof_front, roof_back = glass[1][0], glass[2][0]
+    for side, x in (("L", .42), ("R", -.42)):
+        out = 1 if x > 0 else -1
+        # Asiento: laterales más oscuros y centro claro, en el cojín y en el respaldo; varillas del apoyacabezas.
+        for k in (-1, 1):
+            use(a.box(f"SeatBolster_{side}{k}", (x + k * .21, seat_y, seat_z + .04), (.08, .5, .07), "Navy", .02), bolster)
+            use(a.box(f"BackBolster_{side}{k}", (x + k * .2, seat_y + .23, seat_z + .27), (.08, .07, .52), "Navy", .02), bolster)
+            use(a.cyl(f"HeadrestPost_{side}{k}", (x + k * .07, seat_y + .31, seat_z + .58), .008, .07, "Metal", 6), chrome)
+        use(a.box("SeatInsert_" + side, (x, seat_y - .01, seat_z + .016), (.28, .44, .012), "Navy", .004), insert)
+        use(a.box("BackInsert_" + side, (x, seat_y + .236, seat_z + .3), (.28, .012, .44), "Navy", .004), insert)
+        # Cinturón guardado contra el pilar y su hebilla junto a la consola.
+        bx = out * (W / 2 - .11)
+        use(a.beam("SeatBeltStrap_" + side, (bx, seat_y + .34, belt + .32), (bx, seat_y + .3, seat_z + .02), .012, "Navy"), belt_mat)
+        use(a.box("BeltBuckle_" + side, (x - out * .27, seat_y + .02, seat_z + .1), (.03, .05, .08), "Navy", .006), chrome)
+        # Alfombra.
+        use(a.box("FloorMat_" + side, (x, seat_y - .5, floor_z + .025), (.42, .5, .012), "Navy", .003), dark_mat())
+    # Pedales del conductor (embrague, freno y acelerador).
+    for k, dx in enumerate((-.13, -.02, .1)):
+        use(a.box(f"Pedal_{k}", (.42 + dx, wheel_y - .3, floor_z + .14), (.06 if k < 2 else .045, .015, .08 if k < 2 else .12), "Navy", .004,
+                  rotation=(math.radians(-25), 0, 0)), chrome)
+    # Mampara y paneles laterales bajo el tablero: por dentro no se ve la chapa pintada.
+    use(a.box("Firewall", (0, g0 + .15, (floor_z + belt - .06) / 2), (W * .86, .04, belt - .06 - floor_z), "Navy", .01), cabin_mat)
+    for x in (W * .45, -W * .45):
+        use(a.box("KickPanel", (x, (g0 + seat_y) / 2 - .1, (floor_z + belt - .1) / 2), (.03, seat_y - g0 - .2, belt - .1 - floor_z), "Navy", .01), cabin_mat)
+    # Tablero: tapa acolchada, salidas de aire con aletas, guantera, botonera de radio y agujas.
+    dash_back = g0 + .44
+    use(a.box("DashTop", (0, g0 + .3, belt + .115), (W * .86, .3, .03), "Navy", .01), dash_top)
+    for k, x in enumerate((-W * .36, -.13, .13, W * .36)):
+        use(a.box(f"Vent_{k}", (x, dash_back + .004, belt + .04), (.14, .012, .065), "Navy", .006), dash_top)
+        for z in (-.016, .016):
+            use(a.box(f"VentSlat_{k}", (x, dash_back + .012, belt + .04 + z), (.12, .006, .006), "Navy", 0), chrome)
+    use(a.box("GloveBox", (-.42, dash_back + .004, belt - .03), (.36, .01, .11), "Navy", .006), cabin_mat)
+    use(a.box("GloveHandle", (-.42, dash_back + .012, belt + .0), (.08, .008, .015), "Navy", 0), chrome)
+    for k in range(5):
+        use(a.box(f"RadioButton_{k}", (-.1 + k * .05, dash_back + .005, belt - .05), (.03, .01, .018), "Navy", .003), trim)
+    use(a.box("HazardButton", (0, dash_back + .006, belt + .0), (.035, .01, .02), "Navy", .003), material("Hazard", "E53B2F", .6))
+    for dx in (-.08, .08):
+        use(a.box("Needle", (.42 + dx, g0 + .456, belt + .075), (.004, .004, .04), "Navy", 0, rotation=(math.radians(-10), math.radians(35 * (1 if dx > 0 else -1)), 0)), needle)
+    # Consola: portavasos, freno de mano y apoyabrazos.
+    for k, dy in enumerate((-.08, .02)):
+        use(a.cyl(f"CupHolder_{k}", (0, seat_y + dy, seat_z + .1), .035, .02, "Metal", 12), dark_mat())
+    use(a.beam("Handbrake", (.05, seat_y + .02, seat_z + .11), (.05, seat_y + .24, seat_z + .2), .014, "Navy"), trim)
+    use(a.box("ConsoleArmrest", (0, seat_y + .3, seat_z + .16), (.2, .26, .06), "Navy", .02), seat_mat)
+    # Techo tapizado, luz de cortesía y manijas.
+    use(a.box("Headliner", (0, (roof_front + roof_back) / 2, roof - .012), (W * .8, roof_back - roof_front + .1, .014), "Navy", .005), liner)
+    use(a.box("DomeLight", (0, (roof_front + roof_back) / 2 - .2, roof - .022), (.14, .08, .012), "Navy", .003), material("DomeLight", "FFF3D6", .8))
+    for x in (W * .38, -W * .38):
+        use(a.box("GrabHandle", (x, seat_y + .1, roof - .07), (.025, .16, .03), "Navy", .006), trim)
+    # Volante: tres radios y centro con bocina (hijos del volante: giran con él).
+    for name, loc, size in (("SpokeL", (.085, 0, 0), (.13, .028, .014)), ("SpokeR", (-.085, 0, 0), (.13, .028, .014)), ("SpokeD", (0, -.085, 0), (.028, .13, .014))):
+        use(a.box("Wheel" + name, loc, size, "Navy", .004, parent=steer), trim)
+    use(a.cyl("HornPad", (0, 0, .01), .048, .03, "Metal", 14, parent=steer), dash_top)
+    # Asientos traseros: costuras y apoyacabezas.
+    if kind not in ("coupe", "pickup"):
+        for x in (-W * .26, 0, W * .26):
+            use(a.box("RearHeadrest", (x, seat_y + 1.25, seat_z + .58), (.24, .09, .14), "Navy", .03), seat_mat)
+        for x in (-W * .13, W * .13):
+            use(a.box("RearSeam", (x, seat_y + .95, seat_z + .015), (.012, .46, .01), "Navy", 0), bolster)
+    # Bandeja trasera en los de baúl.
+    if kind in ("sedan", "taxi", "police"):
+        use(a.box("RearDeck", (0, glass[3][0] - .15, belt - .01), (W * .8, .3, .02), "Navy", .005), cabin_mat)
+    if kind == "police":
+        # Reja entre adelante y atrás, radio y computadora sobre la consola.
+        cage_y = seat_y + .5
+        for k in range(7):
+            x = (k - 3) * W * .12
+            use(a.beam(f"CageBar_{k}", (x, cage_y, seat_z + .05), (x, cage_y, roof - .03), .008, "Navy"), trim)
+        use(a.beam("CageTop", (-W * .38, cage_y, roof - .05), (W * .38, cage_y, roof - .05), .012, "Navy"), trim)
+        use(a.box("PoliceLaptop", (0, seat_y - .45, seat_z + .32), (.26, .02, .18), "Navy", .006, rotation=(math.radians(-20), 0, 0)), dash_top)
+        use(a.box("PoliceRadio", (0, dash_back - .02, belt - .1), (.18, .06, .05), "Navy", .006), dash_top)
+    if kind == "taxi":
+        use(a.box("TaxiMeter", (-.15, g0 + .42, belt + .16), (.16, .06, .06), "Navy", .01), material("TaxiMeter", "35D07A", .8))
+
+
+def dark_mat():
+    return material("Intake", "15191D")
+
+
+def top_z(profile, y):
+    # Altura del techo del perfil lateral en «y» (la carrocería, para apoyar piezas encima del capó o el baúl).
+    best = 0.0
+    for (y0, z0), (y1, z1) in zip(profile, profile[1:] + profile[:1]):
+        if min(y0, y1) <= y <= max(y0, y1) and abs(y1 - y0) > 1e-4:
+            best = max(best, z0 + (z1 - z0) * (y - y0) / (y1 - y0))
+    return best
+
+
+def details(kind, L, W, belt, roof, lower, glass, doors, front_axle, rear_axle, radius, paint, trim, chrome, head, tail):
+    # Detalle extra en colores planos: biseles de faros, parrilla, faros antiniebla, limpiaparabrisas, juntas del capó y
+    # del baúl, luces de reversa, difusor, frenos, antena, líneas de carrocería y patentes. Nada de esto se mueve.
+    f, r = -L / 2, L / 2
+    dark = material("Intake", "15191D")
+    caliper = material("Caliper", "B3332E")
+    fog = material("FogLight", "FFF2C2", 1.5)
+    reverse = material("ReverseLight", "F4F4F0", .6)
+    hood_end = glass[0][0] - .06
+    hood_start = f + (.32 if kind not in ("suv", "van", "pickup") else .2)
+    for side, sx in (("L", 1), ("R", -1)):
+        # Juntas del capó a lo largo de sus bordes.
+        x = sx * W * .41
+        use(a.beam("HoodSeam_" + side, (x, hood_start, top_z(lower, hood_start) + .006), (x, hood_end, top_z(lower, hood_end) + .006), .006, "Navy"), trim)
+        # Bisel cromado detrás del faro y dos proyectores.
+        use(a.box("HeadlightBezel_" + side, (sx * W * .32, f + .045, .7), (.43, .04, .15), "Navy", .02), trim)
+        for k, dx in enumerate((-.09, .09)):
+            use(a.cyl(f"ProjectorRing_{side}{k}", (sx * W * .32 + dx, f - .014, .705), .045, .01, "Metal", 14, (math.pi / 2, 0, 0)), dark)
+            use(a.cyl(f"Projector_{side}{k}", (sx * W * .32 + dx, f - .02, .705), .03, .01, "Metal", 14, (math.pi / 2, 0, 0)), head)
+        # Antiniebla y toma de aire en el parachoques.
+        use(a.cyl("FogLight_" + side, (sx * W * .37, f - .105, .38), .04, .02, "Metal", 12, (math.pi / 2, 0, 0)), fog)
+        use(a.box("FogBezel_" + side, (sx * W * .37, f - .096, .38), (.13, .01, .09), "Navy", .01), dark)
+        # Luz de reversa junto al piloto trasero.
+        rear_z = {"suv": .92, "van": .95, "pickup": .9}.get(kind, .76)
+        use(a.box("ReverseLight_" + side, (sx * W * .14, r - .002, rear_z - .03), (.12, .03, .05), "Navy", .005), reverse)
+        # Línea de carrocería en los guardabarros (en las puertas va con cada puerta).
+        line_z = belt - .26
+        use(a.box("FenderLine_" + side, (sx * (W / 2 + .004), (f + .35 + doors[0][1]) / 2, line_z), (.008, doors[0][1] - f - .4, .014), "Navy", 0), trim)
+        rear_from = doors[-1][2] + .03
+        if r - .3 > rear_from:
+            use(a.box("QuarterLine_" + side, (sx * (W / 2 + .004), (rear_from + r - .3) / 2, line_z), (.008, r - .3 - rear_from, .014), "Navy", 0), trim)
+        # Frenos: disco (gira con la rueda) y mordaza roja fija detrás de los rayos.
+        for label, y in (("F", front_axle), ("R", rear_axle)):
+            wheel = next((o for o in a.descendants(a.ROOT) if o.name.startswith("Wheel_" + label + side)), None)
+            use(a.cyl(f"BrakeDisc_{label}{side}", (sx * .06, 0, 0), radius * .5, .02, "Metal", 14, (0, math.pi / 2, 0), parent=wheel), material("Disc", "8A9196"))
+            use(a.box(f"Caliper_{label}{side}", (sx * (W * .46 + .05), y + radius * .22, radius + radius * .22), (.05, .09, .12), "Navy", .01), caliper)
+    # Limpiaparabrisas apoyados en la base del parabrisas.
+    base_y, base_z = glass[0][0] + .07, belt + .03
+    for k, x in enumerate((.42, -.1)):
+        use(a.beam(f"Wiper_{k}", (x, base_y, base_z), (x - .5, base_y + .1, base_z + .08), .008, "Navy"), trim)
+    # Parrilla con barras verticales, emblema y labio inferior.
+    for k in range(7):
+        x = (k - 3) * W * .065
+        use(a.box(f"GrilleSlat_{k}", (x, f - .028, .58), (.014, .02, .13), "Navy", 0), dark)
+    use(a.cyl("Badge", (0, f - .045, .58), .028, .01, "Metal", 16, (math.pi / 2, 0, 0)), chrome)
+    use(a.box("LowerIntake", (0, f - .1, .34), (W * .42, .02, .08), "Navy", .01), dark)
+    use(a.box("FrontLip", (0, f - .07, .31), (W * .92, .2, .025), "Navy", .005), dark)
+    # Atrás: emblema, difusor y, en los de baúl, la junta de la tapa.
+    use(a.cyl("RearBadge", (0, r + .004, .86 if kind not in ("suv", "van", "pickup") else 1.0), .028, .01, "Metal", 16, (math.pi / 2, 0, 0)), chrome)
+    use(a.box("Diffuser", (0, r + .07, .31), (W * .7, .14, .03), "Navy", .005), dark)
+    if kind in ("sedan", "coupe", "taxi", "police"):
+        trunk_y = glass[3][0] + .1
+        use(a.beam("TrunkSeam", (-W * .4, trunk_y, top_z(lower, trunk_y) + .006), (W * .4, trunk_y, top_z(lower, trunk_y) + .006), .006, "Navy"), trim)
+    if kind == "coupe":
+        use(a.cyl("Exhaust2", (-W * .3, r + .06, .3), .04, .2, "Metal", 8, (math.pi / 2, 0, 0)), chrome)
+    # Antena de aleta en el techo.
+    if kind in ("sedan", "hatch", "coupe", "taxi", "suv"):
+        use(a.box("SharkFin", (0, glass[2][0] - .12, roof + .09), (.06, .16, .07), "Navy", .02), paint)
+    # Patentes con letras (se leen de frente y desde atrás).
+    number = f"ALR-{sum(map(ord, kind)) % 900 + 100}"
+    a.text("PlateTextFront", number, (0, f - .117, .385), .075, "Navy", rotation=(math.pi / 2, 0, 0))
+    a.text("PlateTextRear", number, (0, r + .117, .415), .075, "Navy", rotation=(math.pi / 2, 0, math.pi))
 
 
 # Pose sentada por direcciones de hueso (espacio del personaje: frente -Y, arriba +Z, izquierda +X). Unity usa la misma regla.
@@ -469,8 +644,8 @@ def review(names):
     ground.data.materials.append(material("Asfalto", "3B434A"))
     # Un civil del elenco al volante de cada auto y acompañante en algunos, como los sentará Unity.
     bpy.context.view_layer.update()
-    cast = sorted((a.ART / "Characters" / "Cast").glob("NPC0*.fbx")) + [a.ART / "Characters" / "Cast" / "NPC10_Cardigan.fbx"]
-    for i, name in enumerate(names):
+    cast = [p for p in sorted((a.ART / "Characters" / "Cast").glob("NPC0*.fbx")) + [a.ART / "Characters" / "Cast" / "NPC10_Cardigan.fbx"] if p.exists()]
+    for i, name in enumerate(names if cast else []):
         parts = a.descendants(a.CATALOG[name]["root"])
         seat_character(cast[i % len(cast)], next(o for o in parts if o.name.startswith("Seat_Driver")), True)
         if i % 2:
@@ -483,12 +658,15 @@ def review(names):
     mid = (len(names) - 1) * 2.4
     shots = (("frente", (-6, -24, 9), (mid, 0, .7), 50), ("atras", (mid * 2 + 6, 22, 9), (mid, 0, .7), 50),
              ("conductor", (2.4, -4.4, 1.6), (.3, -.3, .9), 40), ("detalle", (5.9, -6.2, 1.6), (4.8, 0, .8), 45),
-             ("arriba", (28.8 + 1.5, -4.5, 5.2), (28.8, 0, .6), 40))
+             ("arriba", (28.8 + 1.5, -4.5, 5.2), (28.8, 0, .6), 40),
+             # Interior: desde el asiento trasero del sedán hacia el tablero, desde la ventana y la reja de la patrulla.
+             ("interior", (0, .62, 1.18), (.15, -1.2, .85), 24), ("interior_lado", (2.1, -.2, 1.35), (0, -.35, .75), 30),
+             ("interior_policia", (33.6 + .2, .8, 1.2), (33.6, -1.2, .85), 24))
     for label, eye, target, lens in shots:
         cam.location = eye
         cam.data.lens = lens
         cam.rotation_euler = (Vector(target) - Vector(eye)).to_track_quat("-Z", "Y").to_euler()
-        scene.render.filepath = str(out / f"autos_v3_{label}.png")
+        scene.render.filepath = str(out / f"autos_v4_{label}.png")
         bpy.ops.render.render(write_still=True)
 
 

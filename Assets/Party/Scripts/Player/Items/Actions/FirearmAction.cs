@@ -69,9 +69,12 @@ namespace Alarma.Player.Items
                     var victim = hit.collider.GetComponentInParent<IDamageable>();
                     if (victim is IHitPointDamageable zoned) zoned.TakeDamage(damage / pellets, context.User, hit.point);
                     else victim?.TakeDamage(damage / pellets, context.User);
+                    // Un auto: la bala raja o rompe el vidrio y le quita vida a la carrocería.
+                    if (victim == null) hit.collider.GetComponentInParent<IShotSurface>()?.Shot(hit.point, toPoint.normalized, damage / pellets);
                     // Las personas (tienen Animator) no guardan agujeros: al moverse quedarían flotando en el aire.
                     bool person = hit.collider.GetComponentInParent<Animator>() != null || hit.collider.GetComponentInChildren<Animator>() != null
-                                  || hit.collider.GetComponentInParent<IDamageable>() != null;
+                                  || hit.collider.GetComponentInParent<IDamageable>() != null
+                                  || hit.collider.GetComponentInParent<IShotSurface>() != null; // el auto pone su propia marca
                     ItemEffects.Impact(hit.point, hit.normal, hit.collider.transform, !person);
                 }
             }

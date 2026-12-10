@@ -102,6 +102,23 @@ namespace Alarma.Police
         // Lo vieron ahí (la central): las patrullas en camino corrigen su destino hacia ese punto.
         public void Retarget(Vector3 at) { lastKnown = at; known = true; }
 
+        // Tope de patrullas en servicio a la vez, contando las de ronda que salen tras él: con 1 estrella 2, y una más por
+        // estrella (hasta MaxTrips). Las que ya terminaron y se van no cuentan.
+        // Ya hay tantas patrullas en servicio como permite el nivel: la central espera en vez de mandar agentes a pie.
+        public bool Full => InService >= Mathf.Min(tripLimit, PatrolCap);
+
+        private int PatrolCap => Mathf.Clamp(stars + 1, 1, MaxTrips);
+
+        private int InService
+        {
+            get
+            {
+                int count = 0;
+                foreach (var trip in trips) if (!trip.Departed) count++;
+                return count;
+            }
+        }
+
         private float RamReach => stars >= 4 ? 60f : stars >= 3 ? 40f : 0f;
 
         // Con 3 estrellas o más, si el sospechoso maneja, apuntan adonde va a estar en unos segundos: le cortan el paso.
@@ -155,7 +172,7 @@ namespace Alarma.Police
         public bool TryDispatch(Vector3 target, Vector3 from, int appearance, int crew, out int seats)
         {
             seats = 0;
-            if (trips.Count >= tripLimit || roads == null) return false;
+            if (Full || roads == null) return false;
             target = Intercept(target);
             if (TryDivertCruiser(target, true, out var diverted)) { seats = diverted.Seats; return true; }
             int slot = variants != null && variants.Length > 0 ? appearance % variants.Length : 0;
@@ -342,7 +359,7 @@ namespace Alarma.Police
             if (pursuit)
             {
                 for (int i = cruisers.Count - 1; i >= 0; i--)
-                    if (trips.Count < MaxTrips && SeesSuspect(cruisers[i].car.transform)) Chase(i, observer.position, true);
+                    if (InService < PatrolCap && SeesSuspect(cruisers[i].car.transform)) Chase(i, observer.position, true);
                 Hunt();
             }
             if (Time.time < nextRound) return;
@@ -367,7 +384,7 @@ namespace Alarma.Police
             nextHunt = Time.time + HuntSeconds;
             int hunting = 0;
             foreach (var trip in trips) if (!trip.Dispatched && !trip.Departed) hunting++;
-            if (hunting >= stars || trips.Count >= MaxTrips) return;
+            if (hunting >= stars || InService >= PatrolCap) return;
             int best = -1;
             float bestDistance = RadarNear * RadarNear;
             for (int i = 0; i < cruisers.Count; i++)

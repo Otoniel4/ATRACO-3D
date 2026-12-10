@@ -62,6 +62,12 @@ namespace Alarma.Police
         [field: SerializeField] public float Damage { get; private set; } = 12f;
         [field: SerializeField, Tooltip("Dispersión del disparo, en grados.")]
         public float Spread { get; private set; } = 4f;
+        [field: SerializeField, Range(0f, 1f), Tooltip("Probabilidad de acertar a 5 m o menos.")]
+        public float HitChanceClose { get; private set; } = .55f;
+        [field: SerializeField, Range(0f, 1f), Tooltip("Probabilidad de acertar al límite de ShootRange.")]
+        public float HitChanceFar { get; private set; } = .15f;
+        [field: SerializeField, Range(0f, 1f), Tooltip("Multiplica la probabilidad si el blanco corre o va en auto (más de 3 m/s).")]
+        public float MovingTargetFactor { get; private set; } = .45f;
         [field: SerializeField, Tooltip("Hasta dónde se oye el disparo (asusta a los civiles).")]
         public float GunshotRadius { get; private set; } = 35f;
 

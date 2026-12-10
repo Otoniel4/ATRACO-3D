@@ -40,8 +40,9 @@ namespace Alarma.City.Editor
             foreach (string path in ground) Configure(path, true, useSourceMaterialNames: true);
             string[] cars = Cars.Select(id => City25Paths.Vehicles + "/" + id + ".fbx")
                 .Concat(Cars.Select(TrafficCarPath)).Append(FuelNozzlePath).Append(City25Paths.Vehicles + "/Car_Police.fbx").ToArray();
+            // Los autos quedan legibles: CarDamage busca en la malla el punto exacto de cada bala o choque (grietas y rayones).
             foreach (string path in cars) Configure(path, false, useSourceMaterialNames: path == FuelNozzlePath
-                || path.EndsWith("/Car_Police.fbx", StringComparison.Ordinal));
+                || path.EndsWith("/Car_Police.fbx", StringComparison.Ordinal), readable: path != FuelNozzlePath);
             string[] shops = Directory.GetFiles(City25Paths.Shops, "*.fbx").Select(p => p.Replace('\\', '/')).ToArray();
             foreach (string path in shops)
             {
@@ -284,6 +285,9 @@ namespace Alarma.City.Editor
                     // Choques: estacionado sale empujado; manejado reparte el golpe con el otro auto.
                     root.AddComponent<CarShove>();
                     root.AddComponent<CarCrash>();
+                    root.AddComponent<CarDamage>(); // vidrios que se rompen y carrocería con vida
+                    // Volcado o caído bajo el nivel de la calle: vuelve al último lugar seguro.
+                    root.AddComponent<CarRecovery>();
                 }
                 root.AddComponent<CarAppearance>().Configure(palette, false, PaintRenderers(root, id), null);
                 FlatMaterialLibrary.EnsureFolder(output + "/Prefabs");
@@ -389,7 +393,7 @@ namespace Alarma.City.Editor
             return bounds;
         }
 
-        internal static void Configure(string path, bool collider, bool useSourceMaterialNames = false, bool normalMaps = false)
+        internal static void Configure(string path, bool collider, bool useSourceMaterialNames = false, bool normalMaps = false, bool readable = false)
         {
             var importer = (ModelImporter)AssetImporter.GetAtPath(path) ?? throw new InvalidOperationException("No se importó " + path);
             // Los modelos con relieves de textura necesitan tangentes. El suelo las calcula al proyectar sus UV.
@@ -399,7 +403,9 @@ namespace Alarma.City.Editor
             bool materialsReady = importer.materialName == ModelImporterMaterialName.BasedOnMaterialName
                 && importer.materialLocation == ModelImporterMaterialLocation.InPrefab
                 && importer.materialImportMode == ModelImporterMaterialImportMode.ImportViaMaterialDescription;
+            if (readable && !importer.isReadable) ready = false;
             if (ready && (!useSourceMaterialNames || materialsReady)) return;
+            if (readable) importer.isReadable = true;
             importer.importAnimation = false; importer.importTangents = tangents; importer.addCollider = collider;
             importer.importCameras = false; importer.importLights = false; importer.globalScale = 1f;
             if (useSourceMaterialNames && !materialsReady)

@@ -50,6 +50,9 @@ RIVER_WIDTH, RIVER_BANK = 46, 7
 RIVER = [(-1260, -600), (-900, -520), (-560, -610), (-200, -540), (150, -600), (520, -500), (900, -570), (1260, -520)]
 PARK = (440, 440, 850, 850)       # Parque Central: sin calles que lo crucen
 PLAZA_R = 55                       # rotonda de la plaza central
+# Calles que cruzan el río con su propio puente (tienen tramo a ambos lados y ningún otro puente cerca).
+BRIDGED_STREETS = {'Calle -230', 'Calle +230'}
+SNAP_REACH = 30.0                  # m: un extremo suelto a menos de esto de otra vía se prolonga hasta su eje
 RIVER_WORLD = [W(p) for p in RIVER]
 
 PLACES = [
@@ -135,14 +138,16 @@ def circle(r, steps=40, cx=0, cy=0):
     return [(cx + r * math.cos(2 * math.pi * k / steps), cy + r * math.sin(2 * math.pi * k / steps)) for k in range(steps + 1)]
 
 
-def blocked(x, y, kind):
-    # Dónde no puede pasar una vía de ese tipo.
+def blocked(x, y, kind, name=''):
+    # Dónde no puede pasar una vía de ese tipo (x, y en el espacio de diseño).
     # Las avenidas entran en la rotonda; las calles se quedan antes de la plaza.
     if math.hypot(x, y) < (PLAZA_R + 25 if kind == 'street' else PLAZA_R - 4):
         return True
     if kind != 'street':
         return False
-    if abs(y - interp(RIVER, x)) < RIVER_WIDTH / 2 + RIVER_BANK + 8:
+    # Ancho del río y de la ribera en metros reales: en la ciudad compacta el margen se dividía por la escala
+    # y las calles terminaban dentro del cauce, sin puente.
+    if name not in BRIDGED_STREETS and abs(y - interp(RIVER, x)) < (RIVER_WIDTH / 2 + RIVER_BANK + 8) / SCALE:
         return True
     if PARK[0] < x < PARK[2] and PARK[1] < y < PARK[3]:
         return True
@@ -151,7 +156,7 @@ def blocked(x, y, kind):
     return False
 
 
-def clipped(points, kind, step=2.0):
+def clipped(points, kind, step=2.0, name=''):
     # Parte una vía (recta o curva) en los trozos que no atraviesan zonas prohibidas (río, parque, plaza, naves).
     samples = []
     for a, b in zip(points, points[1:]):
@@ -160,7 +165,7 @@ def clipped(points, kind, step=2.0):
     samples.append(points[-1])
     pieces, run = [], []
     for q in samples + [None]:
-        if q is not None and not blocked(q[0], q[1], kind):
+        if q is not None and not blocked(q[0], q[1], kind, name):
             run.append(q)
             continue
         if len(run) > 15:
@@ -197,7 +202,7 @@ def build_roads():
     # El bulevar diagonal une el suroeste con la plaza y sigue hasta la esquina del parque, sin cruzarlo.
     for name, kind, line in (('Av. Central', 'avenue', [(0, -1150), (0, 1150)]), ('Av. Mayor', 'avenue', [(-1150, 0), (1150, 0)]),
                              ('Bulevar Diagonal', 'boulevard', [(-1090, -970), (0, 0), (428, 436)])):
-        for piece in clipped(line, kind):
+        for piece in clipped(line, kind, name=name):
             add(name, kind, piece)
     # Calles: en el centro cada ~110 m; en los barrios, más separadas y cortadas por río, parque y naves.
     center_x, center_y = [-330, -230, -120, 120, 230, 330], [-230, -120, 120, 230, 330]
@@ -216,9 +221,74 @@ def build_roads():
         straight = [(name, line) for name, line in straight if name in local_streets]
         curved = [(name, line) for name, line in curved if name == 'Calle Las Lomas']
     for name, line in straight + curved:
-        for piece in clipped(line, 'street'):
+        for piece in clipped(line, 'street', name=name):
             add(name, 'street', piece)
+    snap_ends(roads)
     return roads
+
+
+def on_other_road(roads, road, x, y):
+    # El punto cae sobre la calzada de otra vía (no de otro trozo de la misma).
+    return any(road['name'] != other['name'] and near_road(other, x, y) for other in roads)
+
+
+def crossing_near_end(roads, road, pts):
+    # Primer cruce con otra vía recorriendo la línea desde su extremo hacia adentro, a menos de SNAP_REACH.
+    walked = 0.0
+    for k in range(len(pts) - 1):
+        a, b = pts[k], pts[k + 1]
+        best = None
+        for other in roads:
+            if other['name'] == road['name']:
+                continue
+            for r, s in segments(other):
+                hit = cross(a, b, r, s)
+                if hit and (best is None or math.dist(a, hit[0]) < math.dist(a, best)):
+                    best = hit[0]
+        if best and walked + math.dist(a, best) <= SNAP_REACH:
+            return k, best
+        walked += math.dist(a, b)
+        if walked > SNAP_REACH:
+            return None
+    return None
+
+
+def snap_ends(roads):
+    # Un extremo que queda a pocos metros de otra vía (curva de la avenida, esquina de la circunvalación) dejaba
+    # un tramo de césped entre las dos calzadas: se prolonga en línea recta hasta el eje de la vía que tiene delante.
+    # Si en cambio la vía ya cruzó otra y asoma unos metros del otro lado, se recorta en ese cruce.
+    for road in roads:
+        if road['kind'] in ('ring', 'roundabout'):
+            continue
+        for end, before in ((0, 1), (-1, -2)):
+            pts = road['points']
+            ex, ey = pts[end]
+            if on_other_road(roads, road, ex, ey):
+                continue
+            inward = pts if end == 0 else pts[::-1]
+            stub = crossing_near_end(roads, road, inward)
+            if stub:
+                k, point = stub
+                rest = inward[k + 1:]
+                if math.dist(point, rest[0]) < .5:
+                    rest = rest[1:]  # el cruce cae justo en un vértice: sin puntos repetidos
+                kept = [[round(point[0], 1), round(point[1], 1)]] + rest
+                road['points'] = kept if end == 0 else kept[::-1]
+                continue
+            dx, dy = ex - pts[before][0], ey - pts[before][1]
+            length = math.hypot(dx, dy) or 1.0
+            far = (ex + dx / length * SNAP_REACH, ey + dy / length * SNAP_REACH)
+            best = None
+            for other in roads:
+                if other['name'] == road['name']:
+                    continue
+                for a, b in segments(other):
+                    hit = cross((ex, ey), far, a, b)
+                    if hit and (best is None or math.dist((ex, ey), hit[0]) < math.dist((ex, ey), best)):
+                        best = hit[0]
+            if best:
+                # Medio metro más allá del eje: con el redondeo, el cruce se detecta igual y la intersección queda registrada.
+                pts[end] = [round(best[0] + dx / length * .5, 1), round(best[1] + dy / length * .5, 1)]
 
 
 def segments(road):
@@ -292,8 +362,6 @@ def build_crossings(roads):
                                        length=KINDS[road['kind']]['width'], road=rid))
     bridges = []
     for road in roads:
-        if road['kind'] == 'street':
-            continue
         for p, q in segments(road):
             for r, s in zip(RIVER_WORLD, RIVER_WORLD[1:]):
                 hit = cross(p, q, r, s)
